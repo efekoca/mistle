@@ -9,6 +9,10 @@ const FUR: f64 = 1.;
 const AIR: f64 = 4.;
 /// A ball with less than this left to go is against the wall.
 const STUCK: f64 = 0.5;
+/// Between the Dock and the screen edge a ball gets down through this many of its radii.
+const SQUEEZE: f64 = 1.7;
+/// Where it doesn't, it rolls back onto the Dock this fast, in points per second.
+const BACK: f64 = 120.;
 
 /// The cat as the balls on her lane feel her: a centre and a radius for each round part.
 pub struct Body {
@@ -222,16 +226,25 @@ impl Desk {
     }
 
     /// The Dock's sides and corners turn away what comes down beside it.
-    pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, vel: &mut [f64; 2]) {
+    pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, width: f64, vel: &mut [f64; 2]) {
         let right = d.x + d.width;
-        let (corner, sign) = if b.x < d.x {
-            (d.x, -1.)
+        let (corner, sign, gap) = if b.x < d.x {
+            (d.x, -1., d.x)
         } else if b.x >= right {
-            (right, 1.)
+            (right, 1., width - right)
         } else {
             return;
         };
         let out = (b.x - corner) * sign;
+        if gap < SQUEEZE * wide {
+            let top = d.y - (b.r * b.r - out * out).max(0.).sqrt();
+            if b.y > top {
+                b.y = top;
+                *vel = [-sign * BACK, 0.];
+            }
+            return;
+        }
+        let wide = wide.min(gap - wide);
         let above = d.y - b.y;
         if above <= 0. {
             // Beside the glass.
@@ -239,11 +252,12 @@ impl Desk {
                 b.x = corner + sign * wide;
                 vel[0] = sign * (vel[0] * sign).max(0.);
             }
-        } else if out.hypot(above) < b.r {
-            // Over the corner, about which it rolls.
+        } else if out < wide && out.hypot(above) < b.r {
+            // Over the corner, about which it rolls. Right above it, it would stand there for ever.
+            let out = out.max(0.01);
             let long = out.hypot(above);
             let normal = [sign * out / long, -above / long];
-            b.x = corner + normal[0] * b.r;
+            b.x = corner + sign * (out / long * b.r).min(wide);
             b.y = d.y + normal[1] * b.r;
             let into = (vel[0] * normal[0] + vel[1] * normal[1]).min(0.);
             vel[0] -= into * normal[0];

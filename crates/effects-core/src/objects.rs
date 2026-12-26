@@ -1488,7 +1488,7 @@ impl Desk {
             at[1] + offset[1]
         };
         if let Some(d) = ledge {
-            Self::round_corner(d, b, r, &mut [0.; 2]);
+            Self::round_corner(d, b, r, width, &mut [0.; 2]);
         }
         if pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT {
             b.spin += (b.x - before.x) / b.r;
@@ -1943,7 +1943,7 @@ impl Desk {
             vel[0] = 0.;
         }
         if let Some(d) = ledge {
-            Self::round_corner(d, b, r, &mut vel);
+            Self::round_corner(d, b, r, width, &mut vel);
         }
         object.flight = Some(Flight { vel, ..flight });
         object.stack();

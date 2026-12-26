@@ -163,7 +163,7 @@ fn on_the_dock_she_pushes_a_ball_off_the_open_end_and_it_rolls_over_the_corner()
 fn a_ball_let_go_over_the_corner_of_the_dock_comes_down_beside_it() {
     let dock = Some(Rect::new(200., 430., 600., 70.));
     for r in [8., 20., 45.] {
-        for past in [0.5, 5., 15.] {
+        for past in [0., 0.5, 5., 15.] {
             let mut desk = desk(&[(900., &[r])]);
             desk.step_on_desktop(DT, dock, &[]);
             assert!(desk.grab([900., FLOOR - r], 0.));
@@ -173,8 +173,35 @@ fn a_ball_let_go_over_the_corner_of_the_dock_comes_down_beside_it() {
                 desk.step_on_desktop(DT, dock, &[]);
             }
             let b = desk.balls().next().unwrap();
+            assert!(!desk.has_flights(), "{r} {past}: {b:?}");
             assert_eq!(b.y, FLOOR - r);
             assert!(b.x >= 800. + r - 0.01, "{r} {past}: {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_too_wide_for_the_gap_settles_on_the_dock() {
+    for edge in [961., 965., 968., 980.] {
+        let dock = Some(Rect::new(200., 430., edge - 200., 70.));
+        let mut desk = desk(&[(100., &[20.])]);
+        desk.step_on_desktop(DT, dock, &[]);
+        assert!(desk.grab([100., FLOOR - 20.], 0.));
+        desk.drag([980., 300.], 0.1);
+        desk.release(0.5);
+        let mut x = 980.;
+        for _ in 0..600 {
+            desk.step_on_desktop(DT, dock, &[]);
+            let next = desk.balls().next().unwrap().x;
+            assert!((next - x).abs() < 5., "{x} to {next}");
+            x = next;
+        }
+        let b = desk.balls().next().unwrap();
+        assert!(!desk.has_flights(), "{edge}: {b:?}");
+        if edge >= 968. {
+            assert!(b.x < edge && b.y == 410.);
+        } else {
+            assert_eq!(b.y, FLOOR - b.r);
         }
     }
 }
