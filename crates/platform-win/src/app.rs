@@ -386,6 +386,11 @@ impl PauseDecision {
         )
     }
 
+    /// Whether what the shell says about the app in front or an absent user could change this.
+    fn hangs_on_shell(&self, system: SystemState) -> bool {
+        !self.stops_snowfall() || system.notification.is_user_away()
+    }
+
     fn paused(count: usize, state: PanelState, poll_fullscreen: bool) -> Self {
         Self {
             active: vec![false; count],
@@ -2335,17 +2340,21 @@ impl DeferredUiEvents {
         }
     }
 
-    /// Takes events ready to run now; leaves wallpaper work queued while a COM call is in flight.
+    /// Takes events ready to run now; leaves wallpaper work, and a quit that restores the wallpaper,
+    /// queued while a COM call is in flight.
     fn take_ready(&mut self, wallpaper_busy: bool) -> Self {
         let mut ready = *self;
         if wallpaper_busy {
+            let restores = |exit: &ExitKind| exit.restores_wallpaper();
             ready.sync_wallpaper = false;
             ready.advance_wallpaper = false;
             ready.wallpaper_check = false;
+            ready.quit_requested = self.quit_requested.filter(|exit| !restores(exit));
             *self = Self {
                 sync_wallpaper: self.sync_wallpaper,
                 advance_wallpaper: self.advance_wallpaper,
                 wallpaper_check: self.wallpaper_check,
+                quit_requested: self.quit_requested.filter(restores),
                 ..Self::new()
             };
         } else {
@@ -2791,6 +2800,51 @@ mod tests {
         for build in [WIN11_BUILD, 26_100] {
             assert_eq!(window_corner_radius(build), 8.0, "build={build}");
         }
+    }
+
+    #[test]
+    fn the_shell_is_left_alone_only_while_its_answer_changes_nothing() {
+        use NotificationState::*;
+        let monitors = [Rect::new(0.0, 0.0, 1920.0, 1080.0)];
+        let awake = SystemState::default();
+        let asleep = SystemState {
+            system_sleeping: true,
+            ..awake
+        };
+        let mut left_alone = 0;
+        for (user_paused, on_break, game_active, system) in [
+            (false, false, false, awake),
+            (true, false, false, awake),
+            (false, true, false, awake),
+            (false, false, true, awake),
+            (false, false, false, asleep),
+        ] {
+            let decide = |notification| {
+                let system = SystemState {
+                    notification,
+                    ..system
+                };
+                let decision = evaluate_pause(&PauseInputs {
+                    user_paused,
+                    on_break,
+                    game_active,
+                    system,
+                    foreground: None,
+                    foreground_verified_non_fullscreen: false,
+                    monitors: &monitors,
+                    monitor_keys: &[],
+                    screens_off: &[],
+                });
+                (decision.hangs_on_shell(system), decision.active)
+            };
+            let answers = [AcceptsNotifications, NotPresent, Busy, RunningD3dFullScreen];
+            for before in answers {
+                let (asks, active) = decide(before);
+                left_alone += usize::from(!asks);
+                assert!(asks || answers.iter().all(|&after| decide(after).1 == active));
+            }
+        }
+        assert_eq!(left_alone, 4 * 3);
     }
 
     #[test]
@@ -6567,12 +6621,13 @@ mod tests {
         assert_eq!(deferred.surfaces_dropped, Some(5));
         assert!(!deferred.is_empty());
 
-        // While a COM wallpaper call is in flight, non-wallpaper events drain and wallpaper ops stay queued.
+        // While a COM wallpaper call is in flight, non-wallpaper events drain and wallpaper ops stay
+        // queued, as does a quit that has to put the user's picture back.
         let ready = deferred.take_ready(true);
         assert!(ready.sync_system);
         assert!(ready.screens_changed);
         assert!(ready.time_changed);
-        assert_eq!(ready.quit_requested, Some(ExitKind::UserQuit));
+        assert_eq!(ready.quit_requested, None);
         assert!(ready.device_lost);
         assert!(ready.tracking_update);
         assert!(ready.login_result);
@@ -6585,7 +6640,7 @@ mod tests {
         let after = deferred.take_ready(false);
         assert!(after.sync_wallpaper);
         assert!(after.advance_wallpaper);
-        assert_eq!(after.quit_requested, None);
+        assert_eq!(after.quit_requested, Some(ExitKind::UserQuit));
         assert!(deferred.is_empty());
 
         // Deferred shutdown preserves `SessionEnding`, and OS session ending wins over `UserQuit`

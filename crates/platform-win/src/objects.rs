@@ -631,9 +631,13 @@ impl DesktopStore {
         self.save_objects(
             move |desks| {
                 let snapshot = scope.as_scope().prepare_removal(desks, confirmed)?;
-                Ok((snapshot, scope))
+                let expected = scope.as_scope().counts(desks);
+                Ok((snapshot, (scope, expected)))
             },
-            |desks, scope| {
+            |desks, (scope, expected)| {
+                if scope.as_scope().counts(desks) != expected {
+                    return Err("The snowballs changed. Please try again.".into());
+                }
                 desks.clear(scope.as_scope());
                 Ok(())
             },

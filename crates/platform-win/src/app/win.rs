@@ -947,6 +947,8 @@ impl App {
             decision.active.iter().any(|&a| a),
         );
         self.sync_hesper_timer();
+        let asks = decision.hangs_on_shell(self.system);
+        with_tls(&WATCHER, |watcher| watcher.ask_shell(asks));
         if decision.tracking_active != self.tracking_active {
             self.tracking_active = decision.tracking_active;
             if decision.tracking_active {
@@ -2374,14 +2376,17 @@ fn show_else() {
 }
 
 fn shutdown_app(post_quit: bool, exit: ExitKind) {
-    let app = match APP.with(|cell| cell.try_borrow_mut().map(|mut slot| slot.take())) {
-        Ok(app) => app,
-        Err(_) => {
-            if post_quit {
-                defer(|d| d.record_quit(exit));
-            }
-            return;
+    let app = APP.with(|cell| {
+        let mut slot = cell.try_borrow_mut().ok()?;
+        let changing = slot.as_ref().is_some_and(|app| app.wallpaper_in_flight);
+        // The user's picture can only come back once the call that is changing it is over.
+        (!changing || !exit.restores_wallpaper()).then(|| slot.take())
+    });
+    let Some(app) = app else {
+        if post_quit {
+            defer(|d| d.record_quit(exit));
         }
+        return;
     };
     let exit = DEFERRED
         .with(|cell| cell.get().quit_requested)
