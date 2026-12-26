@@ -774,8 +774,9 @@ impl Desk {
         self.objects.push(Object {
             id: self.next_id,
             balls: vec![ball],
-            flight: (vx.abs() >= roll::ROLL_MIN).then_some(Flight {
-                vel: [vx, 0.],
+            // Even a stationary clump needs the landing check to clear other balls.
+            flight: Some(Flight {
+                vel: [if vx.abs() >= ROLL_MIN { vx } else { 0. }, 0.],
                 rolling: true,
                 ..Flight::default()
             }),

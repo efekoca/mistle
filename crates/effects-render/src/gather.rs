@@ -672,6 +672,21 @@ mod tests {
     }
 
     #[test]
+    fn a_sweep_stopping_on_another_ball_leaves_two_separate_balls() {
+        let (mut snow, mut desk) = setup();
+        assert!(desk.add(167.));
+        let mut delta = 0;
+        for (i, x) in [120., 140., 160., 160.].into_iter().enumerate() {
+            let t = (i + 1) as f64 / 10.;
+            let p = sample(&mut snow, &mut desk, t, x, 499., Some(delta));
+            delta = 1 + p.gather_limit;
+        }
+        let balls: Vec<_> = desk.balls().collect();
+        assert_eq!(balls.len(), 2);
+        assert!((balls[0].x - balls[1].x).abs() + 0.01 >= balls[0].r + balls[1].r);
+    }
+
+    #[test]
     fn a_free_ball_presses_each_stretch_of_snow_it_rolls_over_once() {
         let (mut snow, mut desk) = setup();
         let ball = desk.clump([200., 500.], 1., SNOWBALL_AREA, None);
