@@ -1226,12 +1226,7 @@ impl Snow {
                 0
             };
         }
-        let pointer_sweep = self
-            .pointer_last
-            .zip(self.pointer)
-            .filter(|&((_, a), (_, b))| a != b)
-            .map(|((_, a), (_, b))| (a, b));
-        self.sweep(&last);
+        let pointer_sweep = self.sweep(&last);
         let p = &mut self.params;
         if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
             // A clump first ages in the next frame, and takes one more where its age rounds down.
@@ -1270,15 +1265,15 @@ impl Snow {
 
     /// Lets the pointer sweep the piles along its path since the last reading. Only surfaces that
     /// stayed put and throw nothing this frame are swept, each with clumps for its swept columns.
-    fn sweep(&mut self, last: &[Surface; SLOTS]) {
+    fn sweep(&mut self, last: &[Surface; SLOTS]) -> Option<([f64; 2], [f64; 2])> {
         let p = &mut self.params;
         p.sweep_mask = 0;
         if self.gather.waiting {
-            return;
+            return None;
         }
         let (Some((t0, a)), Some((t1, b))) = (self.pointer_last, self.pointer) else {
             self.pointer_last = self.pointer;
-            return;
+            return None;
         };
         let d = [b[0] - a[0], b[1] - a[1]];
         let moved = d[0].hypot(d[1]);
@@ -1288,7 +1283,7 @@ impl Snow {
         }
         // A slow pointer's path grows over several frames, so that it sweeps at any frame rate.
         if span <= 0.0 || span > PAUSE || moved < STIR {
-            return;
+            return None;
         }
         self.pointer_last = self.pointer;
         let calm = if self.reduce_motion {
@@ -1332,6 +1327,7 @@ impl Snow {
             mask |= 1 << s;
         }
         p.sweep_mask = mask;
+        Some((a, b))
     }
 
     /// Takes readings of windows made between frames, in this screen's coordinates, so that a

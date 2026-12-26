@@ -488,8 +488,15 @@ fn a_sweep_across_ambient_snow_clears_the_coal_and_carrot_but_empty_air_stays_id
         assert_eq!(snow.shatter_accessory_count(), 8);
         snow.hide_pointer();
         let height = y - f64::from(crate::max_height(slot));
+        snow.set_pointer(5.2, [760., height]);
+        snow.step(&[], &[]);
         snow.set_pointer(6., [40., height]);
         snow.step(&[], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count(),
+            8,
+            "no sweep across a long gap"
+        );
         snow.set_pointer(6.05, [760., height]);
         snow.step(&[], &[]);
         assert_eq!(snow.shatter_accessory_count(), 0);
