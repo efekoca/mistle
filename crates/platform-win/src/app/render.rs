@@ -119,6 +119,7 @@ pub(super) struct FormedSnowman {
 }
 
 pub(super) enum RenderEvent {
+    SurfacesDropped(usize),
     CatUnavailable,
     Hover {
         key: Arc<str>,
@@ -264,7 +265,6 @@ impl RenderThread {
         tracking_base: (u64, u64),
         ui_window: UiWindow,
         msg_device_lost: u32,
-        msg_surfaces_dropped: u32,
         msg_render_event: u32,
     ) -> Result<(Self, mpsc::Receiver<RenderEvent>), String> {
         let clock = Clock::new(config.fps).map_err(|err| format!("frame clock setup: {err}"))?;
@@ -296,7 +296,6 @@ impl RenderThread {
                     tracking_base,
                     ui_window,
                     msg_device_lost,
-                    msg_surfaces_dropped,
                     msg_render_event,
                     rx,
                     event_tx,
@@ -574,7 +573,6 @@ struct RenderState {
     window_ids: Vec<u32>,
     ui_window: UiWindow,
     msg_device_lost: u32,
-    msg_surfaces_dropped: u32,
     msg_render_event: u32,
     rx: mpsc::Receiver<RenderCommand>,
     event_tx: mpsc::Sender<RenderEvent>,
@@ -600,7 +598,6 @@ impl RenderState {
         tracking_base: (u64, u64),
         ui_window: UiWindow,
         msg_device_lost: u32,
-        msg_surfaces_dropped: u32,
         msg_render_event: u32,
         rx: mpsc::Receiver<RenderCommand>,
         event_tx: mpsc::Sender<RenderEvent>,
@@ -628,7 +625,6 @@ impl RenderState {
             window_ids: Vec::with_capacity(64),
             ui_window,
             msg_device_lost,
-            msg_surfaces_dropped,
             msg_render_event,
             rx,
             event_tx,
@@ -1154,7 +1150,7 @@ impl RenderState {
             return;
         }
         if let Some(generation) = layout.generation {
-            self.ui_window.post(self.msg_surfaces_dropped, generation);
+            self.emit(RenderEvent::SurfacesDropped(generation));
         }
         let Some(gpu) = self.gpu.as_ref() else {
             return;

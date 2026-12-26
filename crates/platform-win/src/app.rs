@@ -2251,7 +2251,6 @@ struct DeferredUiEvents {
     quit_requested: Option<ExitKind>,
     flush_settings: bool,
     device_lost: bool,
-    surfaces_dropped: Option<usize>,
     tracking_update: bool,
     fullscreen_poll: bool,
     login_result: bool,
@@ -2277,7 +2276,6 @@ impl DeferredUiEvents {
             quit_requested: None,
             flush_settings: false,
             device_lost: false,
-            surfaces_dropped: None,
             tracking_update: false,
             fullscreen_poll: false,
             login_result: false,
@@ -2302,7 +2300,6 @@ impl DeferredUiEvents {
             && self.quit_requested.is_none()
             && !self.flush_settings
             && !self.device_lost
-            && self.surfaces_dropped.is_none()
             && !self.tracking_update
             && !self.fullscreen_poll
             && !self.login_result
@@ -2324,15 +2321,6 @@ impl DeferredUiEvents {
             Some(existing) => existing.merge(exit),
             None => exit,
         });
-    }
-
-    fn record_surfaces_dropped(&mut self, generation: usize) {
-        let replace = self
-            .surfaces_dropped
-            .is_none_or(|prev| (generation.wrapping_sub(prev) as isize) > 0);
-        if replace {
-            self.surfaces_dropped = Some(generation);
-        }
     }
 
     /// Takes events ready to run now; leaves wallpaper work, and a quit that restores the wallpaper,
@@ -6640,7 +6628,7 @@ mod tests {
     }
 
     #[test]
-    fn deferred_ui_events_coalesce_generations_and_hold_wallpaper_work_while_busy() {
+    fn deferred_ui_events_hold_wallpaper_work_while_busy() {
         let mut deferred = DeferredUiEvents::new();
         assert!(deferred.is_empty());
 
@@ -6653,11 +6641,7 @@ mod tests {
         deferred.login_result = true;
         deferred.sync_wallpaper = true;
         deferred.advance_wallpaper = true;
-        deferred.record_surfaces_dropped(2);
-        deferred.record_surfaces_dropped(1);
-        assert_eq!(deferred.surfaces_dropped, Some(2));
-        deferred.record_surfaces_dropped(5);
-        assert_eq!(deferred.surfaces_dropped, Some(5));
+        deferred.render_events = true;
         assert!(!deferred.is_empty());
 
         // While a COM wallpaper call is in flight, non-wallpaper events drain and wallpaper ops stay
@@ -6670,7 +6654,7 @@ mod tests {
         assert!(ready.device_lost);
         assert!(ready.tracking_update);
         assert!(ready.login_result);
-        assert_eq!(ready.surfaces_dropped, Some(5));
+        assert!(ready.render_events);
         assert!(!ready.sync_wallpaper);
         assert!(!ready.advance_wallpaper);
 
@@ -6701,13 +6685,6 @@ mod tests {
             Some(ExitKind::SessionEnding)
         );
         assert!(deferred.is_empty());
-
-        // Wrapping generation numbers follow the same signed-distance ordering as retirement ack.
-        deferred.record_surfaces_dropped(usize::MAX);
-        deferred.record_surfaces_dropped(0);
-        assert_eq!(deferred.surfaces_dropped, Some(0));
-        deferred.record_surfaces_dropped(usize::MAX);
-        assert_eq!(deferred.surfaces_dropped, Some(0));
     }
 
     #[test]

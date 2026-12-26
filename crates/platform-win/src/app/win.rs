@@ -94,7 +94,6 @@ const CONTROL_CLASS_NAME: PCWSTR = w!("MistleAppControl");
 
 const WM_APP_TRACKING_UPDATE: u32 = WM_APP + 1;
 const WM_APP_DEVICE_LOST: u32 = WM_APP + 2;
-const WM_APP_SURFACES_DROPPED: u32 = WM_APP + 3;
 const WM_APP_LOGIN_RESULT: u32 = WM_APP + 4;
 const WM_APP_IPC: u32 = WM_APP + 5;
 const WM_APP_WALLPAPER_CHECK: u32 = WM_APP + 6;
@@ -1377,11 +1376,6 @@ fn drain_deferred() {
         if pending.device_lost {
             let _ = try_with_app(App::on_device_lost);
         }
-        if let Some(generation) = pending.surfaces_dropped {
-            let _ = try_with_app(|app| {
-                overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
-            });
-        }
         if pending.sync_system
             && let Some(state) = with_tls(&WATCHER, Watcher::state)
         {
@@ -1862,6 +1856,9 @@ fn drain_render_events() {
         let mut changed = false;
         for event in events {
             match event {
+                RenderEvent::SurfacesDropped(generation) => {
+                    overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
+                }
                 RenderEvent::CatUnavailable => {
                     if let Some(hit) = app.hit.as_mut() {
                         hit.cancel_cat(None);
@@ -2624,7 +2621,6 @@ fn run_inner(options: Options) -> Result<(), String> {
         tracking_base,
         ui_window,
         WM_APP_DEVICE_LOST,
-        WM_APP_SURFACES_DROPPED,
         WM_APP_RENDER_EVENT,
     )
     .map_err(|err| format!("Cannot start Mistle: {err}"))?;
@@ -2850,17 +2846,6 @@ unsafe extern "system" fn control_wnd_proc(
         WM_APP_DEVICE_LOST => {
             if matches!(try_with_app(App::on_device_lost), BorrowApp::Busy) {
                 defer(|d| d.device_lost = true);
-            }
-        }
-        WM_APP_SURFACES_DROPPED => {
-            let generation = wparam.0;
-            if matches!(
-                try_with_app(|app| {
-                    overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
-                }),
-                BorrowApp::Busy
-            ) {
-                defer(|d| d.record_surfaces_dropped(generation));
             }
         }
         WM_HOTKEY => show_else(),
