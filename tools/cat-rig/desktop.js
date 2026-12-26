@@ -121,7 +121,8 @@ export function captureStage(stage) {
       const restTime = id === 'sleep' ? 192 * (1 + u) : id === 'wake' ? 90 * curve(0.76, 0, u) : 0;
       const dreamTime = id === 'dream' ? 386 + 36 * u : undefined;
       if (id === 'purrAsleep') desktopPurr(cat, id, u);
-      else curlPose(cat, f, { nesting: true, restTime, dreamTime });
+      // In a fall the lying coat opens with the legs.
+      else curlPose(cat, f, { nesting: curve(0.6, 0, entry?.t ?? 0), restTime, dreamTime });
       // The original curl tucks the root a little closer to the hips.
       // Ease it out of the shared seated pose at both ends of the take.
       const seated = 1 - curve(0, 27, f) * curve(curlFrames, 810, f);
@@ -200,7 +201,7 @@ export function captureStage(stage) {
     let lightSide = flight?.lightSide ?? (Object.hasOwn(turnTracks, id) ? curve(1, 0.42, u) : 1);
     if (entry) {
       clearLife(cat);
-      contact();
+      contact(f === undefined ? undefined : 0);
       const eased = openInAir(cat, entry.t);
       az += (-63 - az) * eased;
       lightSide += (1 - lightSide) * eased;
