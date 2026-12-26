@@ -57,7 +57,6 @@ impl Cat {
         let flakes = snow.falling();
         if flakes == 0
             || d.amount == d.full
-            || self.hidden
             || self.stage != Stage::Hold
             || !matches!(
                 self.state,
@@ -185,7 +184,7 @@ fn front(amount: f32) -> f32 {
 impl Cat {
     pub(crate) fn coat(&self) -> (f32, [f32; 2]) {
         let d = &self.drawing;
-        let amount = if self.hidden || d.count() < 2 {
+        let amount = if d.count() < 2 {
             0.
         } else {
             d.uniforms.dusting * d.release.remaining
@@ -202,8 +201,7 @@ impl Cat {
         let (after, anchor) = self.coat();
         let dt = f64::from(snow.params.dt);
         let d = &self.drawing;
-        if !self.hidden
-            && dt > 0.
+        if dt > 0.
             && after < before
             && let Some((_, pixels)) = d.preview_frame()
         {

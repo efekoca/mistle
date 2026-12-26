@@ -96,6 +96,16 @@ impl Surface {
             _ => x,
         }
     }
+
+    /// Where a cat that comes down to the floor at `x` is clear of the Dock, if there is room.
+    fn clear_of_dock(self, x: f64) -> f64 {
+        let [left, right] = self.floor;
+        match self.dock_span() {
+            Some([_, b]) if x > b && right - b >= 2. * NOSE => x.max(b + NOSE),
+            Some([a, _]) if x < a && a - left >= 2. * NOSE => x.min(a - NOSE),
+            _ => x,
+        }
+    }
 }
 
 fn fits([a, b]: [f64; 2], x: f64, margin: f64) -> bool {
@@ -151,9 +161,10 @@ pub enum Event {
     Caught(u64),
     BallGone(u64),
     HesperStart,
-    /// Hesper has come for the cat, and is this near.
+    /// Hesper has come for the cat, is this near and strokes it or not.
     HesperNear {
         x: f64,
+        strokes: bool,
     },
     LanternRaised,
     HesperEnd,
@@ -1207,8 +1218,20 @@ impl CatSchedule {
             && !self.diving()
             && self.fall();
         self.dock = dock;
-        if self.plow || self.visiting || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
-            self.cancel_play();
+        if fell {
+            self.x = input.surface.clear_of_dock(self.x);
+        }
+        let ahead = match self.facing {
+            Facing::Left => x - span[0],
+            Facing::Right => span[1] - x,
+        };
+        // An end of the Dock that has come up in her way stops her.
+        let strolls = self.arrival.is_none() && matches!(self.state, Start | Walk | Stop);
+        if strolls && ahead < NOSE {
+            self.enter(Stand);
+        }
+        if self.passed() || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
+            self.lose_ball();
         }
         fell
     }

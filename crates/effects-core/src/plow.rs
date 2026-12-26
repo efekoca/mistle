@@ -87,6 +87,10 @@ impl Trip {
     fn tip(&self) -> f64 {
         self.track.began.left + self.travelled - self.held.get()
     }
+
+    fn unseen(&self, tip: f64) -> bool {
+        tip <= self.track.lane.left + UNSEEN
+    }
 }
 
 /// Per-display clock. Only active simulation frames advance it; sleep never builds up a queue.
@@ -129,11 +133,11 @@ impl Plow {
 
     /// The seconds by which it can still hold off. None are left once it shows.
     pub fn patience(&self) -> f64 {
-        let hidden = |t: &&Trip| t.tip() <= t.track.lane.left + UNSEEN;
-        self.trip
-            .as_ref()
-            .filter(hidden)
-            .map_or(0., |t| PATIENCE - t.held.get() / speed(t.track.began))
+        let hidden = self.trip.as_ref().filter(|t| t.unseen(t.tip()));
+        // Rounding must not leave less than nothing.
+        hidden.map_or(0., |t| {
+            (PATIENCE - t.held.get() / speed(t.track.began)).max(0.)
+        })
     }
 
     /// Come in this many seconds later.
@@ -247,6 +251,12 @@ impl Plow {
             trip.exit_right = Some(right);
         }
 
+        // It can still be held off until it shows, so the snow up to there waits for it.
+        let previous = if trip.unseen(previous) {
+            lane.left
+        } else {
+            previous
+        };
         // The bucket still holds snow when the tip crosses the edge. The tire,
         // however, can only leave a track on the lane itself.
         let blade_end = right + f64::from(BLADE_RUNOUT);
@@ -299,7 +309,7 @@ impl Plow {
                     },
                 reduced,
             },
-            sweep: contact(0.0, blade_end),
+            sweep: contact(0.0, blade_end).filter(|_| !trip.unseen(tip)),
             tire: contact(TIP + REAR_AXLE, right),
             on_dock: lane.dock,
         })
@@ -444,8 +454,8 @@ mod tests {
             let mut plow = Plow::default();
             assert_eq!(plow.patience(), 0.);
             plow.start(SIZE, dock);
-            plow.step(0.01, SIZE, dock, false, false);
-            assert_eq!(plow.patience(), PATIENCE);
+            let first = plow.step(0.01, SIZE, dock, false, false).unwrap();
+            assert_eq!((first.sweep, plow.patience()), (None, PATIENCE));
             let [tip, speed] = plow.approach().unwrap();
             plow.hold_off(1.2);
             assert_eq!(plow.approach().unwrap()[0], tip - 1.2 * speed);
@@ -471,6 +481,18 @@ mod tests {
             assert_eq!(plow.patience(), 0.);
             plow.hold_off(1.);
             assert_eq!(plow.approach(), here);
+        }
+    }
+
+    #[test]
+    fn it_never_has_less_than_no_patience_left() {
+        for width in 800..2600 {
+            let size = [f64::from(width), 982.];
+            let mut plow = Plow::default();
+            plow.start(size, None);
+            plow.step(1. / 15., size, None, false, false);
+            plow.hold_off(PATIENCE);
+            assert!((0. ..1e-9).contains(&plow.patience()), "{width}");
         }
     }
 
@@ -537,8 +559,8 @@ mod tests {
                 assert_eq!(entry.sweep, None);
                 assert_eq!(entry.pose.opacity, 0.);
             }
-            let first = plow.step(0.05, SIZE, WIDE_DOCK, false, reduced).unwrap();
-            assert_eq!(first.sweep, Some([46., 53.1]));
+            let mut sweep = || plow.step(0.05, SIZE, WIDE_DOCK, false, reduced)?.sweep;
+            assert_eq!([sweep(), sweep()], [None, Some([46., 60.2])]);
         }
     }
 
@@ -584,7 +606,7 @@ mod tests {
     fn a_dock_that_sinks_ends_the_pass_without_sweeping_below() {
         let mut plow = Plow::default();
         plow.start(SIZE, DOCK);
-        let first = plow.step(0.8, SIZE, DOCK, false, false).unwrap();
+        let first = plow.step(0.9, SIZE, DOCK, false, false).unwrap();
         assert!(first.sweep.is_some());
         let sunk = Some(Rect::new(126., 925., 1260., 57.));
         assert_eq!(plow.step(0.04, SIZE, sunk, false, false), None);

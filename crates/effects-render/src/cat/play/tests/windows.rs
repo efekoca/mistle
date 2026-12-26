@@ -305,7 +305,7 @@ fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
                 plow: &plow,
             }),
         );
-        assert!(!g.cat.passing.visit && !g.cat.passing.plow && !g.cat.hidden);
+        assert!(!g.cat.passing.visit && !g.cat.passing.plow);
         assert_eq!(g.cat.drawing.uniforms.anchor, [224., 152.]);
     }
 }

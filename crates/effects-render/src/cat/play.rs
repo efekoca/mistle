@@ -90,8 +90,7 @@ impl Cat {
 
     /// Loose balls roll out of her way while she is on the ground. A run passes in front of them.
     fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
-        let grounded = !self.hidden
-            && self.perch.is_none()
+        let grounded = self.perch.is_none()
             && !matches!(
                 self.state,
                 State::Carried | State::Dangle | State::Dash | State::Leap | State::Climb
@@ -124,7 +123,7 @@ impl Cat {
 
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
         let mut contacts = self.take_paw_prints();
-        if !self.hidden && (tracked != 0 || !contacts.is_empty()) {
+        if tracked != 0 || !contacts.is_empty() {
             contacts.contact = self.drawing.crest_contact();
         }
         contacts
@@ -376,7 +375,7 @@ impl Play<'_> {
                 (until - cursor) / 1000.,
                 snow.dock(),
                 obstacles,
-                (captured && !cat.hidden).then_some(&mut body),
+                captured.then_some(&mut body),
             );
             hit = body.hit;
             cursor = until;

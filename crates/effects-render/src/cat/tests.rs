@@ -101,14 +101,12 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let mut raised = false;
     while visit.running() {
         visit.step(1. / 30., SIZE, None, false);
-        if let Some([a, b]) = visit.greeting_span() {
-            assert!(b <= space.x || a >= space.x + space.width);
-        }
         let f = cat.step(&snow, IDLE, &visit, &plow);
         watching |= f.state == State::SitFront;
         exiting |= f.stage == Stage::Exit;
         if visit.lantern_raised() && !raised {
             assert_eq!(f.beat, Some((Beat::SlowBlink, 0.)));
+            assert!(!visit.bounds().unwrap().intersects(&space));
             raised = true;
         }
         blink += usize::from(f.beat == Some((Beat::SlowBlink, 0.)));

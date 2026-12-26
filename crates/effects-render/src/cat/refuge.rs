@@ -697,8 +697,11 @@ impl Cat {
         let moved = flight.dive.is_some_and(|(dive, dock)| {
             self.dock_y.is_some() && dive.at(here).is_none() && view.dock != Some(dock)
         });
+        // Or a Dock has come up between it and its leap.
+        let apart = !hanging && flight.dive.is_none() && lane.dock != lane_at(here).dock;
         let reach = (flight.wall.hold[0] - flight.leap) * sign;
         let lost = moved
+            || apart
             || !flight.wall.fits([low.min(lane.y), high])
             || !self.in_sight(snow, view, flight.wall)
             || self.state != State::Climb && !(20. ..=122.).contains(&reach);
