@@ -19,6 +19,21 @@ pub(super) struct Scene {
     pub(super) idle: Option<IdleSample>,
 }
 
+#[test]
+fn a_resize_during_the_run_does_not_send_her_off_the_new_screen() {
+    let mut s = Scene::new(30, 600., None);
+    s.start();
+    s.until(State::Dash);
+    s.plow.cancel();
+    s.g.cat.rebind_display(1512., 756.);
+    s.g.snow = Snow::new(756., 982., DENSITIES[0].1, 30.);
+    s.g.desk.fit(756., 982.);
+    for _ in 0..100 {
+        s.step();
+        assert!(s.g.cat.drawing.uniforms.anchor[0] <= 756.);
+    }
+}
+
 impl Scene {
     fn new(fps: usize, x: f64, dock: Option<Rect>) -> Self {
         Self::facing(Facing::Right, fps, x, dock, CatTiming::default)

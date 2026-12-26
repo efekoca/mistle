@@ -692,7 +692,7 @@ impl Cat {
         let jumping = self.state == State::Alight;
         let here = f64::from(self.drawing.uniforms.anchor[0]);
         let Some(mut flight) = self.flight else {
-            return hanging.then_some(Way::Lost(here));
+            return Some(Way::Lost(here));
         };
         let lane = lane_at(flight.leap);
         if !hanging && !jumping {

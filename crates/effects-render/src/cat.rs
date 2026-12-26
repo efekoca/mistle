@@ -934,7 +934,12 @@ impl Cat {
         let mut leave = (lost || emptied).then_some(cat_x);
         if held {
             // The hand decides.
-        } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
+        } else if self.flight.is_some()
+            || matches!(
+                self.state,
+                State::Alarm | State::Spin | State::Dash | State::Leap | State::Climb
+            )
+        {
             match self.keep_hold(snow, view, plow, lane_at) {
                 Some(refuge::Way::Lost(x)) => leave = leave.or(Some(x)),
                 Some(refuge::Way::Down(edge, x)) => self.schedule.climb_down(edge, x, surface),
