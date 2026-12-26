@@ -931,7 +931,10 @@ impl CatSchedule {
                 }
                 self.stopping = false;
             }
-            Startled => self.flinch_in_place = false,
+            Startled => {
+                self.rear = false;
+                self.flinch_in_place = false;
+            }
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             Dash => self.clock.reset(self.bound_ms()),

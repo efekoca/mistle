@@ -14,6 +14,33 @@ const DOCK: Input = Input {
     ..IDLE
 };
 
+#[test]
+fn an_interrupted_rear_hit_does_not_turn_her_after_a_later_flinch() {
+    let mut c = rubbing(1000);
+    let at = c.now;
+    c.set_snowman(None);
+    c.update(at, DOCK, &[]);
+    c.update(
+        at + 10,
+        DOCK,
+        &[Event::BallContact {
+            id: 7,
+            speed: 290.,
+            rear: true,
+        }],
+    );
+    c.update(at + 20, DOCK, &[Event::SupportLowered]);
+    assert_eq!(c.update(at + 710, DOCK, &[Event::BallGone(7)]).state, Stand);
+    let burst = Event::Shattered {
+        x: MAN.x,
+        dock: true,
+        radius: 60.,
+        ago: 0,
+    };
+    assert_eq!(c.update(at + 720, DOCK, &[burst]).state, Startled);
+    assert_ne!(c.update(at + 1870, DOCK, &[]).state, Turn);
+}
+
 fn ready() -> CatSchedule {
     let mut c = cat();
     c.timing.stroll_percent = 100;
