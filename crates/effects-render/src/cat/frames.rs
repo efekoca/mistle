@@ -1068,7 +1068,7 @@ impl Motion {
             self.breath_origin = 0.;
             self.seated_unwind = None;
             self.interrupted_look = self.last.and_then(|(_, _, pose)| match pose.0 {
-                "lookLeft" | "lookRight" | "frontLeft" | "frontRight" | "purrAsleep" => Some(pose),
+                "lookLeft" | "lookRight" | "frontLeft" | "frontRight" => Some(pose),
                 _ => None,
             });
             // A local gesture changes neither the support pose nor the
@@ -1109,10 +1109,7 @@ impl Motion {
                     && f.stage == Stage::Hold
                     && matches!(look, "lookLeft" | "lookRight"))
         {
-            let asleep = look == "purrAsleep";
-            let rest = if asleep { breath::plain().1 } else { 0. };
             let end = match f.state {
-                State::WakeUp => 1200.,
                 State::Turn => {
                     TIMING.clip(f.state).for_posture(f.seated_turn).duration[f.reduced as usize]
                         as f64
@@ -1122,10 +1119,9 @@ impl Motion {
                 State::Sit if f.stage == Stage::ClearSnow => TIMING.snow_clear as f64,
                 _ => 320.,
             };
-            let longest = if asleep { 432. } else { 118. };
-            let settle = (end * 0.36).min(longest) * (amount - rest).abs();
+            let settle = (end * 0.36).min(118.) * amount;
             if f.local_ms < settle {
-                let pose = (look, rest + (amount - rest) * (1. - f.local_ms / settle));
+                let pose = (look, amount * (1. - f.local_ms / settle));
                 self.last = Some((f.state, f.stage, pose));
                 self.last_ms = Some(f.local_ms);
                 let angle = if f.state == State::Land {
@@ -1527,21 +1523,21 @@ impl Motion {
             && !f.reduced
         {
             const PERIOD: f64 = breath::PERIOD_MS;
-            if let Some((state, stage, previous)) = self.last
-                && state == f.state
-                && stage == f.stage
-                && previous.0 != pose.0
-            {
-                self.breath_origin = f.local_ms - breath::resume(previous) * PERIOD;
+            let last = self
+                .last
+                .filter(|last| (last.0, last.1) == (f.state, f.stage));
+            let breathing = last
+                .map(|(_, _, pose)| pose)
+                .filter(|last| last.0 == pose.0 || last.0 == "purrAsleep");
+            if last.is_some() && breathing.is_none() {
+                self.breath_origin = f.local_ms;
             }
             pose.1 = ((f.local_ms - self.breath_origin).max(0.) % PERIOD) / PERIOD;
-        }
-        if let Some((State::Sleep, _, last)) = self.last
-            && f.state == State::Sleep
-            && !f.reduced
-        {
-            let ms = raw_ms - self.last_ms.unwrap_or(raw_ms);
-            pose = breath::follow(last, pose, ms, f.purr);
+            if let ("sleep", Some(last)) = (pose.0, breathing) {
+                let ms = raw_ms - self.last_ms.unwrap_or(raw_ms);
+                pose = breath::asleep(last, pose.1, ms, f.purr);
+                self.breath_origin = f.local_ms - breath::plain(pose) * PERIOD;
+            }
         }
         if matches!(pose.0, "start" | "walk" | "stop") {
             self.last_stride = Some(pose);
@@ -1689,7 +1685,6 @@ fn sample(f: &Frame<'_>) -> Pose {
         Loaf if f.stage == Stage::Hold => ("loafRest", 0.),
         Loaf => ("loaf", envelope()),
         LieDown => ("curl", t),
-        Sleep if !f.reduced => f.purr.map_or(("sleep", 0.), breath::asleep),
         Sleep => ("sleep", 0.),
         WakeUp => ("wake", t),
         Yawn => (if f.reduced { "quietYawn" } else { "yawn" }, t),

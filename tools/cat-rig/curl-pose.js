@@ -228,7 +228,7 @@ function nestle(cat, f, a, breath, twitch, pet, calm) {
   }
 }
 
-export function curlPose(cat, f, { calm = 0, pet = 0, restTime = 0, nesting = false, dreamTime, lungs } = {}) {
+export function curlPose(cat, f, { calm = 0, pet = 0, restTime = 0, nesting = false, dreamTime } = {}) {
   const fit = fitCoat(cat, (turn) => {
     spine(cat, 128, 0, turn);
     syncBones(cat);
@@ -236,7 +236,7 @@ export function curlPose(cat, f, { calm = 0, pet = 0, restTime = 0, nesting = fa
   pose(cat, 0);
   // Shorter inspiration, longer expiration. The cheek stays on the paw.
   const phase = ((f + restTime + 13) % 192) / 192;
-  const breath = lungs ??
+  const breath =
     (phase < 0.4375 ? -Math.cos((pi * phase) / 0.4375) : Math.cos((pi * (phase - 0.4375)) / 0.5625)) *
       (1 - 0.48 * calm) +
     0.59 * pet;

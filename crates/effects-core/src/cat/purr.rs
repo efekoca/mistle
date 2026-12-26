@@ -17,7 +17,7 @@ const BREATHS: [[Ms; 2]; 15] = [
 const LENGTH: Ms = 22981;
 
 /// The share of a drawn breath that goes in.
-pub const INHALE: f64 = 0.4375;
+const INHALE: f64 = 0.4375;
 /// How long she purrs after a stroke and as she falls asleep, at least, and how long it fades.
 const STROKED: [Ms; 2] = [4000, 1500];
 const DRIFTING: [Ms; 2] = [18_000, 8000];
@@ -34,15 +34,6 @@ pub struct Sample {
     pub gain: f32,
     /// Seconds into the recording.
     pub position: f64,
-}
-
-/// Where she is in a purr.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Breath {
-    /// Breaths since it began.
-    pub taken: f64,
-    /// 1 in full voice, and less and less on the way out of it.
-    pub depth: f64,
 }
 
 #[derive(Default)]
@@ -83,7 +74,8 @@ impl Purr {
         (ms / LENGTH, ms % LENGTH)
     }
 
-    fn breath(&self, now: Ms) -> Breath {
+    /// Breaths since it began.
+    fn breath(&self, now: Ms) -> f64 {
         let (lap, at) = self.position(now);
         let i = BREATHS.partition_point(|b| b[0] <= at) - 1;
         let [start, turn] = BREATHS[i];
@@ -93,10 +85,7 @@ impl Purr {
         } else {
             INHALE + (1. - INHALE) * share(turn, end(i))
         };
-        Breath {
-            taken: (lap as usize * BREATHS.len() + i - self.first) as f64 + phase,
-            depth: f64::from(self.gain(now) / self.level),
-        }
+        (lap as usize * BREATHS.len() + i - self.first) as f64 + phase
     }
 
     /// When the breath that is under way at this time is over.
@@ -158,7 +147,7 @@ impl CatSchedule {
         self.purr.on && !self.plow
     }
 
-    pub(super) fn breath(&self) -> Option<Breath> {
+    pub(super) fn breath(&self) -> Option<f64> {
         let poses = self.stage == Stage::Hold && matches!(self.state, Petted | Sleep);
         (poses && self.purrs() && self.purr.sounds(self.now)).then(|| self.purr.breath(self.now))
     }
@@ -265,7 +254,7 @@ mod tests {
         now: Ms,
         pose: (State, Stage),
         beat: Option<Beat>,
-        breath: Option<Breath>,
+        breath: Option<f64>,
         heard: Sample,
     }
 
@@ -339,7 +328,7 @@ mod tests {
             // Drawn and heard, the breath turns in the same millisecond.
             let ms = (s.heard.position * 1000.).round() as Ms;
             let i = BREATHS.partition_point(|b| b[0] <= ms) - 1;
-            assert_eq!(breath.taken.fract() < INHALE, ms < BREATHS[i][1]);
+            assert_eq!(breath.fract() < INHALE, ms < BREATHS[i][1]);
         }
         [first.now, last.now + 1]
     }
