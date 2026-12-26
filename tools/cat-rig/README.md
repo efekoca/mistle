@@ -38,10 +38,10 @@ The first one is where most mistakes show up. It walks through the movements and
 
 ## The file format
 
-A `.mcat` file starts with the eight bytes `MCAT3D17`. After that come 127 tracks in a fixed order, 8,390 frames in total. All numbers are little-endian.
+A `.mcat` file starts with the eight bytes `MCAT3D18`. After that come 128 tracks in a fixed order, 8,655 frames in total. All numbers are little-endian.
 
 Each track has a 12-byte name and a frame count. Each frame has 25 floats and a compressed picture. The floats say where the paws are and how much weight each one carries, where you can grab the cat, how far the frame has travelled and where the snowball sits.
 
-A picture is 224 × 144 pixels in premultiplied Display P3. A second plane says where snow may lie on the fur. The track where Kiri holds a snowball has a third plane, so the paws can go in front of the ball. Pictures are Huffman coded, either on their own or as the difference from one other frame in the track. That way the app never has to unpack more than two pictures to show one.
+A picture is 224 × 144 pixels in premultiplied Display P3. A second plane says where snow may lie on the fur. The track where Kiri holds a snowball has a third plane, so the paws can go in front of the ball. Pictures are Huffman coded, either on their own or as the difference from one other frame in the same block of 256 frames within the track. That way the app never has to unpack more than two pictures to show one.
 
 `desktop-codec.mjs` writes the format and `crates/effects-render/src/cat/frames.rs` reads it. If you change one, change the other and the signature.

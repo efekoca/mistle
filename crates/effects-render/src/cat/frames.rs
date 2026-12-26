@@ -153,6 +153,7 @@ pub(super) const TRACKS: &[&str] = &[
     "jolt",
     "perk",
     "burst",
+    "rub",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -258,7 +259,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D17";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D18";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -278,7 +279,7 @@ impl FrameSet {
             let count = uint(&mut input)?;
             if !label.starts_with(name.as_bytes())
                 || label[name.len()..].iter().any(|&b| b != 0)
-                || !(1..=256).contains(&count)
+                || !(1..=512).contains(&count)
             {
                 return None;
             }
@@ -308,7 +309,8 @@ impl FrameSet {
                     return None;
                 }
                 let start = bytes.len() - input.len();
-                let reference = usize::from(take(&mut input, n)?[0]);
+                // The reference byte addresses the current block of 256 frames.
+                let reference = index / 256 * 256 + usize::from(take(&mut input, n)?[0]);
                 if reference >= count {
                     return None;
                 }
