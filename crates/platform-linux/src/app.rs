@@ -1492,12 +1492,11 @@ impl App {
                 .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-        let cat = grip.and(resident.as_ref()).map(|r| r.cat.space());
         let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
             let params = snow.params();
             let hover = |at| params.desktop_hover(desk, at, &local.windows, panel, layer);
-            let mut areas = desktop::grips(desk, cat, layer);
+            let mut areas = desktop::grips(desk, grip.as_ref(), layer);
             areas.extend(pointer.and_then(hover).map(|area| area.rect));
             areas
         });
