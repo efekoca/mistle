@@ -209,8 +209,8 @@ impl Scene {
                 return None;
             }
         }
-        // Only the render thread submits work. The last submission on this queue
-        // has completed, so no GPU writer can overlap this four-byte read.
+        // Only the render thread submits work. The last submission that could
+        // write this counter has completed, so the four-byte read is safe.
         let total = unsafe { self.scooped.contents().cast::<u32>().read() };
         Some(total.wrapping_sub(self.scooped_read.replace(total)))
     }
@@ -265,12 +265,10 @@ impl Scene {
         self.current.set(current);
         #[cfg(test)]
         self.submissions.set(self.submissions.get() + 1);
-        // Only a nonempty floor or Dock path can add to the counter. While a
-        // read is outstanding, follow the newest submission on the same queue.
+        // Following idle frames would starve readback while the GPU trails the CPU.
         if params.scoop[0] < params.scoop[1]
             || params.dock_scoop[0] < params.dock_scoop[1]
             || (params.gather_slot < SLOTS as u32 && params.return_units == 0)
-            || self.scoop_writer.take().is_some()
         {
             self.scoop_writer.set(Some(commands.clone()));
         }
@@ -956,6 +954,22 @@ mod tests {
         commands.waitUntilCompleted();
         assert_eq!(scene.scooped(), 6);
         assert_eq!(scene.scooped(), 0);
+    }
+
+    #[test]
+    fn idle_frames_leave_the_last_scoop_writer_in_place() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 30.);
+        let idle = *snow.step(&[], &[]);
+        let mut cut = idle;
+        cut.gather_slot = 0;
+        let writer = queue.commandBuffer().unwrap();
+        scene.commit(&writer, 1, &cut);
+        scene.commit(&queue.commandBuffer().unwrap(), 0, &idle);
+        let pending = scene.scoop_writer.take().unwrap();
+        assert!(std::ptr::eq(&*pending, &*writer));
     }
 
     #[test]
