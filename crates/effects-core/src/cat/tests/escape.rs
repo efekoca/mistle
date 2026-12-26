@@ -118,6 +118,21 @@ fn beside_the_edge_it_springs_from_its_coil() {
     assert!(!cat.update(now, SCREEN, &[]).close);
 }
 
+#[test]
+fn pushing_a_nearby_ball_does_not_shorten_the_next_running_leap() {
+    let (mut cat, mut now) = shoving(100);
+    assert!(cat.update(now, WORK, &[]).close);
+    now += 6000;
+    cat.update(
+        now,
+        SCREEN,
+        &[Event::PlowPassing(true), Event::Flee(at(500., 800., 2))],
+    );
+    until(&mut cat, &mut now, Dash);
+    until(&mut cat, &mut now, Leap);
+    assert!(!cat.update(now, SCREEN, &[]).close);
+}
+
 /// The run off the end of a Dock at 900, `ahead` of the cat, to an edge `beyond` that end.
 fn dive(ahead: f64, beyond: f64, height: f64) -> (Input, CatSchedule, Refuge) {
     let mut docked = SCREEN;

@@ -583,7 +583,7 @@ impl CatSchedule {
                 Startled if self.rear => -1.,
                 _ => 1.,
             },
-            close: self.close || self.state == Leap && self.springs(),
+            close: self.state == Shove && self.close || self.state == Leap && self.springs(),
             bursts: self.bursts(),
             on_dock: self.dock,
             boxed: self.boxed(),
