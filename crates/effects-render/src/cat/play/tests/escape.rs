@@ -764,6 +764,38 @@ fn a_dock_that_grows_on_the_way_to_its_end_stops_the_run() {
 }
 
 #[test]
+fn a_dock_that_goes_away_before_the_leap_drops_the_cat() {
+    // In every frame up to the leap, from a run and from standing.
+    for x in [600., 830.] {
+        for fps in [30, 60] {
+            for frames in 0.. {
+                let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+                s.window(Rect::new(900., 300., 500., 590.));
+                s.start();
+                s.until(State::Alarm);
+                for _ in 0..frames {
+                    s.step();
+                }
+                if s.g.cat.state == State::Leap {
+                    break;
+                }
+                let last = s.parts();
+                s.g.snow.set_dock(None);
+                assert_eq!(
+                    s.step(),
+                    State::Land,
+                    "{frames} frames from {x} at {fps} fps"
+                );
+                for (now, then) in s.parts().iter().zip(last) {
+                    let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                    assert!(moved < 21., "{moved:.1} pt: {then:?} -> {now:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
     let mut s = Scene::new(60, 600., Some(DOCK_RECT));
     s.window(Rect::new(900., 300., 500., 590.));
