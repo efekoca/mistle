@@ -4,10 +4,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adler32, codes, lengths } from '../desktop-codec.mjs';
 import { fallTracks } from '../desktop-fall.js';
-import { fleeTracks } from '../desktop-flee.js';
-import { wallTracks } from '../desktop-wall.js';
 import { coats } from '../coats.js';
-import { floor, height, tracks, width } from '../desktop.js';
+import { flightTracks, floor, height, tracks, width } from '../desktop.js';
 import { reactions } from '../desktop-idle.js';
 import { analyzeSwings } from './motion-swings.mjs';
 
@@ -15,6 +13,7 @@ const dir = process.argv[2] ?? process.env.MISTLE_CAT_CAPTURES ?? fileURLToPath(
 const gestureCounts = [['wash', 229], ['scratch', 133], ['preen', 145], ['watch', 157]];
 const gestures = gestureCounts.map(([id]) => id);
 const chains = [
+  'rest shy stand',
   ...gestures.map((id) => 'rest ' + id + ' rest'),
   'rest rest loaf curl sleep dream sleep sleep wake rest yawn rise stand stretch stand start walk walk stop sit rest',
   'rest flake rest', 'rest flakeLift', 'lift hang hang lower', 'land stand', 'rest front frontBlink',
@@ -310,7 +309,7 @@ function checkFrame(pixels, values, coat, track, index) {
   const reaching = Object.hasOwn(fallTracks, track);
   assert(weights.every((w) => w >= 0 && w <= 1), label);
   const load = weights.reduce((a, b) => a + b);
-  const flying = reaching || Object.hasOwn({ ...fleeTracks, ...wallTracks }, track) && load === 0;
+  const flying = reaching || Object.hasOwn(flightTracks, track) && load === 0;
   assert(Math.abs(load - (flying ? 0 : 1)) < 1e-5, label);
   for (let j = 0; j < pixels.length; j += 4) {
     const a = pixels[j + 3];
@@ -336,15 +335,15 @@ function checkFrame(pixels, values, coat, track, index) {
   }
 }
 
-assert.equal(Object.keys(tracks).length, 119);
+assert.equal(Object.keys(tracks).length, 120);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
 for (const coat of Object.keys(coats)) {
   const data = await readFile(resolve(dir, coat + '.mcat'));
   // The resident hides the preview if even one coat exceeds its per-file limit.
-  assert(data.length <= 64 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D14');
+  assert(data.length <= 80 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
+  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D15');
   let offset = 8, total = 0;
   const edges = {};
   const support = {};
@@ -411,7 +410,7 @@ for (const coat of Object.keys(coats)) {
     else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
   }
   assert.equal(offset, data.length);
-  assert.equal(total, 7656);
+  assert.equal(total, 7761);
   assert(edges.brace[0].subarray(0, width * height * 4).equals(
     edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
   for (const [a, b, start = -1] of turnSwaps) {

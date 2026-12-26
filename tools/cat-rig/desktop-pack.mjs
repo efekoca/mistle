@@ -3,10 +3,8 @@ import { resolve } from 'node:path';
 import { encodeGroup, groupSize, recorded, trackHeader } from './desktop-codec.mjs';
 import { withCanvas } from './runtime.mjs';
 import { coats } from './coats.js';
-import { floor, height, tracks, width } from './desktop.js';
+import { flightTracks, floor, height, tracks, width } from './desktop.js';
 import { fallTracks } from './desktop-fall.js';
-import { fleeTracks } from './desktop-flee.js';
-import { wallTracks } from './desktop-wall.js';
 import { desktopSnow } from './desktop-snow.js';
 
 // WebGL returns premultiplied sRGB. Convert once, in linear light, to the
@@ -57,7 +55,7 @@ function packFrame([payload, a, b, c, d, weights, head, chest, hips, play, front
   const metadata = [a, b, c, d, weights, head, chest, hips].flat();
   const reaching = Object.hasOwn(fallTracks, id);
   const load = weights.reduce((sum, w) => sum + w, 0);
-  const flying = reaching || Object.hasOwn({ ...fleeTracks, ...wallTracks }, id) && load === 0;
+  const flying = reaching || Object.hasOwn(flightTracks, id) && load === 0;
   if (!metadata.every(Number.isFinite) || Math.abs(load - (flying ? 0 : 1)) > 1e-5)
     throw Error('Invalid contacts at ' + label);
   const fit = [fitRegion(fur, head, 24, 18), fitRegion(fur, chest, 14, 14), fitRegion(fur, hips, 16, 14)];
@@ -109,7 +107,7 @@ if (!stale.every((id) => Object.hasOwn(tracks, id))) throw Error('Unknown track 
 await mkdir(dest, { recursive: true });
 for (const coat of Object.keys(coats)) {
   if (only && only !== coat) continue;
-  const parts = [Buffer.from('MCAT3D14')];
+  const parts = [Buffer.from('MCAT3D15')];
   const ready = base ? recorded(await readFile(resolve(base, coat + '.mcat'))) : new Map();
   for (const id of stale) ready.delete(id);
   await withCanvas(async (page, load) => {
@@ -136,7 +134,7 @@ for (const coat of Object.keys(coats)) {
   });
   const file = resolve(dest, coat + '.mcat');
   const data = Buffer.concat(parts);
-  if (data.length > 64 * 1024 * 1024) throw Error('Oversized coat ' + coat);
+  if (data.length > 80 * 1024 * 1024) throw Error('Oversized coat ' + coat);
   await writeFile(file + '.tmp', data);
   await rename(file + '.tmp', file);
   console.log(coat, data.length, 'bytes');

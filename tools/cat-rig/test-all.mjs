@@ -9,6 +9,7 @@ const suites = [
   'tests/life.mjs',
   'tests/stretch.mjs --subframes',
   'tests/desktop-startle.mjs',
+  'tests/desktop-shy.mjs --subframes',
   'test.mjs',
   'tests/shake.mjs --subframes',
   'tests/coats.mjs',

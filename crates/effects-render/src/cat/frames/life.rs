@@ -234,8 +234,8 @@ mod tests {
         for coat in ["black", "white", "grey", "ginger"] {
             let mut set =
                 FrameSet::parse(std::fs::read(dir.join(format!("{coat}.mcat"))).unwrap()).unwrap();
-            assert_eq!(set.tracks.len(), 119, "{coat}");
-            assert_eq!(set.poses.len(), 7656, "{coat}");
+            assert_eq!(set.tracks.len(), 120, "{coat}");
+            assert_eq!(set.poses.len(), 7761, "{coat}");
             for track in TRACKS.into_iter().chain(["shove", "shoveNear"]) {
                 let last = pace(track).last().unwrap().0;
                 assert_eq!(set.tracks[track].len(), usize::from(last) + 1);

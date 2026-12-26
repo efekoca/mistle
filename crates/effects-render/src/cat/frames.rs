@@ -145,11 +145,12 @@ pub(super) const TRACKS: &[&str] = &[
     "slideOut86",
     "shove",
     "shoveNear",
+    "shy",
 ];
 
 /// Tracks in which all four paws can be off the ground.
 fn running(id: &str) -> bool {
-    matches!(id, "spin" | "spinOut" | "bolt" | "dash" | "leap") || upright(id)
+    matches!(id, "spin" | "spinOut" | "bolt" | "dash" | "leap" | "shy") || upright(id)
 }
 
 /// Tracks up on an edge and off it again.
@@ -243,11 +244,11 @@ fn uint(input: &mut &[u8]) -> Option<usize> {
 }
 
 impl FrameSet {
-    pub(super) const MAX_BYTES: usize = 64 << 20;
+    pub(super) const MAX_BYTES: usize = 80 << 20;
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D14";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D15";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.

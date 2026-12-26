@@ -20,6 +20,7 @@ import { brace, openInAir } from './desktop-landing.js';
 import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
 import { desktopShove, shoveTracks } from './desktop-shove.js';
+import { desktopShy, shyTracks } from './desktop-shy.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
 import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
@@ -44,7 +45,9 @@ export const tracks = {
   ...fleeTracks,
   ...wallTracks,
   ...shoveTracks,
+  ...shyTracks,
 };
+export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks };
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
 
@@ -158,6 +161,7 @@ export function captureStage(stage) {
           breatheSeated(cat, u);
           break;
         case 'shove': case 'shoveNear': desktopShove(cat, id, u); break;
+        case 'shy': desktopShy(cat, u); flight = {}; break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:
           if (Object.hasOwn(fleeTracks, id)) flight = desktopFlee(cat, id, u);
