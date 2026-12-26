@@ -879,6 +879,7 @@ impl Cat {
             refuge::Lane {
                 span,
                 y: d.filter(|_| dock).map_or(floor, |d| d.y),
+                round: if dock { f64::from(p.dock_glass[3]) } else { 0. },
                 dock,
                 plowed: plow.on_dock() == Some(dock),
             }

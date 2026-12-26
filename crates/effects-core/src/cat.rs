@@ -16,7 +16,8 @@ pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 use escape::Run;
 pub use escape::{
-    BOUND_MS, Dive, Drop, Fall, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, bolt_phase,
+    BOUND_MS, Dive, Drop, Fall, JUMP_MS, LEAP_MS, PUSH, Refuge, SLIDE_MS, STROKE_MS, bolt_phase,
+    jump_airtime, leap_airtime,
 };
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
@@ -642,8 +643,9 @@ impl CatSchedule {
             return elapsed * SLIDE_MS as f64 / self.clock.duration as f64;
         }
         match self.state {
-            Alight => return self.jump_phase(),
             Dash => return self.bound_at().0,
+            Leap => return self.leap_phase(),
+            Alight => return self.jump_phase(),
             _ => {}
         }
         // Only stretch the airborne interval. Recovery keeps its cue spacing.
@@ -840,6 +842,7 @@ impl CatSchedule {
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             Dash => self.clock.reset(self.bound_ms()),
+            Leap => self.clock.reset(self.leap_ms(clip.duration[0])),
             Climb => self.clock.reset(self.climb_ms()),
             Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
             _ => {}
