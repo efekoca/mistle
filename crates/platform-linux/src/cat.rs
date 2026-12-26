@@ -93,11 +93,6 @@ impl Resident {
         self.cat.hit_target(snow, windows, visit, plow, stage)
     }
 
-    pub fn middle(&self) -> [f64; 2] {
-        let space = self.cat.space();
-        [space.x + space.width / 2.0, space.y + space.height / 2.0]
-    }
-
     /// The room for sitting on windows: `open` is the screen without its panels.
     pub fn keep_within(&mut self, open: Rect, panels: &[u32]) {
         self.cat.limit_window_perches(open, panels);

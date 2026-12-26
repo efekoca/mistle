@@ -1492,7 +1492,7 @@ impl App {
                 .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-        let cat = grip.and(resident.as_ref()).map(|r| r.middle());
+        let cat = grip.and(resident.as_ref()).map(|r| r.cat.space());
         let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
             let params = snow.params();

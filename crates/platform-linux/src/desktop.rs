@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
 use effects_core::ipc::Snowballs;
-use effects_core::objects::{Desk, Desks, Objects, PlacementError, SnowballScope};
+use effects_core::objects::{Desk, Desks, HitKind, Objects, PlacementError, SnowballScope};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, Settings, Window};
 
@@ -91,16 +91,26 @@ pub enum Wish {
     Separate,
 }
 
-/// Where a press takes hold of what lies on `desk`: every ball, the whole tree, and Kiri with her
-/// middle at `cat`. Known before the pointer gets there, as a quick hand presses at once.
-pub fn grips(desk: &Desk, cat: Option<[f64; 2]>, layer: ObjectLayer) -> Vec<Rect> {
-    let hit = |at| Some(desk.hit_area(at, &[], None, layer, false)?.rect);
+/// Where a press takes hold of what lies on `desk`: every ball, the whole tree, and Kiri, who is
+/// somewhere in `cat`. Known before the pointer gets there, as a quick hand presses at once and a
+/// finger is seen nowhere before it does.
+pub fn grips(desk: &Desk, cat: Option<Rect>, layer: ObjectLayer) -> Vec<Rect> {
+    /// Her hit areas are small. This far apart they leave out only her very edge.
+    const STEP: f64 = 8.0;
+    let hit = |at| desk.hit_area(at, &[], None, layer, false);
+    let steps = |from: f64, length: f64| {
+        (0..(length / STEP) as usize).map(move |i| from + (i as f64 + 0.5) * STEP)
+    };
+    let places = cat.into_iter().flat_map(|r| {
+        steps(r.y, r.height).flat_map(move |y| steps(r.x, r.width).map(move |x| [x, y]))
+    });
+    let body = places.filter_map(hit).filter(|a| a.kind == HitKind::Cat);
     let balls = desk.balls().map(|b| [b.x, b.center_y()]);
-    let mut grips: Vec<Rect> = balls.chain(cat).filter_map(hit).collect();
+    let mut grips: Vec<Rect> = body.chain(balls.filter_map(hit)).map(|a| a.rect).collect();
     if let Some([x, base]) = desk.tree_base() {
         // Its shape is known in bands, here from the ground up.
-        let next = |band: &Rect| hit([x, band.y - 0.5]);
-        grips.extend(std::iter::successors(hit([x, base - 0.5]), next));
+        let band = |y| Some(hit([x, y - 0.5])?.rect);
+        grips.extend(std::iter::successors(band(base), |b| band(b.y)));
     }
     grips
 }
@@ -300,6 +310,7 @@ impl Desktop {
 mod tests {
     use super::*;
     use effects_core::ipc::Command;
+    use effects_core::objects::{CatPart, CatTarget};
     use effects_core::tree::TreeGift;
 
     const ROOM: Room = Room {
@@ -439,6 +450,40 @@ mod tests {
                     assert!(!takes([x, base - tip - 2.0]) && !takes([650.0, 490.0]));
                 });
             }
+        });
+    }
+
+    #[test]
+    fn kiri_can_be_taken_anywhere_before_the_pointer_comes() {
+        in_folder("body", |path| {
+            let mut desktop = load(&path, &Settings::default());
+            desktop.on("A", ROOM, |desk| {
+                let mut cat = CatTarget::new([400.0, 500.0], [1000.0, 700.0]);
+                let part = |x, y, rx, ry| CatPart {
+                    center: [x, y],
+                    axes: [rx, ry],
+                    rotation: [1.0, 0.0],
+                };
+                let parts = [
+                    part(425.0, 470.0, 14.0, 12.0),
+                    part(408.0, 484.0, 13.0, 12.0),
+                    part(384.0, 486.0, 14.0, 12.0),
+                ];
+                parts.into_iter().for_each(|p| cat.push_part(p));
+                desk.set_cat(Some(cat));
+                let space = Rect::new(328.0, 448.0, 144.0, 52.0);
+                let grips = grips(desk, Some(space), ObjectLayer::Behind);
+                let takes = |at| grips.iter().any(|r| r.contains(at));
+                for p in parts {
+                    for turn in 0..24 {
+                        let (sin, cos) = (f64::from(turn) * 0.262).sin_cos();
+                        let [rx, ry] = p.axes.map(|r| 0.65 * r);
+                        let at = [p.center[0] + cos * rx, p.center[1] + sin * ry];
+                        assert!(takes(p.center) && takes(at), "{at:?} of {p:?}");
+                    }
+                }
+                assert!(!takes([425.0, 455.0]) && !takes([360.0, 486.0]));
+            });
         });
     }
 
