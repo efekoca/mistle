@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn every_scene_moves_at_night_and_stays_faint_by_day() {
-        let painter = Painter::new(None).unwrap();
+        let painter = Painter::new(None, None).unwrap();
         let motion = Motion::new(&painter).unwrap();
         use MotionScene::*;
         for scene in [AuroraFjord, AlpineVillage, PineValley, LanternBridge] {
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn geese_cross_their_strip_of_the_sky() {
-        let painter = Painter::new(None).unwrap();
+        let painter = Painter::new(None, None).unwrap();
         let motion = Motion::new(&painter).unwrap();
         let screen = SCREEN.map(|n| n as f32);
         let mut watch = Watch::default();

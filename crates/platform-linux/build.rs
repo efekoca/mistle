@@ -71,6 +71,7 @@ fn main() {
         ..Default::default()
     };
     let mut table = String::from("pub const ENTRY_POINTS: &[Entry] = &[\n");
+    let (mut buffers, mut group) = (0, 0);
     for ep in &module.entry_points {
         let (compact, compact_info) = pipeline_constants::process_overrides(
             &module,
@@ -90,6 +91,9 @@ fn main() {
             })
             .collect();
         bindings.sort();
+        let stored = bindings.iter().filter(|b| b.2.ends_with("Storage"));
+        buffers = buffers.max(stored.count());
+        group = group.max(ep.workgroup_size.iter().product::<u32>());
 
         let pipeline = spv::PipelineOptions {
             shader_stage: ep.stage,
@@ -121,7 +125,16 @@ fn main() {
         )
         .unwrap();
     }
-    writeln!(table, "];\npub const PLOW_SCALE: f32 = {PLOW_SCALE};").unwrap();
+    writeln!(
+        table,
+        "];
+pub const PLOW_SCALE: f32 = {PLOW_SCALE};
+/// The most storage buffers one stage uses.
+pub const STORAGE_BUFFERS: u32 = {buffers};
+/// The most invocations in a workgroup, all of them along X.
+pub const WORKGROUP: u32 = {group};"
+    )
+    .unwrap();
     fs::write(out.join("spirv.rs"), table).expect("write the entry point table");
 }
 

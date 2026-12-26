@@ -253,7 +253,8 @@ impl Chain {
         }))
     }
 
-    /// Shows the page taken last, drawn by now. False when it didn't get to the screen.
+    /// Shows the page taken last. It has to be drawn by now: with one that isn't, NVIDIA's driver
+    /// may show an older picture for a moment. False when it didn't get to the screen.
     pub fn show(&mut self) -> Result<bool> {
         let Some(index) = self.taken.take() else {
             return Ok(false);

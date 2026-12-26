@@ -14,7 +14,9 @@ use wayland_client::protocol::{
     wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm::WlShm, wl_shm_pool::WlShmPool,
     wl_surface::WlSurface,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+use wayland_client::{
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, delegate_noop,
+};
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1;
 use wayland_protocols::wp::color_management::v1::client::wp_color_management_surface_v1::WpColorManagementSurfaceV1;
@@ -34,6 +36,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 use crate::scene::{Painter, Target};
 use effects_render::motion::canvas;
 
+mod card;
 mod chain;
 mod colour;
 mod hand;
@@ -193,6 +196,8 @@ struct State {
     /// Taken away once the events at hand are through, since that calls into the driver.
     gone: Vec<Output>,
     covers: u32,
+    /// The device number of the one the compositor draws with.
+    card: Option<u64>,
 }
 
 impl State {
@@ -225,11 +230,25 @@ pub struct Overlay {
     copying: bool,
 }
 
-/// How an error starts that says so.
+/// How the error starts that says so.
 pub const LOST: &str = "lost the compositor";
+/// How the error starts that says the compositor ended the connection over something it was sent.
+/// That may be a picture from a GPU it can't read from.
+pub const REFUSED: &str = "the compositor refused";
 
-fn lost(e: impl std::fmt::Display) -> String {
-    format!("{LOST}: {e}")
+fn lost(e: WaylandError) -> String {
+    match e {
+        WaylandError::Protocol(e) => format!("{REFUSED}: {e}"),
+        e => format!("{LOST}: {e}"),
+    }
+}
+
+/// The same for what handling events or a round trip came to.
+fn undone(e: DispatchError) -> String {
+    match e {
+        DispatchError::Backend(e) => lost(e),
+        e => format!("{LOST}: {e}"),
+    }
 }
 
 /// Whether it went through; false when the socket is full or empty for now, which is no loss.
@@ -278,7 +297,9 @@ impl Overlay {
             keys: keys::Keys::default(),
             gone: Vec::new(),
             covers: 0,
+            card: None,
         };
+        card::ask(&globals, &handle);
         for global in globals.contents().clone_list() {
             if global.interface == "wl_output" {
                 state.bind(globals.registry(), &handle, global.name, global.version);
@@ -290,17 +311,28 @@ impl Overlay {
             connection,
             copying: false,
         };
-        overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
+        overlay
+            .queue
+            .roundtrip(&mut overlay.state)
+            .map_err(undone)?;
         let handle = overlay.queue.handle();
         let colours = overlay.state.colours.as_mut();
         if colours.is_some_and(|c| c.describe(&handle)) {
-            overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
+            overlay
+                .queue
+                .roundtrip(&mut overlay.state)
+                .map_err(undone)?;
         }
         Ok(overlay)
     }
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    /// The device number of the card the compositor draws with, if it tells.
+    pub fn card(&self) -> Option<u64> {
+        self.state.card
     }
 
     /// Whether pictures can be shown at less than their full strength.
@@ -501,7 +533,10 @@ impl Overlay {
 
     /// Handles the events that have come; whether there were any.
     fn dispatch(&mut self) -> Result<bool, String> {
-        let handled = self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
+        let handled = self
+            .queue
+            .dispatch_pending(&mut self.state)
+            .map_err(undone)?;
         self.state.gone.clear();
         Ok(handled > 0)
     }

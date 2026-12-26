@@ -132,8 +132,9 @@ pub struct Painter {
 
 impl Painter {
     /// With a `connection`, pictures can go straight to its surfaces if the GPU can do that.
-    pub fn new(connection: Option<&Connection>) -> Result<Rc<Self>> {
-        let gpu = Rc::new(Gpu::new(connection)?);
+    /// `card` is the device number of the one the compositor draws with.
+    pub fn new(connection: Option<&Connection>, card: Option<u64>) -> Result<Rc<Self>> {
+        let gpu = Rc::new(Gpu::new(connection, card)?);
         let pass = gpu.render_pass(FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)?;
         let screen_pass = if gpu.presenter.is_some() {
             gpu.render_pass(FORMAT, vk::ImageLayout::PRESENT_SRC_KHR)?

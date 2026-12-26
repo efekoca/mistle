@@ -39,13 +39,14 @@ use crate::hesper::Hesper;
 use crate::hide::Curtain;
 use crate::ipc::Said;
 use crate::kwin::{self, Bar, Feed, Windows};
-use crate::overlay::{LOST, Overlay, Page, Place, Size};
+use crate::overlay::{LOST, Overlay, Page, Place, REFUSED, Size};
 use crate::plasma::when_ready;
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray, last_word};
 use crate::update::{self, Offer, Updates, Way};
+use crate::vulkan::STUCK;
 use crate::{Options, crash, games, home, ipc, login, screens};
 
 mod away;
@@ -61,6 +62,9 @@ const RETURN: Duration = Duration::from_secs(30);
 /// What goes wrong sooner after Mistle's start would do so again, or is because of Mistle, which
 /// then stays away.
 const SETTLED: Duration = Duration::from_secs(60);
+/// Set where every picture is to be copied to the screen: by Mistle once the straight way failed,
+/// or by hand, as some drivers need it.
+const COPY: &str = "MISTLE_COPY_FRAMES";
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
 
@@ -423,15 +427,20 @@ pub fn run(options: Options) -> Result<(), String> {
     if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
         eprintln!("can't note that Mistle ended well: {e}");
     }
-    // A driver that was reset takes its device along, and only a new one draws again.
-    if let Err(e) = &ran
-        && start.elapsed() > SETTLED
-        && (!e.starts_with(LOST) || compositor_returns(&ending))
-        && let Some(program) = login::program()
-    {
-        eprintln!("starting again, as {e}");
-        let e = update::restart(&program, false);
-        return Err(format!("couldn't start again: {e}"));
+    if let Err(e) = &ran {
+        // Pictures the compositor can't read end the connection, and ones the driver never finishes
+        // stop everything. Copied ones do neither, so that is worth a try at once.
+        let copy = (e.starts_with(REFUSED) || e.starts_with(STUCK))
+            .then_some(COPY)
+            .filter(|copy| std::env::var_os(copy).is_none());
+        // A driver that was reset takes its device along, and only a new one draws again.
+        let again = copy.is_some()
+            || start.elapsed() > SETTLED && (!e.starts_with(LOST) || compositor_returns(&ending));
+        if again && let Some(program) = login::program() {
+            eprintln!("starting again, as {e}");
+            let e = update::restart(&program, copy);
+            return Err(format!("couldn't start again: {e}"));
+        }
     }
     if let Some(path) = &path {
         // The lock beside it is still ours. A refused connection says the same, so it may fail.
@@ -444,7 +453,7 @@ pub fn run(options: Options) -> Result<(), String> {
         .as_deref()
         .and_then(Path::parent)
         .is_some_and(home::close);
-    let e = update::restart(&image, home);
+    let e = update::restart(&image, home.then_some(home::REOPEN));
     Err(format!("the new version didn't start: {e}"))
 }
 
@@ -465,9 +474,9 @@ fn attend(
             Some(_) => "Mistle needs KDE Plasma. This desktop can’t show it yet.",
         });
     })?;
-    // For trying the slower way, which some drivers need, on any machine.
-    let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
-    let painter = Painter::new((!copying).then_some(overlay.connection())).inspect_err(|_| {
+    let straight = std::env::var_os(COPY).is_none();
+    let connection = straight.then_some(overlay.connection());
+    let painter = Painter::new(connection, overlay.card()).inspect_err(|_| {
         last_word(
             "Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.",
         );
@@ -577,43 +586,13 @@ fn attend(
     } else if std::env::var_os(home::REOPEN).is_some() {
         app.open_home(false);
     }
-    loop {
-        mailbox.silence();
-        for event in inbox.try_iter() {
-            match app.hear(event) {
-                Heard::Fine => {}
-                Heard::Quit => {
-                    app.overlay.close();
-                    app.leave_wallpaper();
-                    return Ok(None);
-                }
-                Heard::Replaced(image) => {
-                    app.overlay.close();
-                    return Ok(Some(image));
-                }
-            }
-        }
-        if rings(ending) {
-            app.overlay.close();
-            return Ok(None);
-        }
-        app.touch();
-        app.changed |= app.control.check_break(clock());
-        let away = app.mind_away();
-        let frame = app.frame()?;
-        let timeouts = [
-            frame,
-            away,
-            app.mind_wallpaper(),
-            app.enliven()?,
-            app.mind_updates(),
-        ];
-        app.publish();
-        let mut others = vec![mailbox.bell.as_fd(), ending.as_fd()];
-        others.extend(app.backdrop.changes.as_ref().map(AsFd::as_fd));
-        app.overlay
-            .wait(timeouts.into_iter().flatten().min(), &others)?;
+    let ended = app.follow(&mailbox, &inbox, ending);
+    if ended.as_ref().is_err_and(|e| e.starts_with(STUCK)) {
+        // The driver would wait for the GPU before it lets go of anything.
+        (app.feed, app.server, app.tray) = (None, None, None);
+        std::mem::forget(app);
     }
+    ended
 }
 
 #[derive(PartialEq)]
@@ -625,6 +604,52 @@ enum Heard {
 }
 
 impl App {
+    /// Lets it snow until Mistle has to end; gives the program that then takes its place, if any.
+    fn follow(
+        &mut self,
+        mailbox: &Mailbox,
+        inbox: &Receiver<Event>,
+        ending: &OwnedFd,
+    ) -> Result<Option<PathBuf>, String> {
+        loop {
+            mailbox.silence();
+            for event in inbox.try_iter() {
+                match self.hear(event) {
+                    Heard::Fine => {}
+                    Heard::Quit => {
+                        self.overlay.close();
+                        self.leave_wallpaper();
+                        return Ok(None);
+                    }
+                    Heard::Replaced(image) => {
+                        self.overlay.close();
+                        return Ok(Some(image));
+                    }
+                }
+            }
+            if rings(ending) {
+                self.overlay.close();
+                return Ok(None);
+            }
+            self.touch();
+            self.changed |= self.control.check_break(clock());
+            let away = self.mind_away();
+            let frame = self.frame()?;
+            let timeouts = [
+                frame,
+                away,
+                self.mind_wallpaper(),
+                self.enliven()?,
+                self.mind_updates(),
+            ];
+            self.publish();
+            let mut others = vec![mailbox.bell.as_fd(), ending.as_fd()];
+            others.extend(self.backdrop.changes.as_ref().map(AsFd::as_fd));
+            self.overlay
+                .wait(timeouts.into_iter().flatten().min(), &others)?;
+        }
+    }
+
     fn seconds(&self, at: Instant) -> f64 {
         at.duration_since(self.start).as_secs_f64()
     }
@@ -1492,12 +1517,11 @@ impl App {
                 .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-        let cat = grip.and(resident.as_ref()).map(|r| r.middle());
         let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
             let params = snow.params();
             let hover = |at| params.desktop_hover(desk, at, &local.windows, panel, layer);
-            let mut areas = desktop::grips(desk, cat, layer);
+            let mut areas = desktop::grips(desk, grip.as_ref(), layer);
             areas.extend(pointer.and_then(hover).map(|area| area.rect));
             areas
         });

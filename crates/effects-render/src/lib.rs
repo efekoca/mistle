@@ -182,23 +182,45 @@ impl Surface {
         }
     }
 
-    /// Throws `shed` of the pile's bands at `vel`, as clumps from `cursor` on; returns the next
-    /// free clump.
-    fn throw(&mut self, shed: f32, vel: [f32; 2], cursor: u32) -> u32 {
-        (self.shed, self.vel, self.debris) = (shed, vel, cursor);
-        (cursor + self.columns() as u32) % DEBRIS as u32
+    /// Throws `shed` of the pile's bands at `vel`, as clumps out of `ring`.
+    fn throw(&mut self, shed: f32, vel: [f32; 2], ring: &mut Ring) {
+        let clumps = ring.take(self.columns() as u32);
+        (self.shed, self.vel, self.debris) = (shed, vel, clumps);
     }
 
     /// Moves the pile `shift` columns, from `had` columns to this surface's width; what is left
-    /// outside falls as clumps from `cursor` on. Returns the next free clump.
-    fn resize(&mut self, shift: i32, had: i32, cursor: u32) -> u32 {
+    /// outside falls as clumps out of `ring`. Returns whether anything does.
+    fn resize(&mut self, shift: i32, had: i32, ring: &mut Ring) -> bool {
         let fell = shift.clamp(0, had) + (had - self.columns() - shift).max(0);
-        (self.shift, self.had, self.debris) = (shift, had as u32, cursor);
-        (cursor + fell as u32) % DEBRIS as u32
+        (self.shift, self.had, self.debris) = (shift, had as u32, ring.take(fell as u32));
+        fell > 0
     }
 
     fn columns(&self) -> i32 {
         (self.width * self.inv_col_w).ceil().min(COLS as f32) as i32
+    }
+}
+
+/// The clump particles, handed out in turn.
+#[derive(Clone, Copy, Default)]
+struct Ring {
+    next: u32,
+    /// How many are taken this frame.
+    taken: u32,
+}
+
+impl Ring {
+    /// The first of `count` clumps no other pile gets this frame; `DEBRIS` when too few are left,
+    /// and what falls is then gone at once.
+    fn take(&mut self, count: u32) -> u32 {
+        const ALL: u32 = DEBRIS as u32;
+        if self.taken + count > ALL {
+            return ALL;
+        }
+        let first = self.next;
+        self.taken += count;
+        self.next = (first + count) % ALL;
+        first
     }
 }
 
@@ -473,8 +495,8 @@ pub struct Snow {
     motion: [Motion; SLOTS],
     /// Throws seen in readings between frames, for the next step.
     pending: [Option<Throw>; SLOTS],
-    /// Next free clump particle, and until when one may be flying.
-    cursor: u32,
+    ring: Ring,
+    /// Until when a clump may be flying.
     debris_until: f64,
     /// The Dock and the gap under it, as last set. A Dock gone for now keeps its pile, like a
     /// window.
@@ -549,7 +571,7 @@ impl Snow {
             last_move: f64::NEG_INFINITY,
             motion: Default::default(),
             pending: [None; SLOTS],
-            cursor: 0,
+            ring: Ring::default(),
             debris_until: f64::NEG_INFINITY,
             dock: None,
             slide: dock::Slide::default(),
@@ -953,6 +975,7 @@ impl Snow {
         if self.flow.step(self.params.dt) {
             self.apply();
         }
+        self.ring.taken = 0;
         let p = &mut self.params;
         p.time = now.rem_euclid(CLOCK_PERIOD) as f32;
         self.elapsed += f64::from(p.dt);
@@ -1004,7 +1027,7 @@ impl Snow {
                 had: 0,
                 ..self.shown[s]
             };
-            self.cursor = p.surface[s].throw(SPILL, [0.0; 2], self.cursor);
+            p.surface[s].throw(SPILL, [0.0; 2], &mut self.ring);
         }
         let mut clear = 0;
         let mut order = 0;
@@ -1023,9 +1046,7 @@ impl Snow {
                 ..Surface::with_width(d.width as f32 - left - right)
             };
             if let Some((shift, had)) = self.placement[DOCK].place(d.x, &p.surface[DOCK]) {
-                let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
-                fell |= cursor != self.cursor;
-                self.cursor = cursor;
+                fell |= p.surface[DOCK].resize(shift, had, &mut self.ring);
             }
             p.rect[0] = [d.x as f32, d.y as f32, d.width as f32, d.height as f32];
             order = 1;
@@ -1108,9 +1129,7 @@ impl Snow {
             let now = self.motion[slot].sample(w.seen, f);
             let mut dropped = false;
             if let Some((shift, had)) = self.placement[slot].place(f.x, &p.surface[slot]) {
-                let cursor = p.surface[slot].resize(shift, had, self.cursor);
-                dropped = cursor != self.cursor;
-                self.cursor = cursor;
+                dropped = p.surface[slot].resize(shift, had, &mut self.ring);
             }
             fell |= dropped;
             // What falls off a resized pile uses this frame's clumps; a throw waits a frame, and
@@ -1121,7 +1140,7 @@ impl Snow {
             } else if let Some(throw) = throw {
                 let (shed, vel) = tear(throw, self.reduce_motion);
                 if shed > 0.0 {
-                    self.cursor = p.surface[slot].throw(shed, vel, self.cursor);
+                    p.surface[slot].throw(shed, vel, &mut self.ring);
                 }
             }
             let surf = &mut p.surface[slot];
@@ -1130,13 +1149,13 @@ impl Snow {
                 if columns != 0 {
                     // What slides off an end falls at the snow's speed.
                     surf.vel = [speed as f32, 0.0];
-                    self.cursor = surf.resize(-columns, surf.columns(), self.cursor);
+                    surf.resize(-columns, surf.columns(), &mut self.ring);
                     fell = true;
                 }
             }
             if self.clean && surf.had == 0 {
                 self.piled &= !(1 << slot);
-                self.cursor = surf.throw(SPILL, [0.0; 2], self.cursor);
+                surf.throw(SPILL, [0.0; 2], &mut self.ring);
             }
             self.shown[slot] = p.surface[slot];
         }
@@ -1304,9 +1323,10 @@ impl Snow {
             if start > end {
                 continue;
             }
-            let ring = DEBRIS as i64;
-            surf.debris = (i64::from(self.cursor) - start).rem_euclid(ring) as u32;
-            self.cursor = ((i64::from(self.cursor) + end - start + 1) % ring) as u32;
+            surf.debris = match self.ring.take((end - start + 1) as u32) {
+                none if none == DEBRIS as u32 => none,
+                first => (i64::from(first) - start).rem_euclid(DEBRIS as i64) as u32,
+            };
             mask |= 1 << s;
         }
         p.sweep_mask = mask;
@@ -1722,7 +1742,7 @@ mod tests {
         assert_eq!(snow.step(&[w], &[]).debris, 0, "nothing to sweep");
         assert_eq!(snow.step(&[], &[]).debris, 0, "closed while clean");
         assert_eq!(snow.step(&[window(2, 100.0)], &[]).debris, 0);
-        assert_eq!(snow.cursor, 0);
+        assert_eq!(snow.ring.next, 0);
     }
 
     #[test]
@@ -2375,7 +2395,7 @@ mod tests {
         // At 2.5 pt per column, x 2500 is column 1000. Reserve one extra on the left.
         assert_eq!(p.sweep_mask, 1);
         assert_eq!((p.surface[0].debris + 999) % DEBRIS as u32, 0);
-        assert_eq!(snow.cursor, 25);
+        assert_eq!(snow.ring.next, 25);
     }
 
     #[test]
@@ -2391,7 +2411,7 @@ mod tests {
         let p = snow.step(&[w], &[]);
         assert_eq!(p.sweep_mask, 0b10);
         assert_eq!((p.surface[1].debris + 999) % DEBRIS as u32, 0);
-        assert_eq!(snow.cursor, 25);
+        assert_eq!(snow.ring.next, 25);
     }
 
     #[test]
@@ -2404,7 +2424,7 @@ mod tests {
                 w.seen = f64::from(i) / 16.0;
                 let s = snow.step(&[w], &[]).surface[1];
                 moved += s.shift;
-                assert_eq!(snow.cursor, moved as u32);
+                assert_eq!(snow.ring.next, moved as u32);
             }
             moved
         };
@@ -2712,13 +2732,39 @@ mod tests {
     }
 
     #[test]
+    fn piles_that_fall_together_never_share_a_clump() {
+        let mut snow = Snow::new(2048.0, 1200.0, DENSITIES[1].1, 30.0);
+        let windows: Vec<Window> = (1..=6)
+            .map(|id| Window {
+                id,
+                frame: Rect::new(0.0, 100.0 * f64::from(id), 2048.0, 90.0),
+                seen: 0.0,
+            })
+            .collect();
+        snow.step(&windows, &[]);
+        snow.set_clean_windows(true);
+        let p = *snow.step(&windows, &[]);
+        let fallen = || p.surface.iter().filter(|s| s.shed > 0.0);
+        assert_eq!(fallen().count(), 6);
+        let mut firsts: Vec<u32> = fallen().map(|s| s.debris).collect();
+        firsts.sort_unstable();
+        let all = DEBRIS as u32;
+        assert_eq!(firsts, [0, 1024, 2048, 3072, all, all]);
+        snow.set_clean_windows(false);
+        snow.step(&windows, &[]);
+        snow.set_clean_windows(true);
+        let p = *snow.step(&windows, &[]);
+        assert_eq!(p.surface[1].debris, 0, "the next frame has clumps again");
+    }
+
+    #[test]
     fn a_wide_window_resizing_from_the_left_keeps_the_right_edge_anchored() {
         let mut snow = snow();
         let mut resize = |width| {
             let s = snow
                 .step(&[sized_window(1400.0 - width, width)], &[])
                 .surface[1];
-            (s.col_w, s.had, s.shift, snow.cursor)
+            (s.col_w, s.had, s.shift, snow.ring.next)
         };
         assert_eq!(resize(2046.0), (2.0, 0, 0, 0));
         assert_eq!(resize(4096.0), (4.0, 1023, -1, 0));
@@ -2739,9 +2785,9 @@ mod tests {
         };
         // The pile's shift, the clumps taken for what falls, and whether clumps run.
         let step = |snow: &mut Snow, windows: &[Window], held: &[u32]| {
-            let before = snow.cursor;
+            let before = snow.ring.next;
             let p = *snow.step(windows, held);
-            let taken = (snow.cursor + DEBRIS as u32 - before) % DEBRIS as u32;
+            let taken = (snow.ring.next + DEBRIS as u32 - before) % DEBRIS as u32;
             (p.surface[1].shift, taken, p.debris > 0)
         };
         assert_eq!(step(&mut snow, &[at(7, 300.0, 400.0)], &[]), (0, 0, false));
