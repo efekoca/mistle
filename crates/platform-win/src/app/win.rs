@@ -77,7 +77,7 @@ use crate::geometry::{DisplayLayout, WindowCandidate, is_candidate_ignored};
 use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
-use crate::overlay::OverlayWindow;
+use crate::overlay::{Fade, OverlayWindow};
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
 use crate::tracking::{self, SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
@@ -115,11 +115,13 @@ const TIMER_MOTION_COVER_PAUSE: usize = 7;
 const TIMER_HIDE_FOLLOW: usize = 8;
 const TIMER_HOME: usize = 9;
 const TIMER_WALLPAPER_CHECK: usize = 10;
+const TIMER_FADE_LOOK: usize = 11;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 /// The taskbar is back in its place well before this after it was told to stay.
 const TASKBAR_RETURN: Duration = Duration::from_secs(1);
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
+const FADE_LOOK_INTERVAL_MS: u32 = 50;
 const HESPER_POLL_INTERVAL_MS: u32 = 1_000;
 const HESPER_RETURN_INTERVAL_MS: u32 = 150;
 const DEFERRED_DRAIN_LIMIT: usize = 16;
@@ -353,6 +355,7 @@ struct App {
     panel_state: PanelState,
     pause_events: PauseEventTracker,
     last_sent_active: Option<(Vec<bool>, Vec<bool>)>,
+    fades_until: Instant,
     tray_synced: Option<(Status, bool, Option<u64>)>,
     recovery_attempts: u32,
     gpu_recovery_attempts: u32,
@@ -1036,6 +1039,9 @@ impl App {
         if send_to_render && !self.recovering && self.last_sent_active.as_ref() != Some(&next) {
             self.last_sent_active = Some(next.clone());
             let (active, fades) = next;
+            self.fades_until = Instant::now() + Duration::from_nanos(Fade::NS);
+            let look = fades.contains(&true).then_some(FADE_LOOK_INTERVAL_MS);
+            self.set_timer(TIMER_FADE_LOOK, look);
             self.render.send(RenderCommand::SetActive { active, fades });
         }
         self.sync_ambient(false);
@@ -1300,6 +1306,7 @@ impl App {
             TIMER_BREAK_EXPIRY,
             TIMER_WALLPAPER_CHANGE,
             TIMER_WALLPAPER_CHECK,
+            TIMER_FADE_LOOK,
             TIMER_HESPER_POLL,
             TIMER_MOTION_COVER_PAUSE,
             TIMER_HIDE_FOLLOW,
@@ -2799,6 +2806,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             panel_state: initial_decision.state,
             pause_events,
             last_sent_active: None,
+            fades_until: Instant::now(),
             tray_synced: None,
             recovery_attempts: 0,
             gpu_recovery_attempts: 0,
@@ -3003,6 +3011,7 @@ unsafe extern "system" fn control_wnd_proc(
             }
             TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
             TIMER_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
+            TIMER_FADE_LOOK => look_during_fade(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
             TIMER_HOME => {
                 let _ = try_with_app(App::listen_for_home);
@@ -3032,6 +3041,17 @@ unsafe extern "system" fn control_wnd_proc(
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+/// While the user's pause fades the snow out, an app can still fill the screen, and by then no
+/// window event tells of that.
+fn look_during_fade() {
+    refresh_foreground(false);
+    let _ = try_with_app(|app| {
+        if app.fades_until <= Instant::now() {
+            app.set_timer(TIMER_FADE_LOOK, None);
+        }
+    });
 }
 
 /// Refreshes foreground window rect and game state, notifying `Watcher` outside any `APP` borrow.
