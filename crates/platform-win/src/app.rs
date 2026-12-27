@@ -19,7 +19,7 @@ use effects_core::crash::Reports;
 use effects_core::effects_break::{Clock, EffectsBreak, MAX_MINUTES};
 use effects_core::ipc::server::Client;
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
-use effects_core::panel::{Context, Event, Panel, State as PanelState, Status};
+use effects_core::panel::{Action, Context, Event, Panel, State as PanelState, Status};
 use effects_core::power::PowerState;
 use effects_core::recipe::Recipe;
 use effects_core::retry::RetryBackoff;
@@ -787,6 +787,24 @@ fn build_panel_model(
         else_hidden,
     };
     Panel::new(settings, context, local_minutes)
+}
+
+/// The title and text for actions that were refused together. One notice after another would only
+/// show the last.
+fn refusal_notice(refusals: &[(Action, &str)]) -> Option<(&'static str, String)> {
+    let mut lines: Vec<(&str, &str)> = Vec::new();
+    for (action, reason) in refusals {
+        let line = action.refusal().map(|title| (title, *reason));
+        lines.extend(line.filter(|line| !lines.contains(line)));
+    }
+    let (title, reason) = *lines.first()?;
+    let more = lines[1..]
+        .iter()
+        .map(|(title, why)| format!("\n{title}: {why}"));
+    Some((
+        title,
+        std::iter::once(reason.to_owned()).chain(more).collect(),
+    ))
 }
 
 fn take_tray_sync(
@@ -2445,7 +2463,6 @@ impl DeferredUiEvents {
 
 #[cfg(test)]
 mod tests {
-    use effects_core::panel::Action;
     use effects_core::power::{PowerState, Thermal};
     use effects_core::screens::Display;
     use effects_core::weather;
@@ -3000,6 +3017,25 @@ mod tests {
             assert!(!evaluate_pause(&inputs).active[0]);
             assert_eq!(fading(&inputs), fades, "{inputs:?}");
         }
+    }
+
+    #[test]
+    fn actions_refused_together_are_all_explained() {
+        let wait = "Wait for snow to resume.";
+        assert_eq!(refusal_notice(&[]), None);
+        assert_eq!(refusal_notice(&[(Action::Pause, wait)]), None);
+        let make = (Action::Make, "Try again on a connected display.");
+        let (title, text) = refusal_notice(&[make]).unwrap();
+        assert_eq!(
+            (Some(title), text.as_str()),
+            (Action::Make.refusal(), make.1)
+        );
+        let all = refusal_notice(&[make, make, (Action::Invite, wait)]).unwrap();
+        assert_eq!(all.0, title);
+        assert_eq!(
+            all.1,
+            "Try again on a connected display.\nCan’t Invite Hesper: Wait for snow to resume."
+        );
     }
 
     #[test]

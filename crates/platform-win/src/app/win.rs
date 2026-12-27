@@ -65,7 +65,7 @@ use super::{
     is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop,
     pair_wallpaper_ownership, plan_break_timer, plan_console_attach, plan_layout_change,
     plan_monitor_specs, recipe_scene_command, recovery_delay_ms, recovery_pause_decision,
-    resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
+    refusal_notice, resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
     restore_wallpaper_on_exit_with, sync_tracking_counters, sync_wallpaper_with,
     system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync, taskbar_wait,
     unix_ms_to_filetime_ticks, update_resolved_monitors, wallpaper_open_delay_ms,
@@ -1910,7 +1910,7 @@ fn drain_ipc() {
 }
 
 fn drain_render_events() {
-    let mut refusal = None;
+    let mut refusals = Vec::new();
     let outcome = APP.with(|cell| {
         let Ok(mut slot) = cell.try_borrow_mut() else {
             return BorrowApp::Busy;
@@ -1985,7 +1985,7 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None => refusal = Some((Action::Make, reason)),
+                    None => refusals.push((Action::Make, reason)),
                 },
                 RenderEvent::EventStatusChanged { event, covered } => {
                     app.current_event = event;
@@ -2008,8 +2008,8 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None if request == Event::Hesper => refusal = Some((Action::Invite, reason)),
-                    None => refusal = Some((Action::Plow, reason)),
+                    None if request == Event::Hesper => refusals.push((Action::Invite, reason)),
+                    None => refusals.push((Action::Plow, reason)),
                 },
                 RenderEvent::HesperStarted => {
                     app.desktop.hesper_started(
@@ -2038,9 +2038,7 @@ fn drain_render_events() {
         BorrowApp::Busy => defer(|d| d.render_events = true),
         BorrowApp::Absent => {}
     }
-    if let Some((action, reason)) = refusal {
-        refused(action, reason);
-    }
+    refused(&refusals);
 }
 
 fn poll_hesper_surprise() {
@@ -2388,7 +2386,7 @@ fn handle_action(action: Action) {
         let anchor = tray_anchor_or_cursor();
         match try_with_app(|app| app.make_snowball_from_tray(anchor)) {
             BorrowApp::Ran(Ok(())) | BorrowApp::Absent => {}
-            BorrowApp::Ran(Err(err)) => refused(action, &err),
+            BorrowApp::Ran(Err(err)) => refused(&[(action, &err)]),
             BorrowApp::Busy => eprintln!("Skipping action {action:?}: UI state busy"),
         }
         return;
@@ -2427,7 +2425,7 @@ fn handle_action(action: Action) {
                     None => SnowballScope::All,
                 };
                 if let Err(err) = desktop.clear(scope, Some(counts)) {
-                    refused(action, &err);
+                    refused(&[(action, &err)]);
                 }
                 let _ = try_with_app(|_| ());
             }
@@ -2443,15 +2441,17 @@ fn handle_action(action: Action) {
         }
     };
     if let Err(err) = apply_command_external(&command, break_clock(), None, None) {
-        refused(action, &err);
+        refused(&[(action, &err)]);
     }
 }
 
-/// Says why `action` from the menu did nothing.
-fn refused(action: Action, reason: &str) {
-    eprintln!("Ignoring action {action:?}: {reason}");
-    if let Some(title) = action.refusal() {
-        with_tls(&TRAY, |tray| tray.notify(title, reason));
+/// Says why actions from the menu did nothing.
+fn refused(refusals: &[(Action, &str)]) {
+    for (action, reason) in refusals {
+        eprintln!("Ignoring action {action:?}: {reason}");
+    }
+    if let Some((title, text)) = refusal_notice(refusals) {
+        with_tls(&TRAY, |tray| tray.notify(title, &text));
     }
 }
 
