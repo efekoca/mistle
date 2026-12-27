@@ -264,11 +264,24 @@ test("a submitted cat name stays in its field until the agent answers", (t) => {
   assert.equal(update({ cat_name: "Luna B" }), "Luna B");
   assert.equal(update({ cat_name: "Kiri" }), "");
 
+  const fail = (message) => {
+    host({ type: "agent_message", message: { type: "error", message } });
+    tick();
+  };
   type("Boris");
   enter();
-  host({ type: "agent_message", message: { type: "error", message: "Couldn’t save your settings." } });
-  tick();
+  fail("Couldn’t save your settings.");
   assert.equal(field().value, "");
+
+  // The error of another command says nothing about the name.
+  type("Luna");
+  enter();
+  fail("Couldn’t save desktop positions.");
+  type("Kiri");
+  enter();
+  assert.deepEqual(sent.at(-1).command, { type: "set_cat_name", name: "Kiri" });
+  assert.equal(update({ cat_name: "Luna" }), "");
+  assert.equal(update({ cat_name: "Kiri" }), "");
 });
 
 /** Records the round flakes of every canvas, whose pictures load at once unless `slow` names them. */
@@ -438,8 +451,8 @@ test("a reset tree is confirmed only once the agent has saved it", (t) => {
   tick();
   assert.ok(!app.textContent.includes("Position reset."));
 
+  for (const click of [1, 2]) button("tree-reset-pos").listeners.click(click);
   state({ ...shown, applied: { type: "reset_tree_positions" } });
-  button("tree-reset-pos").listeners.click();
   host({ type: "agent_message", message: { type: "error", message: "Couldn’t save desktop positions." } });
   tick();
   assert.ok(app.textContent.includes("Couldn’t save desktop positions."));

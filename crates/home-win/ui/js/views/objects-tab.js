@@ -1851,17 +1851,14 @@ function renderCatName(cat, uiState, send) {
   }
 
   function commit() {
-    if (uiState.catNameDraft == null) return;
+    if (uiState.catNameDraft == null || uiState.catNameDraft.sent) return;
     const name = validate();
     if (name == null) return;
     input.value = name === cat.placeholder ? "" : name;
     validate();
-    const wanted = name || cat.placeholder;
-    if (wanted !== (uiState.catNameSent ?? cat.name)) {
-      uiState.catNameSent = wanted;
-      send({ type: "set_cat_name", name });
-    }
-    uiState.catNameDraft = uiState.catNameSent == null ? null : { text: input.value, sent: true };
+    // Also the name that Home still shows: an earlier one can be on its way.
+    uiState.catNameDraft = { text: input.value, sent: true };
+    send({ type: "set_cat_name", name });
   }
 
   validate();

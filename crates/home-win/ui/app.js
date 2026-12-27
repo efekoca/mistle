@@ -77,7 +77,6 @@ const store = {
     treeGifts: initialTreeGifts,
     recipeInput: "",
     catNameDraft: null,
-    catNameSent: null,
     recipeCopied: false,
     recipeCopiedTimer: null,
     recipeFeedback: null,
@@ -229,7 +228,6 @@ function sendAgentCommand(command) {
   if (command?.type !== "preview_recipe") {
     store.uiState.pendingRecipeTryUntil = 0;
   }
-  if (command?.type === "reset_tree_positions") hideTreeReset();
   if (store.uiState.tourPreviewing && command) {
     if (command.type === "set_paused" && command.paused) {
       endTourPreviewIfNeeded();
@@ -316,13 +314,6 @@ function confirmTreeReset() {
     uiState.treePositionReset = false;
     scheduleRender();
   }, 2500);
-}
-
-/** The agent has answered the last name sent. A newer one that is still being typed stays. */
-function settleCatName() {
-  const { uiState } = store;
-  uiState.catNameSent = null;
-  if (uiState.catNameDraft?.sent) uiState.catNameDraft = null;
 }
 
 function openTour() {
@@ -845,7 +836,6 @@ onHostMessage((msg) => {
         store.uiState.treeSizeDraft = null;
         store.uiState.windowSnowDraft = null;
         store.uiState.catNameDraft = null;
-        store.uiState.catNameSent = null;
         store.uiState.pendingRecipeTryUntil = 0;
         store.uiState.pendingGalleryFocusId = null;
       }
@@ -917,7 +907,10 @@ onHostMessage((msg) => {
         store.state = inner;
         if (inner.applied?.type === "reset_tree_positions") confirmTreeReset();
         // A submitted name stays in its field until the agent has it.
-        if (store.uiState.catNameSent === inner.cat_name) settleCatName();
+        const catName = store.uiState.catNameDraft;
+        if (catName?.sent && (catName.text || inner.cat_default_name) === inner.cat_name) {
+          store.uiState.catNameDraft = null;
+        }
         let nextFocusId = null;
         if (prevChanging && !nextChanging && store.uiState.pendingGalleryFocusId) {
           if (store.activeTab === "wallpaper") {
@@ -928,7 +921,9 @@ onHostMessage((msg) => {
         notifyModals();
         scheduleRender(nextFocusId);
       } else if (inner.type === "error") {
-        settleCatName();
+        if (store.uiState.catNameDraft?.sent) store.uiState.catNameDraft = null;
+        // It may be the answer to the last of several resets.
+        hideTreeReset();
         if (
           Date.now() < (store.uiState.pendingRecipeTryUntil || 0) &&
           store.activeTab === "objects" &&
