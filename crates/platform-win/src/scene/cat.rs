@@ -69,8 +69,8 @@ pub(crate) fn available() -> bool {
 
 #[cfg(test)]
 fn captures() -> Option<PathBuf> {
-    let dir = capture_source();
-    dir.is_dir().then_some(dir)
+    let test = std::thread::current();
+    effects_render::cat::testing::require_captures(test.name().unwrap_or("a test"), false)
 }
 
 #[cfg(test)]

@@ -59,6 +59,9 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+effects-render = { path = "../effects-render", features = ["test-support"] }
+
 [build-dependencies]
 effects-render = { path = "../effects-render", features = ["bake"] }
 naga = { version = "31.0.1", features = ["wgsl-in", "hlsl-out"] }
