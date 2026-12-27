@@ -965,6 +965,9 @@ impl RenderState {
         if request == Event::Idle {
             return;
         }
+        // A request can arrive before the first frame. A display waiting for a scene
+        // retry cannot advance a visit or a plow.
+        self.try_init_due_scenes(self.clock.now_ns());
         if let Ok(guard) = self.shared_snapshot.lock() {
             self.global_snapshot.clone_from(&guard);
         }
@@ -974,7 +977,7 @@ impl RenderState {
         let mut best: Option<(usize, Plan)> = None;
 
         for (idx, mon) in self.monitors.iter_mut().enumerate() {
-            if !mon.can_run() {
+            if !mon.can_run() || mon.scene.is_none() {
                 continue;
             }
             eligible = true;
