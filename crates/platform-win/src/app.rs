@@ -395,6 +395,11 @@ impl PauseDecision {
         !self.stops_snowfall() || system.notification.is_user_away()
     }
 
+    /// Whether only the user's own pause stops the snow. Anything else needs the screen at once.
+    fn fades(&self, system: SystemState) -> bool {
+        self.state == PanelState::Paused && !is_system_idle(system)
+    }
+
     fn paused(count: usize, state: PanelState, poll_fullscreen: bool) -> Self {
         Self {
             active: vec![false; count],
@@ -2949,6 +2954,38 @@ mod tests {
             }
         }
         assert_eq!(left_alone, 4 * 3);
+    }
+
+    #[test]
+    fn only_the_pause_the_user_asked_for_lets_the_snow_fade() {
+        let monitors = [Rect::new(0.0, 0.0, 1920.0, 1080.0)];
+        let awake = SystemState::default();
+        let locked = SystemState {
+            session_locked: true,
+            ..awake
+        };
+        for (user_paused, on_break, game_active, system, foreground, fades) in [
+            (true, false, false, awake, None, true),
+            (true, false, false, locked, None, false),
+            (false, false, false, locked, None, false),
+            (false, true, false, awake, None, false),
+            (false, false, true, awake, None, false),
+            (false, false, false, awake, Some(monitors[0]), false),
+        ] {
+            let decision = evaluate_pause(&PauseInputs {
+                user_paused,
+                on_break,
+                game_active,
+                system,
+                foreground,
+                foreground_verified_non_fullscreen: true,
+                monitors: &monitors,
+                monitor_keys: &[],
+                screens_off: &[],
+            });
+            assert_eq!(decision.active, [false]);
+            assert_eq!(decision.fades(system), fades, "{:?}", decision.state);
+        }
     }
 
     #[test]

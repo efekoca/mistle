@@ -351,7 +351,7 @@ struct App {
     fullscreen_poll_active: bool,
     panel_state: PanelState,
     pause_events: PauseEventTracker,
-    last_sent_active: Option<Vec<bool>>,
+    last_sent_active: Option<(Vec<bool>, bool)>,
     tray_synced: Option<(Status, bool, Option<u64>)>,
     recovery_attempts: u32,
     gpu_recovery_attempts: u32,
@@ -1020,12 +1020,12 @@ impl App {
                     .then_some(FULLSCREEN_POLL_INTERVAL_MS),
             );
         }
-        if send_to_render
-            && !self.recovering
-            && self.last_sent_active.as_deref() != Some(decision.active.as_slice())
-        {
-            self.last_sent_active = Some(decision.active.clone());
-            self.render.send(RenderCommand::SetActive(decision.active));
+        let fades = decision.fades(self.system);
+        let next = (decision.active, fades);
+        if send_to_render && !self.recovering && self.last_sent_active.as_ref() != Some(&next) {
+            self.last_sent_active = Some(next.clone());
+            let (active, fades) = next;
+            self.render.send(RenderCommand::SetActive { active, fades });
         }
         self.sync_ambient(false);
     }

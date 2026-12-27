@@ -186,6 +186,29 @@ impl LatencyGate {
     }
 }
 
+/// A fade of the whole overlay, which the compositor runs between our frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub from: f32,
+    pub to: f32,
+    pub start_ns: u64,
+}
+
+impl Fade {
+    /// As long as on the Mac.
+    pub const NS: u64 = 300_000_000;
+    pub const SECONDS: f32 = Self::NS as f32 * 1e-9;
+
+    pub fn opacity(self, now_ns: u64) -> f32 {
+        let passed = now_ns.saturating_sub(self.start_ns) as f32 * 1e-9;
+        self.from + (self.to - self.from) * (passed / Self::SECONDS).min(1.0)
+    }
+
+    pub const fn is_over(self, now_ns: u64) -> bool {
+        now_ns.saturating_sub(self.start_ns) >= Self::NS
+    }
+}
+
 /// Per-monitor frame checkpoint decision against its active state and shared pause gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GateDecision {
@@ -718,6 +741,30 @@ mod tests {
             classify_present_with_reason(HRESULT_WAS_STILL_DRAWING, HRESULT_DEVICE_REMOVED),
             PresentOutcome::Busy
         );
+    }
+
+    #[test]
+    fn a_fade_turned_round_goes_on_from_where_it_was() {
+        let start_ns = 5_000_000_000;
+        let out = Fade {
+            from: 1.0,
+            to: 0.0,
+            start_ns,
+        };
+        let half = start_ns + Fade::NS / 2;
+        assert!((out.opacity(half) - 0.5).abs() < 1e-6 && !out.is_over(half));
+        let back = Fade {
+            from: out.opacity(half),
+            to: 1.0,
+            start_ns: half,
+        };
+        assert!((back.opacity(half) - 0.5).abs() < 1e-6);
+        for fade in [out, back] {
+            let end = fade.start_ns + Fade::NS;
+            assert!(!fade.is_over(end - 1) && fade.is_over(end));
+            assert_eq!(fade.opacity(end), fade.to);
+            assert_eq!(fade.opacity(end + 1_000_000_000), fade.to);
+        }
     }
 
     #[test]

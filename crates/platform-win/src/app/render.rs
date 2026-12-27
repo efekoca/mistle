@@ -51,7 +51,7 @@ use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    self, Clock, DeviceLossSignal, GateDecision, HIDE_RETRY, MonitorWaitState, PresentStatus,
+    self, Clock, DeviceLossSignal, Fade, GateDecision, HIDE_RETRY, MonitorWaitState, PresentStatus,
     RenderWait, SCENE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome,
     evaluate_frame_gate, plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
@@ -162,7 +162,11 @@ const SURPRISE_MAX_AGE: Duration = Duration::from_millis(500);
 
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
-    SetActive(Vec<bool>),
+    /// `fades` lets the snow fall on for a moment where it stops, since only the user stops it.
+    SetActive {
+        active: Vec<bool>,
+        fades: bool,
+    },
     SnowfallStopped,
     SetEnabled(Vec<bool>),
     UpdateTaskbars(Vec<super::TaskbarLayout>),
@@ -364,7 +368,7 @@ impl RenderThread {
         // Keep layout-relative updates with the windows they describe.
         if let Some(layout) = self.pending.lock().as_mut() {
             match cmd {
-                RenderCommand::SetActive(active) => {
+                RenderCommand::SetActive { active, .. } => {
                     layout.active = active;
                     return;
                 }
@@ -535,6 +539,8 @@ struct MonitorRender {
     active: bool,
     /// Shared with the UI thread so pauses cut an in-progress frame short immediately.
     active_gate: Arc<AtomicBool>,
+    /// When the overlay will have faded out.
+    leaving: Option<u64>,
     /// Interrupted step awaiting GPU replay via `Ledger::retry` before the next `Snow::step`.
     pending_step: Option<Params>,
     /// QPC timestamp (ns) of the last presented frame on this monitor; cleared on pause or FPS
@@ -579,6 +585,26 @@ impl MonitorRender {
         Ok(())
     }
 
+    /// Lets the overlay fade out while the snow falls on. False once it has, and when there is
+    /// nothing to fade.
+    fn fade_out(&mut self, now_ns: u64) -> bool {
+        if let Some(until) = self.leaving {
+            return now_ns < until;
+        }
+        if !self.active || self.scene.is_none() || self.surface.is_hidden() {
+            return false;
+        }
+        if let Err(err) = self.surface.fade_out(now_ns) {
+            eprintln!(
+                "Surface::fade_out failed on monitor {}: {err}",
+                self.ui_index
+            );
+            return false;
+        }
+        self.leaving = Some(now_ns + Fade::NS);
+        true
+    }
+
     fn wait_state(&self) -> MonitorWaitState {
         let lingers = self.lingers();
         let retry = if lingers {
@@ -588,7 +614,7 @@ impl MonitorRender {
         };
         MonitorWaitState {
             active: self.active,
-            gate_open: self.active_gate.load(Acquire),
+            gate_open: self.leaving.is_some() || self.active_gate.load(Acquire),
             has_scene: self.scene.is_some(),
             lingers,
             next_retry_ns: retry.next_retry_ns(),
@@ -608,8 +634,9 @@ struct RenderState {
     /// Monitors, by their place in the layout, whose surface was refused and is tried again.
     refused: Vec<(usize, NewMonitor)>,
     refused_retry: RetryBackoff,
-    /// The monitors the last pause decision left on.
+    /// The monitors the last pause decision left on, and whether the others may fade out.
     active: Vec<bool>,
+    fades: bool,
     kept_cat: Option<KeptResident>,
     ledger: Ledger<ID3D11Buffer>,
     surface_check: SurfaceCheck,
@@ -665,6 +692,7 @@ impl RenderState {
             refused: Vec::new(),
             refused_retry: RetryBackoff::REFUSED,
             active: Vec::new(),
+            fades: false,
             kept_cat: None,
             ledger: Ledger::default(),
             surface_check: SurfaceCheck::new(),
@@ -767,6 +795,10 @@ impl RenderState {
                 .try_for_each(|mon| mon.hide(Some(gpu), now_ns));
             if let Err(reason) = hidden {
                 self.handle_device_loss(&reason);
+                continue;
+            }
+            if (self.monitors.iter()).any(|mon| mon.leaving.is_some_and(|until| until <= now_ns)) {
+                self.apply_active();
                 continue;
             }
             if !self.refused.is_empty() && self.refused_retry.is_due(now_ns) {
@@ -916,8 +948,9 @@ impl RenderState {
                         }
                     }
                 }
-                RenderCommand::SetActive(active) => {
+                RenderCommand::SetActive { active, fades } => {
                     self.active = active;
+                    self.fades = fades;
                     self.apply_active();
                 }
                 RenderCommand::SetEnabled(enabled) => {
@@ -1248,6 +1281,7 @@ impl RenderState {
             self.emit(RenderEvent::SurfacesDropped(generation));
         }
         self.active = layout.active;
+        self.fades = false;
         self.refused = layout.monitors.into_iter().enumerate().collect();
         self.add_refused();
         self.discard_missing_cat();
@@ -1314,6 +1348,7 @@ impl RenderState {
                 local: Snapshot::default(),
                 active: false,
                 active_gate: item.active_gate,
+                leaving: None,
                 pending_step: None,
                 last_commit_ns: None,
             });
@@ -1349,6 +1384,11 @@ impl RenderState {
         for mon in &mut self.monitors {
             let should_render = self.active.get(mon.ui_index).copied().unwrap_or(false);
             let was_active = mon.active;
+            if !should_render && self.fades && mon.fade_out(now_ns) {
+                clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
+                continue;
+            }
+            mon.leaving = None;
             mon.active = should_render;
             if !should_render {
                 clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
@@ -1471,7 +1511,7 @@ impl RenderState {
             if self.wake.stopping() {
                 break;
             }
-            match evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire)) {
+            match frame_gate(mon.active, mon.leaving, &mon.active_gate) {
                 GateDecision::SkipInactive => continue,
                 GateDecision::CancelPaused => {
                     mon.cancel_paused_tick();
@@ -1493,9 +1533,7 @@ impl RenderState {
             }
 
             if mon.scene.is_none() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.cancel_paused_tick();
                     continue;
                 }
@@ -1509,29 +1547,25 @@ impl RenderState {
                 }
             }
 
-            if mon.surface.is_hidden() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
-                    mon.cancel_paused_tick();
-                    continue;
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
+                mon.cancel_paused_tick();
+                continue;
+            }
+            if mon.leaving.is_none()
+                && let Err(err) = mon.surface.show(tick.now_ns)
+            {
+                if let Some(reason) = surface_device_loss(&err, Some(gpu)) {
+                    device_lost = Some(reason);
+                    break;
                 }
-                if let Err(err) = mon.surface.show() {
-                    if let Some(reason) = surface_device_loss(&err, Some(gpu)) {
-                        device_lost = Some(reason);
-                        break;
-                    }
-                    eprintln!("Surface::show failed on monitor {screen_index}: {err}");
-                    COUNTERS.skipped.fetch_add(1, Relaxed);
-                    continue;
-                }
+                eprintln!("Surface::show failed on monitor {screen_index}: {err}");
+                COUNTERS.skipped.fetch_add(1, Relaxed);
+                continue;
             }
 
             // Recheck right before acquiring a back buffer so a pause during config or visual
             // restoration never acquires or submits.
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 mon.cancel_paused_tick();
                 continue;
             }
@@ -1557,9 +1591,7 @@ impl RenderState {
             // Finish any previously interrupted GPU step before advancing `Snow::step` again,
             // resolving cross-monitor pile copies by window ID through `Ledger::retry`.
             if let Some(pending) = mon.pending_step.take() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.pending_step = Some(pending);
                     drop(frame);
                     mon.cancel_paused_tick();
@@ -1575,9 +1607,7 @@ impl RenderState {
                     mon.snow.params(),
                     retry_copies.iter().map(|&(_, _, dst)| dst),
                 );
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.pending_step = Some(pending);
                     drop(frame);
                     mon.cancel_paused_tick();
@@ -1599,9 +1629,7 @@ impl RenderState {
                 }
             }
 
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
@@ -1631,8 +1659,8 @@ impl RenderState {
             if mon.snow.dock() != dock {
                 mon.snow.set_dock(dock);
             }
-            let pausing = evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed;
+            let pausing = mon.leaving.is_some()
+                || frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed;
             apply_pointer(&mut mon.snow, pointer_now, cursor_px, &mon.monitor, pausing);
 
             let screen_size = mon.snow.params().screen.map(f64::from);
@@ -1786,9 +1814,7 @@ impl RenderState {
                 Vec::new()
             };
 
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 mon.pending_step = Some(defer_step(
                     mon.snow.params(),
                     raw_copies.iter().map(|&(_, _, dst)| dst),
@@ -1832,10 +1858,10 @@ impl RenderState {
                     .after(screen_index, &mon.snow, scene.piles(), now_secs);
             }
 
-            let gate_open = evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                == GateDecision::Proceed;
+            let gate_open =
+                frame_gate(mon.active, mon.leaving, &mon.active_gate) == GateDecision::Proceed;
             let cat_enabled = self.config.cat_enabled;
-            let local_pointer = cursor_px.and_then(|(cx, cy)| {
+            let local_pointer = cursor_px.filter(|_| !pausing).and_then(|(cx, cy)| {
                 mon.monitor
                     .frame
                     .contains_point(cx, cy)
@@ -1843,7 +1869,7 @@ impl RenderState {
             });
             let (under, hover_layer) =
                 self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
-                    let cat_target = if cat_enabled && gate_open {
+                    let cat_target = if cat_enabled && gate_open && !pausing {
                         scene.cat_hit_target(&mon.snow, &mon.local.windows, &mon.visit, &mon.plow)
                     } else {
                         None
@@ -1896,9 +1922,7 @@ impl RenderState {
 
             // Recheck right before `Present` so a pause arriving during surface measurement drops
             // the frame without presenting.
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
@@ -1917,7 +1941,7 @@ impl RenderState {
                             crate::purr::OUTPUT.stop();
                         }
                     }
-                    if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
+                    if frame_gate(mon.active, mon.leaving, &mon.active_gate)
                         != GateDecision::Proceed
                     {
                         COUNTERS.paused_frames.fetch_add(1, Relaxed);
@@ -1987,6 +2011,11 @@ impl RenderState {
         self.gpu = None;
         self.sync_event_status();
     }
+}
+
+/// A monitor that fades out draws on although the UI thread has closed its gate.
+fn frame_gate(active: bool, leaving: Option<u64>, gate: &AtomicBool) -> GateDecision {
+    evaluate_frame_gate(active, leaving.is_some() || gate.load(Acquire))
 }
 
 fn emit_event(
