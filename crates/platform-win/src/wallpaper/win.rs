@@ -1,18 +1,21 @@
 //! Win32/COM `IDesktopWallpaper` implementation (apartment-threaded caller).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use effects_core::wallpaper::schedule::TimeOfDay;
-use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
+};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
@@ -20,8 +23,8 @@ use windows::Win32::UI::Shell::{
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::{
-    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path, is_lost,
-    named, themes_folder,
+    Backend, CHANGED, DWPOS_FILL_VAL, DesktopMonitor, FileState, Library, Manager, SETTLE,
+    clean_win_path, file_state, named, named_monitors, themes_folder,
 };
 use crate::geometry::PixelRect;
 
@@ -106,22 +109,63 @@ fn soon<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<
 /// desktop, which can be ours.
 fn windows_own() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let own = format!(r"{root}\Web\Wallpaper\Windows\img0.jpg");
-    if Path::new(&own).is_file() {
-        own
-    } else {
-        String::new()
-    }
+    format!(r"{root}\Web\Wallpaper\Windows\img0.jpg")
 }
 
-/// Windows takes about a third of a second to put a picture up. A busy one takes longer.
-const SETTLE: Duration = Duration::from_secs(1);
+fn binary(key: PCWSTR, name: PCWSTR) -> Result<Vec<u8>, String> {
+    let mut bytes = 0;
+    let get = |data, len: &mut u32| unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            name,
+            RRF_RT_REG_BINARY,
+            None,
+            data,
+            Some(len),
+        )
+    };
+    match get(None, &mut bytes) {
+        ERROR_FILE_NOT_FOUND => return Ok(Vec::new()),
+        ERROR_SUCCESS => {}
+        _ => return Err(CHANGED.into()),
+    }
+    let mut data = vec![0u8; bytes as usize];
+    if get(Some(data.as_mut_ptr().cast()), &mut bytes) != ERROR_SUCCESS
+        || bytes as usize != data.len()
+    {
+        return Err(CHANGED.into());
+    }
+    Ok(data)
+}
+
+pub(super) fn desktops() -> Result<(String, Vec<String>), String> {
+    if crate::app::windows_build_number().is_some_and(|build| build < 22_000) {
+        return Ok(Default::default());
+    }
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+    let list = binary(key, w!("VirtualDesktopIDs"))?;
+    let ids = list.as_chunks::<16>();
+    if !ids.1.is_empty() {
+        return Err(CHANGED.into());
+    }
+    let id = |bytes: &[u8; 16]| format!("{:032X}", u128::from_le_bytes(*bytes));
+    let all: Vec<_> = ids.0.iter().map(id).collect();
+    if all.len() < 2 {
+        return Ok((String::new(), all));
+    }
+    let current = binary(key, w!("CurrentVirtualDesktop"))?;
+    let current = id(current.as_slice().try_into().map_err(|_| CHANGED)?);
+    if !all.contains(&current) {
+        return Err(CHANGED.into());
+    }
+    Ok((current, all))
+}
 
 pub struct DesktopWallpaperBackend {
     // Field order matters: `desktop` must drop before `_com` calls `CoUninitialize`.
     desktop: RefCell<IDesktopWallpaper>,
     themes: Option<PathBuf>,
-    last_picture: Cell<Option<Instant>>,
     _com: ComApartment,
 }
 
@@ -138,7 +182,6 @@ impl DesktopWallpaperBackend {
         Ok(Self {
             desktop: RefCell::new(desktop),
             themes: themes_folder(),
-            last_picture: Cell::new(None),
             _com: com,
         })
     }
@@ -147,6 +190,10 @@ impl DesktopWallpaperBackend {
         let fresh = Self::create_proxy()?;
         *self.desktop.borrow_mut() = fresh.clone();
         Ok(fresh)
+    }
+
+    fn shows_pictures(&self) -> Result<bool, String> {
+        Ok(self.status()? & 1 != 0)
     }
 
     fn call_with_reconnect<T>(
@@ -164,13 +211,6 @@ impl DesktopWallpaperBackend {
         }
     }
 
-    fn shows_pictures(&self) -> Result<bool, String> {
-        // SAFETY: `desktop` is valid on the owning STA thread.
-        self.call_with_reconnect(|desktop| unsafe { desktop.GetStatus() })
-            .map(|status| status.0 != 0)
-            .map_err(|e| format!("IDesktopWallpaper::GetStatus failed: {e}"))
-    }
-
     fn read_monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
         let count = self
             .call_with_reconnect(|desktop| unsafe { desktop.GetMonitorDevicePathCount() })
@@ -179,20 +219,11 @@ impl DesktopWallpaperBackend {
         let mut out = Vec::with_capacity(count as usize);
         for index in 0..count {
             // SAFETY: `index < count`; returned `PWSTR` is freed by `take_pwstr`.
-            let raw_id = match unsafe { desktop.GetMonitorDevicePathAt(index) } {
-                Ok(ptr) => ptr,
-                Err(e) => {
-                    eprintln!("IDesktopWallpaper::GetMonitorDevicePathAt({index}) failed: {e}");
-                    continue;
-                }
-            };
-            // Windows names no monitor while none is connected.
-            let Some(id) = take_pwstr(raw_id).filter(|id| !id.is_empty()) else {
-                continue;
-            };
-            let Ok(id_wide) = encode_wide_z(&id) else {
-                continue;
-            };
+            let raw_id = unsafe { desktop.GetMonitorDevicePathAt(index) }.map_err(|_| CHANGED)?;
+            let id = take_pwstr(raw_id)
+                .filter(|id| !id.is_empty())
+                .ok_or(CHANGED)?;
+            let id_wide = encode_wide_z(&id)?;
             let id_pcwstr = PCWSTR(id_wide.as_ptr());
 
             // Disconnected monitor paths routinely remain in `GetMonitorDevicePathAt` and fail
@@ -224,45 +255,68 @@ impl DesktopWallpaperBackend {
 }
 
 impl Backend for DesktopWallpaperBackend {
-    fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
+    fn desktops(&self) -> Result<(String, Vec<String>), String> {
+        desktops()
+    }
+
+    fn status(&self) -> Result<u32, String> {
+        // SAFETY: `desktop` is valid on the owning STA thread.
+        self.call_with_reconnect(|desktop| unsafe { desktop.GetStatus() })
+            .map(|status| status.0 as u32)
+            .map_err(|e| format!("IDesktopWallpaper::GetStatus failed: {e}"))
+    }
+
+    fn monitors(&self, pictures: bool) -> Result<Vec<DesktopMonitor>, String> {
         let look = |anew| {
             if anew {
                 self.reconnect()?;
             }
             self.read_monitors()
         };
-        named(look, || {
-            let shown = self.shows_pictures();
-            shown.inspect_err(|err| eprintln!("{err}")).unwrap_or(true)
-        })
+        named_monitors(look, pictures)
+    }
+
+    fn behind_colour(&self) -> String {
+        let bytes =
+            binary(w!(r"Control Panel\Desktop"), w!("TranscodedImageCache")).unwrap_or_default();
+        let text: Vec<_> = bytes
+            .get(24..)
+            .unwrap_or_default()
+            .chunks_exact(2)
+            .map(|v| u16::from_le_bytes([v[0], v[1]]))
+            .take_while(|&v| v != 0)
+            .collect();
+        String::from_utf16_lossy(&text)
+    }
+
+    fn windows_picture(&self) -> String {
+        windows_own()
     }
 
     fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-        let cleaned = if path.is_empty() {
-            windows_own()
-        } else {
-            clean_win_path(path)
-        };
         let id_wide = encode_wide_z(monitor_id)?;
-        let path_wide = encode_wide_z(&cleaned)?;
+        let path_wide = encode_wide_z(&clean_win_path(path))?;
         // SAFETY: Both pointers are NUL-terminated UTF-16 buffers valid for the call.
         self.call_with_reconnect(|desktop| unsafe {
             desktop.SetWallpaper(PCWSTR(id_wide.as_ptr()), PCWSTR(path_wide.as_ptr()))
         })
         .map_err(|e| format!("IDesktopWallpaper::SetWallpaper failed: {e}"))?;
-        self.last_picture.set(Some(Instant::now()));
         Ok(())
     }
 
-    fn whole_desktop(&self) -> Option<String> {
-        // Without a name Windows tells a picture only while every monitor shows the same one.
-        // SAFETY: The empty name is a NUL-terminated literal. `take_pwstr` frees the result.
-        self.call_with_reconnect(|desktop| unsafe { desktop.GetWallpaper(w!("")) })
-            .inspect_err(|err| {
-                eprintln!("IDesktopWallpaper::GetWallpaper for the whole desktop failed: {err}");
-            })
-            .ok()
-            .and_then(take_pwstr)
+    fn whole_desktop(&self) -> Result<String, String> {
+        let look = |anew| {
+            if anew {
+                self.reconnect()?;
+            }
+            // With a null id Windows names nothing when two monitors differ.
+            self.call_with_reconnect(|desktop| unsafe { desktop.GetWallpaper(w!("")) })
+                .map_err(|e| format!("IDesktopWallpaper::GetWallpaper failed: {e}"))
+                .and_then(|raw| take_pwstr(raw).ok_or_else(|| CHANGED.into()))
+        };
+        named(look, |name| {
+            name.is_empty() && self.shows_pictures().unwrap_or(false)
+        })
     }
 
     fn set_whole_desktop(&self, path: &str) -> Result<(), String> {
@@ -272,7 +326,10 @@ impl Backend for DesktopWallpaperBackend {
         self.call_with_reconnect(|desktop| unsafe {
             desktop.SetWallpaper(PCWSTR::null(), PCWSTR(path_wide.as_ptr()))
         })
-        .map_err(|e| format!("IDesktopWallpaper::SetWallpaper for the whole desktop failed: {e}"))
+        .map_err(|e| {
+            format!("IDesktopWallpaper::SetWallpaper for the whole desktop failed: {e}")
+        })?;
+        Ok(())
     }
 
     fn show_no_picture(&self) -> Result<(), String> {
@@ -288,12 +345,6 @@ impl Backend for DesktopWallpaperBackend {
             thread::sleep(Duration::from_millis(20));
         }
         Ok(())
-    }
-
-    fn settling(&self) -> Option<Duration> {
-        SETTLE
-            .checked_sub(self.last_picture.get()?.elapsed())
-            .filter(|rest| !rest.is_zero())
     }
 
     fn position(&self) -> Result<u32, String> {
@@ -314,13 +365,9 @@ impl Backend for DesktopWallpaperBackend {
         .map_err(|e| format!("IDesktopWallpaper::SetPosition({position}) failed: {e}"))
     }
 
-    fn can_show(&self, path: &str) -> bool {
-        can_show(path, self.themes.as_deref())
-    }
-
-    fn is_lost(&self, path: &str) -> bool {
+    fn file(&self, path: &str) -> FileState {
         let (path, themes) = (path.to_owned(), self.themes.clone());
-        soon(move || is_lost(&path, themes.as_deref())).unwrap_or(false)
+        soon(move || file_state(&path, themes.as_deref())).unwrap_or(FileState::Away)
     }
 }
 
@@ -415,7 +462,9 @@ mod tests {
         }
 
         let backend = DesktopWallpaperBackend::open().expect("open IDesktopWallpaper");
-        let monitors = backend.monitors().expect("read monitor wallpapers");
+        let monitors = backend
+            .monitors(backend.shows_pictures().unwrap())
+            .expect("read monitor wallpapers");
         assert!(!monitors.is_empty() && monitors.iter().all(|m| !m.id.is_empty()));
         let pos = backend.position().expect("read wallpaper position");
         assert!(pos <= 5, "unexpected DESKTOP_WALLPAPER_POSITION {pos}");
@@ -427,10 +476,21 @@ mod tests {
             &live_monitors,
         );
         let live = MonitorTarget::from_resolved(&resolved);
-        let (pairs, has_duplicates) = match_monitors(&live, &monitors);
-        assert!(!has_duplicates && !live.is_empty());
-        assert_eq!(pairs.len(), live.len(), "{live:?} {monitors:?}");
-        let unread = pairs.iter().any(|&(_, i)| monitors[i].wallpaper.is_none());
-        assert!(!unread, "{monitors:?}");
+        let here: Vec<_> = monitors
+            .iter()
+            .filter_map(|m| Some((m.id.clone(), m.rect?)))
+            .collect();
+        assert!(!live.is_empty());
+        assert_eq!(
+            match_monitors(&live, &here).len(),
+            live.len(),
+            "{live:?} {monitors:?}"
+        );
+        assert!(
+            monitors
+                .iter()
+                .all(|m| m.rect.is_none() || m.wallpaper.is_some()),
+            "{monitors:?}"
+        );
     }
 }

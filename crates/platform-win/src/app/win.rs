@@ -58,18 +58,17 @@ use super::{
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
-    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, advance_wallpaper_with, after_wallpaper_sync,
-    align_wallpaper_ownership, apply_wallpaper_command_with, build_motion_state, build_panel_model,
-    clamp_timer_ms, classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors,
-    effective_taskbars, evaluate_pause, fading, format_power_setup, format_screen_setup,
-    format_snow_setup, is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership,
-    on_desktop, pair_wallpaper_ownership, plan_break_timer, plan_console_attach,
-    plan_layout_change, plan_monitor_specs, recipe_scene_command, recovery_delay_ms,
-    recovery_pause_decision, refusal_notice, resolve_home_exe_current, resolve_tray_make_screen,
-    resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
-    sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
-    taskbar_wait, unix_ms_to_filetime_ticks, update_resolved_monitors, wallpaper_open_delay_ms,
-    window_corner_radius,
+    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, after_wallpaper_sync, align_wallpaper_ownership,
+    build_motion_state, build_panel_model, clamp_timer_ms, classify_foreground_game,
+    copy_wallpaper_fields, covered_motion_monitors, effective_taskbars, evaluate_pause, fading,
+    format_power_setup, format_screen_setup, format_snow_setup, is_framed_maximised,
+    is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop, pair_wallpaper_ownership,
+    plan_break_timer, plan_console_attach, plan_layout_change, plan_monitor_specs,
+    recipe_scene_command, recovery_delay_ms, recovery_pause_decision, refusal_notice,
+    resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
+    restore_wallpaper_on_exit_with, sync_tracking_counters, system_time_to_unix_ms,
+    system_transition_rechecks_break, take_tray_sync, taskbar_wait, unix_ms_to_filetime_ticks,
+    update_resolved_monitors, update_wallpaper, wallpaper_open_delay_ms, window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
@@ -1328,13 +1327,12 @@ impl App {
         let owed = !self.wallpaper_in_flight && !self.store.settings.wallpaper_before.0.is_empty();
         let late = || (owed && exit.restores_wallpaper()).then(open_wallpaper_manager);
         // Release `IDesktopWallpaper` before `_com` drops, even when nothing is restored.
-        if let Some(mut manager) = self.wallpaper.take().or_else(|| late().flatten()) {
-            let targets = MonitorTarget::from_resolved(&self.resolved_monitors);
-            if let Err(err) = self.store.run_wallpaper(|settings, persist| {
-                restore_wallpaper_on_exit_with(exit, &mut manager, settings, &targets, persist)
-            }) {
-                eprintln!("Wallpaper restore on quit failed: {err}");
-            }
+        if let Some(mut manager) = self.wallpaper.take().or_else(|| late().flatten())
+            && let Err(err) = self.store.run_wallpaper(|settings, persist| {
+                restore_wallpaper_on_exit_with(exit, &mut manager, settings, persist)
+            })
+        {
+            eprintln!("Wallpaper restore on quit failed: {err}");
         }
         // Stop render thread first so DirectComposition surfaces detach before `DestroyWindow`.
         let joined = self.render.shutdown();
@@ -1486,10 +1484,6 @@ fn drain_deferred() {
         }
         if pending.sync_wallpaper {
             sync_wallpaper();
-        } else if pending.advance_wallpaper {
-            advance_wallpaper_due();
-        } else if pending.wallpaper_check {
-            refresh_wallpaper_ownership();
         }
     }
 }
@@ -1531,8 +1525,7 @@ fn open_wallpaper() -> bool {
     let opened = manager.is_some();
     let _ = try_with_app(|app| {
         app.wallpaper_in_flight = false;
-        let next = if let Some(mut manager) = manager {
-            manager.retry = Some(wallpaper::RETRY);
+        let next = if let Some(manager) = manager {
             app.wallpaper_scenes = manager.library().scenes().to_vec();
             app.wallpaper_library = Some(manager.library().clone());
             app.wallpaper = Some(manager);
@@ -1581,7 +1574,7 @@ enum WallpaperCheckout {
     Unavailable,
 }
 
-fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
+fn checkout_wallpaper_inner() -> WallpaperCheckout {
     APP.with(|cell| {
         let Ok(mut slot) = cell.try_borrow_mut() else {
             return WallpaperCheckout::Busy;
@@ -1591,9 +1584,6 @@ fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
         };
         if app.wallpaper_in_flight {
             return WallpaperCheckout::InFlight;
-        }
-        if require_enabled && !app.store.settings.wallpaper {
-            return WallpaperCheckout::Unavailable;
         }
         let Some(manager) = app.wallpaper.take() else {
             return WallpaperCheckout::Unavailable;
@@ -1609,8 +1599,8 @@ fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
 }
 
 fn checkout_wallpaper() -> WallpaperCheckout {
-    match checkout_wallpaper_inner(false) {
-        WallpaperCheckout::Unavailable if open_wallpaper() => checkout_wallpaper_inner(false),
+    match checkout_wallpaper_inner() {
+        WallpaperCheckout::Unavailable if open_wallpaper() => checkout_wallpaper_inner(),
         checkout => checkout,
     }
 }
@@ -1680,7 +1670,7 @@ fn return_wallpaper(
 }
 
 fn sync_wallpaper() {
-    let mut job = match checkout_wallpaper() {
+    let job = match checkout_wallpaper() {
         WallpaperCheckout::Ready(job) => job,
         WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
             defer(|d| d.sync_wallpaper = true);
@@ -1688,10 +1678,11 @@ fn sync_wallpaper() {
         }
         WallpaperCheckout::Unavailable => return,
     };
-    let result = sync_wallpaper_with(
+    let mut job = *job;
+    let result = update_wallpaper(
         &mut job.manager,
         &mut job.settings,
-        &job.targets,
+        None,
         wallpaper::local_time_now(),
         job.wallpaper_time,
         persist_wallpaper_from_checkout,
@@ -1699,46 +1690,6 @@ fn sync_wallpaper() {
     let ownership = query_job_ownership(&job);
     let result = Some((result, "Wallpaper sync failed"));
     return_wallpaper(job.manager, ownership, result, None);
-}
-
-fn advance_wallpaper_due() {
-    let mut job = match checkout_wallpaper_inner(false) {
-        WallpaperCheckout::Ready(job) => job,
-        WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
-            defer(|d| d.advance_wallpaper = true);
-            return;
-        }
-        WallpaperCheckout::Unavailable => return sync_wallpaper(),
-    };
-    let result = advance_wallpaper_with(
-        &mut job.manager,
-        &mut job.settings,
-        &job.targets,
-        wallpaper::local_time_now(),
-        job.wallpaper_time,
-        persist_wallpaper_from_checkout,
-    );
-    let ownership = query_job_ownership(&job);
-    let result = Some((result, "Wallpaper scheduled update failed"));
-    return_wallpaper(job.manager, ownership, result, None);
-}
-
-fn refresh_wallpaper_ownership() {
-    let job = match checkout_wallpaper_inner(true) {
-        WallpaperCheckout::Ready(job) => job,
-        WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
-            defer(|d| d.wallpaper_check = true);
-            return;
-        }
-        WallpaperCheckout::Unavailable => return,
-    };
-    let ownership = query_job_ownership(&job);
-    let over = (job.manager).colour_is_over(&job.targets, &job.settings.wallpaper_before);
-    return_wallpaper(job.manager, ownership, None, None);
-    // To be known before the monitors change and a joined one shows a picture as well.
-    if over {
-        sync_wallpaper();
-    }
 }
 
 fn apply_wallpaper_command_external(
@@ -1755,11 +1706,10 @@ fn apply_wallpaper_command_external(
             return Err("Desktop wallpaper control is unavailable.".into());
         }
     };
-    let result = apply_wallpaper_command_with(
+    let result = update_wallpaper(
         &mut job.manager,
         &mut job.settings,
-        command,
-        &job.targets,
+        Some(command),
         wallpaper::local_time_now(),
         job.wallpaper_time,
         persist_wallpaper_from_checkout,
@@ -2135,7 +2085,7 @@ fn drain_login() {
 
 pub(crate) fn on_watcher_change(change: Change) {
     match try_with_app(|app| app.on_system_change(change)) {
-        BorrowApp::Ran(true) => advance_wallpaper_due(),
+        BorrowApp::Ran(true) => sync_wallpaper(),
         BorrowApp::Ran(false) | BorrowApp::Absent => {}
         BorrowApp::Busy => defer(|d| match change {
             Change::State(_) => d.sync_system = true,
@@ -2150,7 +2100,7 @@ fn handle_time_change() {
         app.tray_synced = None;
         app.sync_ambient(true);
     }) {
-        BorrowApp::Ran(()) => advance_wallpaper_due(),
+        BorrowApp::Ran(()) => sync_wallpaper(),
         BorrowApp::Busy => defer(|d| d.time_changed = true),
         BorrowApp::Absent => {}
     }
@@ -2159,15 +2109,11 @@ fn handle_time_change() {
 fn handle_explorer_restarted() {
     match try_with_app(|app| {
         app.notify_explorer_restarted();
-        (app.store.path.clone(), app.wallpaper.is_some())
+        app.store.path.clone()
     }) {
-        BorrowApp::Ran((settings, wallpaper_open)) => {
+        BorrowApp::Ran(settings) => {
             TASKBAR_HOOK.set(EventHook::taskbar());
-            if wallpaper_open {
-                refresh_wallpaper_ownership();
-            } else {
-                sync_wallpaper();
-            }
+            sync_wallpaper();
             // The new one shows the taskbar and the icons, and cannot bring the windows back.
             if hide::active() {
                 show_else();
@@ -2997,7 +2943,7 @@ unsafe extern "system" fn control_wnd_proc(
             IPC_PENDING.swap(false, AcqRel);
             drain_ipc();
         }
-        WM_APP_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
+        WM_APP_WALLPAPER_CHECK => sync_wallpaper(),
         WM_APP_TIME_CHANGE => handle_time_change(),
         WM_APP_EXPLORER_RESTARTED => handle_explorer_restarted(),
         WM_APP_RENDER_EVENT => drain_render_events(),
@@ -3015,8 +2961,7 @@ unsafe extern "system" fn control_wnd_proc(
                     defer(|d| d.check_break = true);
                 }
             }
-            TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
-            TIMER_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
+            TIMER_WALLPAPER_CHANGE | TIMER_WALLPAPER_CHECK => sync_wallpaper(),
             TIMER_FADE_LOOK => look_during_fade(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
             TIMER_HOME => {

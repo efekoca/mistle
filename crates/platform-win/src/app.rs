@@ -23,10 +23,8 @@ use effects_core::panel::{Action, Context, Event, Panel, State as PanelState, St
 use effects_core::power::PowerState;
 use effects_core::recipe::Recipe;
 use effects_core::retry::RetryBackoff;
-use effects_core::screens::{Display, DisplayKeys};
+use effects_core::screens::Display;
 use effects_core::tree::TreeGifts;
-use effects_core::wallpaper::Previous;
-use effects_core::wallpaper::change::DIFFERENT;
 use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{
@@ -44,7 +42,7 @@ use crate::scene::tree;
 use crate::stats::{self, since_start};
 use crate::system::{self, SystemState};
 use crate::tracking::TrackingStats;
-use crate::wallpaper::{self, MonitorTarget, RestoreOutcome, WallpaperTime};
+use crate::wallpaper::{self, Cause, MonitorTarget, WallpaperTime};
 
 #[cfg(windows)]
 pub use win::{attach_parent_console, run};
@@ -1152,44 +1150,6 @@ const fn system_transition_rechecks_break(before: SystemState, after: SystemStat
         || (before.session_locked && !after.session_locked)
 }
 
-fn persist_wallpaper_before(
-    settings: &mut Settings,
-    prev: &Previous,
-    wallpaper: Option<bool>,
-    persist: &mut impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut snapshot = settings.clone();
-    if let Some(on) = wallpaper {
-        snapshot.wallpaper = on;
-    }
-    snapshot.wallpaper_before.clone_from(prev);
-    persist(&snapshot)?;
-    if let Some(on) = wallpaper {
-        settings.wallpaper = on;
-    }
-    settings.wallpaper_before.clone_from(prev);
-    Ok(())
-}
-
-/// While a monitor's EDID cannot be read, the monitor goes by the serial 0. The picture recorded
-/// then follows it to its own key, or nothing would bring it back.
-fn follow_serials(before: &mut Previous, keys: &DisplayKeys, monitors: &[KeyedMonitor]) -> bool {
-    let recorded = before.keys();
-    let mut moved = false;
-    for (key, _) in &mut before.0 {
-        let place = keys.place(key);
-        let known = |m: &&KeyedMonitor| place == Some(m.monitor.display.id);
-        // A monitor with a picture of its own keeps that one.
-        if let Some(now) = monitors.iter().find(known)
-            && !recorded.contains(&now.key)
-        {
-            key.clone_from(&now.key);
-            moved = true;
-        }
-    }
-    moved
-}
-
 fn commit_wallpaper(
     settings: &mut Settings,
     next: Settings,
@@ -1202,57 +1162,53 @@ fn commit_wallpaper(
     Ok(())
 }
 
-fn sync_wallpaper_with<B: wallpaper::Backend>(
+fn update_wallpaper<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
-    targets: &[MonitorTarget],
+    command: Option<&Command>,
     now: TimeOfDay,
     mode: WallpaperTime,
     mut persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
-    if targets.is_empty() {
-        return Ok(None);
-    }
-    if settings.wallpaper {
-        let scene = settings.scene().to_owned();
-        let mut previous = settings.wallpaper_before.clone();
-        let result =
-            manager.apply_for_mode(&scene, targets, now, mode, false, &mut previous, |prev| {
-                persist_wallpaper_before(settings, prev, None, &mut persist)
-            });
-        if result.is_err() {
-            manager.retry.get_or_insert(wallpaper::RETRY);
+    let old = settings.clone();
+    let mut next = old.clone();
+    let cause = match command {
+        Some(Command::SetWallpaper { on: true }) => Cause::On,
+        Some(Command::SetWallpaper { on: false }) => Cause::Off,
+        Some(Command::Quit) => Cause::Quit,
+        _ => Cause::Look,
+    };
+    let scene = matches!(command, Some(Command::SetWallpaperScene { .. }));
+    if let Some(command) = command
+        && cause != Cause::Quit
+    {
+        next.apply(command)?;
+        if (scene || next.wallpaper)
+            && !manager
+                .library()
+                .scenes()
+                .iter()
+                .any(|id| id == next.scene())
+        {
+            return Err("The selected scene is missing from this build.".into());
         }
-        return result.map(|next| after_wallpaper_sync(next, manager.retry));
+        if scene && !next.wallpaper {
+            commit_wallpaper(settings, next, &mut persist)?;
+            return Ok(after_wallpaper_sync(None, manager.retry));
+        }
     }
-    let back = restore_wallpaper_on_quit_with(manager, settings, targets, persist);
-    manager.retry = (back.as_ref()).map_or(Some(wallpaper::RETRY), RestoreOutcome::retry);
-    back.map(|_| after_wallpaper_sync(None, manager.retry))
-}
-
-fn advance_wallpaper_with<B: wallpaper::Backend>(
-    manager: &mut wallpaper::Manager<B>,
-    settings: &mut Settings,
-    targets: &[MonitorTarget],
-    now: TimeOfDay,
-    mode: WallpaperTime,
-    persist: impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<Option<u32>, String> {
-    // A sync that failed, or never ran, may still need to capture or bring back originals.
-    if manager.retry.is_some() {
-        return sync_wallpaper_with(manager, settings, targets, now, mode, persist);
-    }
-    if !settings.wallpaper || targets.is_empty() {
-        return Ok(None);
-    }
-    let next_due = manager.advance_due_for_mode(
-        settings.scene(),
-        targets,
-        now,
-        mode,
-        &settings.wallpaper_before,
-    )?;
-    Ok(plan_wallpaper_timer(next_due))
+    let result = manager.update(&next, cause, scene, now, mode, |records| {
+        let snapshot = if let Some(records) = records {
+            Settings {
+                wallpaper_before: records,
+                ..next.clone()
+            }
+        } else {
+            old.clone()
+        };
+        commit_wallpaper(settings, snapshot, &mut persist)
+    });
+    result.map(|due| after_wallpaper_sync(due, manager.retry))
 }
 
 /// Why the Windows agent is shutting down.
@@ -1290,118 +1246,23 @@ impl ExitKind {
     }
 }
 
-fn restore_wallpaper_on_quit_with<B: wallpaper::Backend>(
-    manager: &mut wallpaper::Manager<B>,
-    settings: &mut Settings,
-    targets: &[MonitorTarget],
-    mut persist: impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<RestoreOutcome, String> {
-    let mut previous = settings.wallpaper_before.clone();
-    let records = previous.clone();
-    let returns = settings.wallpaper;
-    manager.restore(targets, &mut previous, |left| {
-        let mut left = left.clone();
-        // An older record alone would make the restored picture look chosen by hand at the next
-        // launch, so its own record stays too.
-        if returns {
-            let keys = left.keys();
-            left.0.clone_from(&records.0);
-            left.0.retain(|(key, _)| keys.contains(key));
-        }
-        persist_wallpaper_before(settings, &left, None, &mut persist)
-    })
-}
-
 fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     exit: ExitKind,
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
-    targets: &[MonitorTarget],
-    mut persist: impl FnMut(&Settings) -> Result<(), String>,
+    persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !exit.restores_wallpaper() {
-        return Ok(());
-    }
-    let outcome = restore_wallpaper_on_quit_with(manager, settings, targets, &mut persist)?;
-    // The solid colour waits until the last picture is up, and no later try is left for it.
-    if outcome.settling.is_some() {
-        manager.backend().settle();
-        restore_wallpaper_on_quit_with(manager, settings, targets, persist)?;
+    if exit.restores_wallpaper() {
+        update_wallpaper(
+            manager,
+            settings,
+            Some(&Command::Quit),
+            TimeOfDay::default(),
+            WallpaperTime::Auto,
+            persist,
+        )?;
     }
     Ok(())
-}
-
-const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.";
-const NOT_RESTORED: &str =
-    "Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.";
-
-#[allow(clippy::too_many_arguments)]
-fn apply_wallpaper_command_with<B: wallpaper::Backend>(
-    manager: &mut wallpaper::Manager<B>,
-    settings: &mut Settings,
-    command: &Command,
-    targets: &[MonitorTarget],
-    now: TimeOfDay,
-    mode: WallpaperTime,
-    mut persist: impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<Option<u32>, String> {
-    let mut next = settings.clone();
-    next.apply(command)?;
-    if (next.wallpaper || matches!(command, Command::SetWallpaperScene { .. }))
-        && !manager
-            .library()
-            .scenes()
-            .iter()
-            .any(|id| id == next.scene())
-    {
-        return Err("The selected scene is missing from this build.".into());
-    }
-    if matches!(command, Command::SetWallpaperScene { .. }) && !next.wallpaper {
-        commit_wallpaper(settings, next, &mut persist)?;
-        return Ok(after_wallpaper_sync(None, manager.retry));
-    }
-    if next.wallpaper {
-        // With every picture chosen by hand, a new scene would change nothing on screen.
-        if settings.wallpaper
-            && !targets.is_empty()
-            && (targets.iter()).all(|t| settings.wallpaper_before.get(&t.key).is_some())
-            && !manager.active_ownership(targets).contains(&true)
-        {
-            return Err(DIFFERENT.into());
-        }
-        if !settings.wallpaper && !manager.can_bring_back(targets)? {
-            return Err(NO_ORIGINAL.into());
-        }
-        let scene = next.scene().to_owned();
-        let mut previous = settings.wallpaper_before.clone();
-        let next_due = manager.apply_with_commit(
-            &scene,
-            targets,
-            now,
-            mode,
-            !settings.wallpaper,
-            &mut previous,
-            |prev, commit| {
-                if !commit {
-                    return persist_wallpaper_before(settings, prev, None, &mut persist);
-                }
-                next.wallpaper_before.clone_from(prev);
-                commit_wallpaper(settings, next.clone(), &mut persist)
-            },
-        )?;
-        return Ok(after_wallpaper_sync(next_due, manager.retry));
-    }
-    let mut previous = settings.wallpaper_before.clone();
-    let outcome = manager.restore(targets, &mut previous, |prev| {
-        persist_wallpaper_before(settings, prev, Some(false), &mut persist)
-    })?;
-    next.wallpaper_before = previous;
-    commit_wallpaper(settings, next, &mut persist)?;
-    manager.retry = outcome.retry();
-    if !outcome.missing_originals.is_empty() || !outcome.failed_keys.is_empty() {
-        return Err(NOT_RESTORED.into());
-    }
-    Ok(after_wallpaper_sync(None, manager.retry))
 }
 
 fn command_persists(command: &Command) -> bool {
@@ -1776,17 +1637,6 @@ impl SettingsStore {
                 eprintln!("{err}");
             }
         }
-        let settings = &mut self.settings;
-        if follow_serials(
-            &mut settings.wallpaper_before,
-            &settings.display_keys,
-            &resolved.monitors,
-        ) {
-            let before = self.settings.wallpaper_before.clone();
-            if let Err(err) = self.save(|saved| saved.wallpaper_before = before) {
-                eprintln!("{err}");
-            }
-        }
         resolved
     }
 
@@ -1990,11 +1840,10 @@ impl StateInputs<'_> {
             undo_snowballs,
             restored_snowballs: self.restored_snowballs,
             crash_report_ms: self.crash_report_ms,
-            wallpaper_restore_keys: Some({
-                let mut keys = s.wallpaper_before.keys();
-                keys.retain(|key| key != wallpaper::COLOUR);
-                keys
-            }),
+            wallpaper_restore_keys: Some(wallpaper::restore_keys(
+                &s.wallpaper_before,
+                self.monitors.first().map(|m| m.key.as_str()),
+            )),
             applied: None,
         }
     }
@@ -2395,8 +2244,6 @@ struct DeferredUiEvents {
     recover_device: bool,
     check_break: bool,
     sync_wallpaper: bool,
-    advance_wallpaper: bool,
-    wallpaper_check: bool,
     explorer_restarted: bool,
     render_events: bool,
     objects_changed: bool,
@@ -2420,8 +2267,6 @@ impl DeferredUiEvents {
             recover_device: false,
             check_break: false,
             sync_wallpaper: false,
-            advance_wallpaper: false,
-            wallpaper_check: false,
             explorer_restarted: false,
             render_events: false,
             objects_changed: false,
@@ -2444,8 +2289,6 @@ impl DeferredUiEvents {
             && !self.recover_device
             && !self.check_break
             && !self.sync_wallpaper
-            && !self.advance_wallpaper
-            && !self.wallpaper_check
             && !self.explorer_restarted
             && !self.render_events
             && !self.objects_changed
@@ -2466,13 +2309,9 @@ impl DeferredUiEvents {
         if wallpaper_busy {
             let restores = |exit: &ExitKind| exit.restores_wallpaper();
             ready.sync_wallpaper = false;
-            ready.advance_wallpaper = false;
-            ready.wallpaper_check = false;
             ready.quit_requested = self.quit_requested.filter(|exit| !restores(exit));
             *self = Self {
                 sync_wallpaper: self.sync_wallpaper,
-                advance_wallpaper: self.advance_wallpaper,
-                wallpaper_check: self.wallpaper_check,
                 quit_requested: self.quit_requested.filter(restores),
                 ..Self::new()
             };
@@ -2815,9 +2654,16 @@ mod tests {
         s.effects_break = Some(EffectsBreak::start(10, Clock::new(UNIX_EPOCH, None)).unwrap());
         s.wallpaper = true;
         s.wallpaper_scene = Some("pine-valley".into());
-        s.wallpaper_before.remember("screen", "private.jpg", false);
-        s.wallpaper_before.push(wallpaper::COLOUR, "");
+        s.wallpaper_before.push("behind:first", "mine.jpg");
+        s.wallpaper_before.push("home:second", "");
+        s.wallpaper_before.push("photo:second", "private.jpg");
+        let rect = PixelRect::from_xywh(0, 0, 1920, 1080);
+        let monitors = [KeyedMonitor {
+            key: "screen".into(),
+            monitor: sample_monitor(1, rect, rect, 96),
+        }];
         let state = StateInputs {
+            monitors: &monitors,
             status: PanelState::Break.status(true, false),
             wallpaper_scenes: &["pine-valley".into()],
             login: ProtocolStatus::from_login(Some(Login {
@@ -4476,63 +4322,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_recorded_before_the_serial_was_read_follows_its_monitor() {
-        let monitor = |serial, unit| {
-            let frame = PixelRect::from_xywh(0, 0, 1920, 1080);
-            let mut monitor = sample_monitor(1, frame, frame, 96);
-            monitor.display = Display {
-                vendor: 0x10ac,
-                model: 0xd0e4,
-                serial,
-                unit,
-                id: unit,
-            };
-            monitor
-        };
-        let (known, other) = (monitor(0xb0b, 1), monitor(0xca7, 2));
-        let recorded = |keys: &[&str], before: &[Monitor], monitors: &[Monitor]| {
-            let mut store = SettingsStore::open(Settings::default(), None);
-            store.remember_displays(&[], before);
-            for key in keys {
-                store.settings.wallpaper_before.push(key, r"C:\lake.jpg");
-            }
-            store.remember_displays(&[], monitors);
-            store.settings.wallpaper_before.keys()
-        };
-        let keys = ["10ac-d0e4-0", "10ac-d0e-0"];
-        let unread = monitor(0, 1);
-        for monitors in [&[known][..], &[other, known]] {
-            let followed = ["10ac-d0e4-b0b", keys[1]];
-            assert_eq!(recorded(&keys, &[unread], monitors), followed);
-        }
-        // It is not for a monitor elsewhere, nor for any while its own still has no serial.
-        for monitors in [&[other][..], &[unread, other], &[]] {
-            assert_eq!(recorded(&keys, &[unread, other], monitors), keys);
-        }
-        // A monitor that has its own record keeps it.
-        let own = ["10ac-d0e4-0", "10ac-d0e4-b0b"];
-        assert_eq!(recorded(&own, &[unread], &[known]), own);
-
-        // Of twins that were both without a serial, each goes on with its own.
-        let mut across = [monitor(0, 1), monitor(0, 1), other];
-        across[1].display.id = 2;
-        across[2].display.unit = 1;
-        for (twins, second, other) in [
-            ([unread, monitor(0, 2)], "10ac-d0e4-0-u2", other),
-            ([across[0], across[1]], "10ac-d0e4-0-d2", across[2]),
-        ] {
-            let keys = ["10ac-d0e4-0", second];
-            for (monitors, followed) in [
-                (&[known][..], ["10ac-d0e4-b0b", second]),
-                (&[other], [keys[0], "10ac-d0e4-ca7"]),
-                (&[other, known], ["10ac-d0e4-b0b", "10ac-d0e4-ca7"]),
-            ] {
-                assert_eq!(recorded(&keys, &twins, monitors), followed);
-            }
-        }
-    }
-
-    #[test]
     fn layout_change_plan_distinguishes_noop_taskbar_update_and_full_rebuild() {
         let m1 = sample_monitor(
             1,
@@ -5811,650 +5600,6 @@ mod tests {
     }
 
     #[test]
-    fn wallpaper_lifecycle_applies_schedules_switches_restores_and_persists_before_write() {
-        use crate::wallpaper::mock::{MockBackend, desk};
-        use crate::wallpaper::{DWPOS_FILL_VAL, Library, Manager};
-
-        let dir =
-            std::env::temp_dir().join(format!("mistle-win-app-wallpaper-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let wall_dir = dir.join("Wallpapers");
-        std::fs::create_dir_all(&wall_dir).unwrap();
-        std::fs::write(wall_dir.join("aurora-fjord-3840x2160-dawn.jpg"), b"dawn").unwrap();
-        std::fs::write(wall_dir.join("aurora-fjord-3840x2160-night.jpg"), b"night").unwrap();
-        std::fs::write(wall_dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
-        std::fs::write(
-            wall_dir.join("aurora-fjord-3840x2160.json"),
-            r#"{
-                "frames": [
-                    { "file": "aurora-fjord-3840x2160-dawn.jpg", "from": "06:30" },
-                    { "file": "aurora-fjord-3840x2160-night.jpg", "from": "17:30" }
-                ]
-            }"#,
-        )
-        .unwrap();
-        let settings_path = dir.join("settings.json");
-
-        let frame_a = PixelRect::new(0, 0, 1920, 1080);
-        let frame_b = PixelRect::new(1920, 0, 3840, 1080);
-        let target_a = MonitorTarget::new("mon-a", frame_a);
-        let target_b = MonitorTarget::new("mon-b", frame_b);
-
-        let backend = MockBackend::new(
-            vec![
-                desk("dev-a", Some(frame_a), Some(r"C:\orig-a.jpg")),
-                desk("dev-b", Some(frame_b), Some(r"C:\orig-b.jpg")),
-            ],
-            0,
-        );
-        let mut manager = Manager::new(Library::load(wall_dir.clone()), backend);
-        let mut settings = Settings::default();
-        let morning = TimeOfDay::from_hm(9, 0).unwrap();
-        let evening = TimeOfDay::from_hm(17, 30).unwrap();
-
-        // 1. Startup with wallpaper off and no pending restore touches neither desktop nor disk.
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target_a),
-            morning,
-            WallpaperTime::Auto,
-            |_| unreachable!("startup off must not persist"),
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert!(manager.backend().writes.borrow().is_empty());
-
-        // 2. Failed checkpoint save aborts before touching the desktop or mutating settings.
-        let failed = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target_a),
-            morning,
-            WallpaperTime::Auto,
-            |_| Err("disk full".into()),
-        );
-        assert_eq!(failed, Err("disk full".into()));
-        assert!(!settings.wallpaper);
-        assert!(settings.wallpaper_before.0.is_empty());
-        assert!(manager.backend().writes.borrow().is_empty());
-
-        // The checkpoint was durable, but the second write could not publish the switch.
-        let mut disk = settings.clone();
-        let failed = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target_a),
-            morning,
-            WallpaperTime::Auto,
-            |s| {
-                if s.wallpaper {
-                    return Err("disk full".into());
-                }
-                disk.clone_from(s);
-                Ok(())
-            },
-        );
-        assert_eq!(failed, Err("disk full".into()));
-        assert_eq!(
-            manager.backend().wp("dev-a").as_deref(),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert_eq!(*manager.backend().position.borrow(), 0);
-        assert_eq!(disk, Settings::default());
-        assert_eq!(settings, disk);
-
-        let save_file = |s: &Settings| s.save(&settings_path).map_err(|e| e.to_string());
-        // 3. Turning wallpaper on persists `wallpaper_before` BEFORE `SetWallpaper`, then saves
-        // `wallpaper = true` and returns the next scheduled switch delay (09:00 -> 17:30 = 8.5h).
-        let mut persisted = Vec::new();
-        let timer = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target_a),
-            morning,
-            WallpaperTime::Auto,
-            |s| {
-                persisted.push((s.wallpaper, s.wallpaper_before.clone()));
-                save_file(s)
-            },
-        )
-        .unwrap();
-        assert_eq!(timer, Some(30_600_000));
-        assert_eq!(persisted.len(), 2);
-        assert!(!persisted[0].0);
-        assert_eq!(persisted[0].1.get("mon-a"), Some(r"C:\orig-a.jpg"));
-        assert!(persisted[1].0);
-        assert_eq!(persisted[1].1.get("mon-a"), Some(r"C:\orig-a.jpg"));
-        assert_eq!(*manager.backend().position.borrow(), DWPOS_FILL_VAL);
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-dawn.jpg")
-        );
-
-        // 4. Scheduled timer fire at 17:30 switches monitor A to night and re-arms for 06:30 (13h).
-        let timer = advance_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target_a),
-            evening,
-            WallpaperTime::Auto,
-            |_| unreachable!(),
-        )
-        .unwrap();
-        assert_eq!(timer, Some(46_800_000));
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-night.jpg")
-        );
-
-        // 5. Screens changed adds monitor B -> remembers B's original before applying and leaves A's
-        // original intact.
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(timer, Some(46_800_000));
-        assert_eq!(
-            settings.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert_eq!(
-            settings.wallpaper_before.get("mon-b"),
-            Some(r"C:\orig-b.jpg")
-        );
-        assert!(
-            manager
-                .backend()
-                .wp("dev-b")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-night.jpg")
-        );
-
-        // 6. Missing scene is rejected without changing desktop or settings; switching to static
-        // `pine-valley` updates both monitors, keeps originals, and disarms the timer.
-        assert!(
-            apply_wallpaper_command_with(
-                &mut manager,
-                &mut settings,
-                &Command::SetWallpaperScene {
-                    scene: "alpine-village".into(),
-                },
-                &[target_a.clone(), target_b.clone()],
-                evening,
-                WallpaperTime::Auto,
-                &save_file,
-            )
-            .is_err()
-        );
-        // A failed scene switch must return to the last frame on both monitors.
-        let pine = Command::SetWallpaperScene {
-            scene: "pine-valley".into(),
-        };
-        let before = manager.backend().desktop.borrow().clone();
-        let failed = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &pine,
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            |_| Err("disk full".into()),
-        );
-        assert_eq!(failed, Err("disk full".into()));
-        assert_eq!(*manager.backend().desktop.borrow(), before);
-        assert_eq!(settings.scene(), "aurora-fjord");
-        let timer = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &pine,
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert_eq!(settings.scene(), "pine-valley");
-        assert_eq!(
-            settings.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert_eq!(
-            settings.wallpaper_before.get("mon-b"),
-            Some(r"C:\orig-b.jpg")
-        );
-
-        // With pictures chosen by hand on every monitor, a new scene says why nothing would change.
-        let shown = manager.backend().desktop.borrow().clone();
-        for monitor in manager.backend().desktop.borrow_mut().iter_mut() {
-            monitor.wallpaper = Some(r"C:\by-hand.jpg".into());
-        }
-        let refused = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaperScene {
-                scene: "aurora-fjord".into(),
-            },
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        );
-        assert_eq!(refused, Err(DIFFERENT.into()));
-        assert_eq!(settings.scene(), "pine-valley");
-        *manager.backend().desktop.borrow_mut() = shown;
-
-        // Without the original files the switch still goes off, but the user hears about it.
-        let mut off = settings.clone();
-        let originals = [r"C:\orig-a.jpg", r"C:\orig-b.jpg"].map(str::to_owned);
-        *manager.backend().gone.borrow_mut() = originals.to_vec();
-        let refused = apply_wallpaper_command_with(
-            &mut manager,
-            &mut off,
-            &Command::SetWallpaper { on: false },
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            |_| Ok(()),
-        );
-        assert_eq!(refused, Err(NOT_RESTORED.into()));
-        assert!(!off.wallpaper && off.wallpaper_before == settings.wallpaper_before);
-
-        // A picture whose file is already gone would be lost under ours, so it does not go on.
-        let (gone, writes) = (r"C:\gone.jpg", manager.backend().writes.borrow().len());
-        *manager.backend().gone.borrow_mut() = vec![gone.to_owned()];
-        let shown = manager.backend().desktop.borrow().clone();
-        manager.backend().desktop.borrow_mut()[1].wallpaper = Some(gone.into());
-        let refused = apply_wallpaper_command_with(
-            &mut manager,
-            &mut off,
-            &Command::SetWallpaper { on: true },
-            &[target_a.clone(), target_b.clone()],
-            evening,
-            WallpaperTime::Auto,
-            |_| panic!("saved"),
-        );
-        assert_eq!(refused, Err(NO_ORIGINAL.into()));
-        assert!(!off.wallpaper && manager.backend().writes.borrow().len() == writes);
-        *manager.backend().desktop.borrow_mut() = shown;
-
-        // 7. Quit while monitor B is unplugged restores A, keeps `settings.wallpaper == true`, and
-        // retains B in `wallpaper_before` on disk.
-        restore_wallpaper_on_quit_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target_a),
-            &save_file,
-        )
-        .unwrap();
-        assert!(settings.wallpaper);
-        assert_eq!(
-            manager.backend().wp("dev-a").as_deref(),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert_eq!(settings.wallpaper_before.get("mon-a"), None);
-        assert_eq!(
-            settings.wallpaper_before.get("mon-b"),
-            Some(r"C:\orig-b.jpg")
-        );
-        let disk = Settings::load(&settings_path);
-        assert!(disk.wallpaper);
-        assert_eq!(disk.wallpaper_before.get("mon-b"), Some(r"C:\orig-b.jpg"));
-
-        // 8. Turning wallpaper off while B is unplugged restores nothing right now but persists
-        // `wallpaper = false` and keeps B pending.
-        let timer = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: false },
-            std::slice::from_ref(&target_a),
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert!(!settings.wallpaper);
-        assert_eq!(
-            settings.wallpaper_before.get("mon-b"),
-            Some(r"C:\orig-b.jpg")
-        );
-        assert!(!Settings::load(&settings_path).wallpaper);
-
-        // 9. Switching scene while off persists the scene without touching the desktop.
-        let writes_before = manager.backend().writes.borrow().len();
-        let timer = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaperScene {
-                scene: "aurora-fjord".into(),
-            },
-            std::slice::from_ref(&target_a),
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert_eq!(settings.scene(), "aurora-fjord");
-        assert_eq!(manager.backend().writes.borrow().len(), writes_before);
-
-        // 10. When B reconnects while wallpaper is off, `sync_wallpaper_with` completes the
-        // deferred restore and clears `wallpaper_before` on disk.
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            &[target_a, target_b],
-            evening,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert_eq!(
-            manager.backend().wp("dev-b").as_deref(),
-            Some(r"C:\orig-b.jpg")
-        );
-        assert!(settings.wallpaper_before.0.is_empty());
-        assert!(Settings::load(&settings_path).wallpaper_before.0.is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_solid_colour_waits_until_winter_is_up_and_then_comes_back() {
-        use crate::wallpaper::mock::{MockBackend, desk};
-        use crate::wallpaper::{Backend, Library, Manager};
-
-        let dir = std::env::temp_dir().join(format!("mistle-win-app-solid-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
-        let frame = PixelRect::new(0, 0, 1920, 1080);
-        let targets = &[MonitorTarget::new("mon-a", frame)];
-        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(""))], 0);
-        let mut manager = Manager::new(Library::load(dir.clone()), backend);
-        let mut settings = Settings {
-            wallpaper_scene: Some("pine-valley".into()),
-            ..Default::default()
-        };
-        let (morning, auto) = (TimeOfDay::from_hm(9, 0).unwrap(), WallpaperTime::Auto);
-        let saved = |_: &Settings| Ok(());
-        let set = |manager: &mut Manager<_>, settings: &mut _, on| {
-            let command = Command::SetWallpaper { on };
-            apply_wallpaper_command_with(manager, settings, &command, targets, morning, auto, saved)
-        };
-
-        set(&mut manager, &mut settings, true).unwrap();
-        let rest = Some(Duration::from_millis(400));
-        manager.backend().settling.set(rest);
-        assert_eq!(set(&mut manager, &mut settings, false), Ok(Some(400)));
-        manager.backend().settle();
-        let late =
-            advance_wallpaper_with(&mut manager, &mut settings, targets, morning, auto, saved);
-        assert_eq!(late, Ok(None));
-        assert_eq!(manager.backend().wp("dev-a").as_deref(), Some(""));
-
-        // No timer is left after a quit.
-        set(&mut manager, &mut settings, true).unwrap();
-        manager.backend().settling.set(rest);
-        let quit = ExitKind::UserQuit;
-        restore_wallpaper_on_exit_with(quit, &mut manager, &mut settings, targets, saved).unwrap();
-        assert_eq!(manager.backend().wp("dev-a").as_deref(), Some(""));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn quitting_takes_winter_down_beside_a_picture_that_comes_back_first() {
-        use crate::wallpaper::mock::{MockBackend, WINDOWS_OWN, desk};
-        use crate::wallpaper::{Library, Manager};
-
-        let dir = std::env::temp_dir().join(format!("mistle-win-app-mixed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
-        let frames = [0, 1920].map(|x| PixelRect::new(x, 0, x + 1920, 1080));
-        let targets = [("a", frames[0]), ("b", frames[1])];
-        let desktop = targets.map(|(id, frame)| desk(id, Some(frame), Some("")));
-        let targets = targets.map(|(id, frame)| MonitorTarget::new(id, frame));
-        let mut manager = Manager::new(
-            Library::load(dir.clone()),
-            MockBackend::new(desktop.to_vec(), 0),
-        );
-        let mut settings = Settings {
-            wallpaper_scene: Some("pine-valley".into()),
-            ..Default::default()
-        };
-        let (morning, auto) = (TimeOfDay::from_hm(9, 0).unwrap(), WallpaperTime::Auto);
-        let saved = |_: &Settings| Ok(());
-        let set = |manager: &mut Manager<_>, settings: &mut _, on| {
-            let command = Command::SetWallpaper { on };
-            apply_wallpaper_command_with(
-                manager, settings, &command, &targets, morning, auto, saved,
-            )
-            .unwrap()
-        };
-
-        // The second monitor gets a picture of its own while the colour is under winter.
-        set(&mut manager, &mut settings, true);
-        manager.backend().show("b", r"C:\mine.jpg");
-        let rest = Some(Duration::from_millis(400));
-        manager.backend().settling.set(rest);
-        set(&mut manager, &mut settings, false);
-        set(&mut manager, &mut settings, true);
-        manager.backend().settles.set(rest);
-        let quit = ExitKind::UserQuit;
-        restore_wallpaper_on_exit_with(quit, &mut manager, &mut settings, &targets, saved).unwrap();
-        let shown = ["a", "b"].map(|id| manager.backend().wp(id).unwrap());
-        assert_eq!(shown, [WINDOWS_OWN, r"C:\mine.jpg"]);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn wallpaper_restore_runs_on_user_quit_and_skips_session_ending() {
-        use crate::wallpaper::mock::{MockBackend, desk};
-        use crate::wallpaper::{Library, Manager};
-
-        let dir = std::env::temp_dir().join(format!(
-            "mistle-win-app-wallpaper-exit-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let wall_dir = dir.join("Wallpapers");
-        std::fs::create_dir_all(&wall_dir).unwrap();
-        std::fs::write(wall_dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
-        let settings_path = dir.join("settings.json");
-
-        let frame = PixelRect::new(0, 0, 1920, 1080);
-        let target = MonitorTarget::new("mon-a", frame);
-        let morning = TimeOfDay::from_hm(9, 0).unwrap();
-        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0);
-        let mut manager = Manager::new(Library::load(wall_dir), backend);
-        let mut settings = Settings {
-            wallpaper_scene: Some("pine-valley".into()),
-            ..Default::default()
-        };
-        let save_file = |s: &Settings| s.save(&settings_path).map_err(|e| e.to_string());
-
-        apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target),
-            morning,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        let mistle_wall = manager.backend().wp("dev-a").unwrap();
-        assert!(mistle_wall.ends_with("pine-valley-3840x2160.jpg"));
-        assert!(settings.wallpaper);
-        assert_eq!(
-            settings.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-
-        // Windows logoff/shutdown (`SessionEnding`) skips wallpaper restoration and persistence so
-        // Mistle's wallpaper stays active across reboots with the original backup preserved.
-        let writes_before = manager.backend().writes.borrow().len();
-        restore_wallpaper_on_exit_with(
-            ExitKind::SessionEnding,
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            |_| unreachable!("session ending must not persist wallpaper changes"),
-        )
-        .unwrap();
-        assert_eq!(manager.backend().writes.borrow().len(), writes_before);
-        assert_eq!(
-            manager.backend().wp("dev-a").as_deref(),
-            Some(mistle_wall.as_str())
-        );
-        assert!(settings.wallpaper);
-        assert_eq!(
-            settings.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-        let disk = Settings::load(&settings_path);
-        assert!(disk.wallpaper);
-        assert_eq!(disk.wallpaper_before.get("mon-a"), Some(r"C:\orig-a.jpg"));
-
-        // Next boot sync sees Mistle's wallpaper already active and keeps the user's original backup.
-        sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            morning,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(
-            settings.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-
-        // Explicit user quit (`UserQuit`) restores the user's wallpaper and clears `wallpaper_before`.
-        restore_wallpaper_on_exit_with(
-            ExitKind::UserQuit,
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(
-            manager.backend().wp("dev-a").as_deref(),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert!(settings.wallpaper);
-        assert!(settings.wallpaper_before.0.is_empty());
-        let disk_after_quit = Settings::load(&settings_path);
-        assert!(disk_after_quit.wallpaper);
-        assert!(disk_after_quit.wallpaper_before.0.is_empty());
-
-        // Turning wallpaper off via IPC continues to restore immediately and clear `wallpaper`.
-        apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target),
-            morning,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("pine-valley-3840x2160.jpg")
-        );
-        apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: false },
-            std::slice::from_ref(&target),
-            morning,
-            WallpaperTime::Auto,
-            &save_file,
-        )
-        .unwrap();
-        assert_eq!(
-            manager.backend().wp("dev-a").as_deref(),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert!(!settings.wallpaper);
-        assert!(settings.wallpaper_before.0.is_empty());
-
-        // The next launch shows the winter picture again, also when an older record stayed behind
-        // because the user chose another picture by hand in between.
-        let shown = |manager: &Manager<MockBackend>| manager.backend().wp("dev-a").unwrap();
-        let launch = |manager: &mut Manager<_>, settings: &mut Settings| {
-            sync_wallpaper_with(
-                manager,
-                settings,
-                std::slice::from_ref(&target),
-                morning,
-                WallpaperTime::Auto,
-                &save_file,
-            )
-            .unwrap();
-        };
-        settings.wallpaper = true;
-        launch(&mut manager, &mut settings);
-        assert_eq!(shown(&manager), mistle_wall);
-        manager.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\by-hand.jpg".into());
-        launch(&mut manager, &mut settings);
-        assert_eq!(shown(&manager), r"C:\by-hand.jpg");
-        for on in [false, true] {
-            apply_wallpaper_command_with(
-                &mut manager,
-                &mut settings,
-                &Command::SetWallpaper { on },
-                std::slice::from_ref(&target),
-                morning,
-                WallpaperTime::Auto,
-                &save_file,
-            )
-            .unwrap();
-        }
-        for _ in 0..2 {
-            assert_eq!(shown(&manager), mistle_wall);
-            restore_wallpaper_on_exit_with(
-                ExitKind::UserQuit,
-                &mut manager,
-                &mut settings,
-                std::slice::from_ref(&target),
-                &save_file,
-            )
-            .unwrap();
-            assert_eq!(shown(&manager), r"C:\by-hand.jpg");
-            settings = Settings::load(&settings_path);
-            launch(&mut manager, &mut settings);
-        }
-        assert_eq!(shown(&manager), mistle_wall);
-        assert_eq!(settings.wallpaper_before.0.len(), 2);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn cli_overrides_are_shown_live_but_excluded_from_later_saves() {
         let dir = std::env::temp_dir().join(format!(
             "mistle-win-settings-overrides-{}",
@@ -7018,7 +6163,6 @@ mod tests {
         deferred.tracking_update = true;
         deferred.login_result = true;
         deferred.sync_wallpaper = true;
-        deferred.advance_wallpaper = true;
         deferred.render_events = true;
         assert!(!deferred.is_empty());
 
@@ -7034,13 +6178,11 @@ mod tests {
         assert!(ready.login_result);
         assert!(ready.render_events);
         assert!(!ready.sync_wallpaper);
-        assert!(!ready.advance_wallpaper);
 
         assert!(!deferred.is_empty());
         assert!(deferred.take_ready(true).is_empty());
         let after = deferred.take_ready(false);
         assert!(after.sync_wallpaper);
-        assert!(after.advance_wallpaper);
         assert_eq!(after.quit_requested, Some(ExitKind::UserQuit));
         assert!(deferred.is_empty());
 
@@ -7214,6 +6356,113 @@ mod tests {
     }
 
     #[test]
+    fn wallpaper_commands_commit_the_switch_and_originals_together() {
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{Backend, FileState, Library, Manager};
+        use effects_core::wallpaper::change::DIFFERENT;
+
+        let dir = std::env::temp_dir().join(format!("mistle-win-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        for scene in ["aurora-fjord", "pine-valley"] {
+            std::fs::write(dir.join(format!("{scene}-1920x1080.jpg")), b"jpeg").unwrap();
+        }
+        let monitors = ["a", "b"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| {
+                desk(
+                    id,
+                    Some(PixelRect::from_xywh(1920 * i as i32, 0, 1920, 1080)),
+                    Some("lake"),
+                )
+            })
+            .collect();
+        let backend = MockBackend::new(monitors, 3);
+        let mut mgr = Manager::new(Library::load(dir.clone()), backend);
+        let mut settings = Settings {
+            wallpaper_scene: Some("aurora-fjord".into()),
+            ..Default::default()
+        };
+        let now = TimeOfDay::from_hm(9, 0).unwrap();
+        let on = Command::SetWallpaper { on: true };
+        let off = Command::SetWallpaper { on: false };
+        let scene = Command::SetWallpaperScene {
+            scene: "pine-valley".into(),
+        };
+        let save = |s: &Settings| s.save(&file).map_err(|err| err.to_string());
+        let command = |mgr: &mut Manager<MockBackend>, settings: &mut Settings, cmd: &Command| {
+            update_wallpaper(mgr, settings, Some(cmd), now, WallpaperTime::Auto, save)
+        };
+        let rejected = update_wallpaper(
+            &mut mgr,
+            &mut settings,
+            Some(&on),
+            now,
+            WallpaperTime::Auto,
+            |s| {
+                assert!(s.wallpaper && s.wallpaper_before.0.iter().any(|(_, p)| p == "lake"));
+                Err("full".into())
+            },
+        );
+        assert_eq!(rejected, Err("full".into()));
+        assert!(!settings.wallpaper);
+        assert_eq!(mgr.backend().wp("a"), "lake");
+        mgr.backend().fail("");
+        assert!(command(&mut mgr, &mut settings, &on).is_err());
+        assert!(!settings.wallpaper);
+        assert_eq!(Settings::load(&file), settings);
+        mgr.backend().fail_rules.borrow_mut().clear();
+        mgr.backend().advance(wallpaper::RETRY);
+        command(&mut mgr, &mut settings, &on).unwrap();
+        assert!(settings.wallpaper);
+        assert_eq!(Settings::load(&file), settings);
+        restore_wallpaper_on_exit_with(
+            ExitKind::SessionEnding,
+            &mut mgr,
+            &mut settings,
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert!(
+            mgr.backend()
+                .wp("a")
+                .ends_with("aurora-fjord-1920x1080.jpg")
+        );
+        mgr.backend().advance(wallpaper::RETRY);
+        mgr.backend().set_wallpaper("b", "share").unwrap();
+        mgr.backend().settle();
+        mgr.backend()
+            .files
+            .borrow_mut()
+            .insert("share".into(), FileState::Away);
+        let saved = settings.clone();
+        assert!(command(&mut mgr, &mut settings, &scene).is_err());
+        assert_eq!(settings, saved);
+        mgr.backend().files.borrow_mut().clear();
+        command(&mut mgr, &mut settings, &scene).unwrap();
+        assert_eq!(mgr.backend().wp("b"), "share");
+        assert_eq!(settings.scene(), "pine-valley");
+        restore_wallpaper_on_exit_with(ExitKind::UserQuit, &mut mgr, &mut settings, save).unwrap();
+        assert_eq!(mgr.backend().wp("a"), "lake");
+        assert_eq!(mgr.backend().wp("b"), "share");
+        assert_eq!(mgr.backend().fit.get(), 3);
+        assert!(settings.wallpaper && !settings.wallpaper_before.0.is_empty());
+        assert_eq!(Settings::load(&file), settings);
+        mgr.backend().advance(wallpaper::RETRY);
+        assert_eq!(
+            command(&mut mgr, &mut settings, &scene),
+            Err(DIFFERENT.into())
+        );
+        command(&mut mgr, &mut settings, &off).unwrap();
+        assert!(!settings.wallpaper && settings.wallpaper_before.0.is_empty());
+        assert_eq!(Settings::load(&file), settings);
+        command(&mut mgr, &mut settings, &scene).unwrap();
+        assert_eq!(mgr.backend().wp("a"), "lake");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn apply_recipe_changes_wallpaper_scene_first_and_stays_atomic_on_failure() {
         use crate::wallpaper::mock::{MockBackend, desk};
         use crate::wallpaper::{Library, Manager};
@@ -7239,7 +6488,6 @@ mod tests {
 
         let path = dir.join("settings.json");
         let frame = PixelRect::new(0, 0, 1920, 1080);
-        let target = MonitorTarget::new("mon-a", frame);
         let morning = TimeOfDay::from_hm(9, 0).unwrap();
         let now = Clock::new(UNIX_EPOCH, None);
 
@@ -7252,8 +6500,15 @@ mod tests {
 
         let mut store = SettingsStore::open(initial, Some(path.clone()));
         let mut manager = Manager::new(
-            Library::load(wall_dir),
-            MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0),
+            Library::load(wall_dir.clone()),
+            MockBackend::new(
+                vec![desk(
+                    "dev-a",
+                    Some(frame),
+                    Some(&wall_dir.join("pine-valley-3840x2160.jpg").to_string_lossy()),
+                )],
+                0,
+            ),
         );
 
         let apply_recipe = |store: &mut SettingsStore,
@@ -7265,15 +6520,7 @@ mod tests {
                 let manager = manager.ok_or("Desktop wallpaper control is unavailable.")?;
                 let mode = store.wallpaper_time();
                 let ms = store.run_wallpaper(|settings, persist| {
-                    apply_wallpaper_command_with(
-                        manager,
-                        settings,
-                        &scene_cmd,
-                        std::slice::from_ref(&target),
-                        morning,
-                        mode,
-                        persist,
-                    )
+                    update_wallpaper(manager, settings, Some(&scene_cmd), morning, mode, persist)
                 })?;
                 timer = Some(ms);
             }
@@ -7317,24 +6564,24 @@ mod tests {
         let mut fjord = Recipe::of(&before);
         fjord.density = "Heavy".into();
         fjord.scene = "aurora-fjord".into();
-        manager.backend().fail("dev-a", None);
+        manager.backend().fail("");
         assert!(apply_recipe(&mut store, Some(&mut manager), &fjord.code()).is_err());
         assert_eq!(store.settings.density(), before.density());
         assert_eq!(store.settings.scene(), "pine-valley");
         assert!(store.preview.is_some());
 
         // 3. Succeeding scene switch updates desktop, returns scheduled timer, applies snow, clears preview.
+        manager.backend().advance(wallpaper::RETRY);
         manager.backend().fail_rules.borrow_mut().clear();
         let timer = apply_recipe(&mut store, Some(&mut manager), &fjord.code()).unwrap();
-        assert_eq!(timer, Some(Some(30_600_000)));
+        assert_eq!(timer, Some(Some(1_000)));
         assert_eq!(store.settings.scene(), "aurora-fjord");
         assert_eq!(store.settings.density(), 3);
         assert!(store.preview.is_none());
         assert!(
-            manager.backend().desktop.borrow()[0]
-                .wallpaper
-                .as_deref()
-                .unwrap()
+            manager
+                .backend()
+                .wp("dev-a")
                 .ends_with("aurora-fjord-3840x2160-dawn.jpg")
         );
         let disk = Settings::load(&path);
@@ -8018,33 +7265,30 @@ mod tests {
     }
 
     #[test]
-    fn deferred_ui_events_records_explorer_restart_and_holds_wallpaper_check_when_busy() {
+    fn deferred_ui_events_records_explorer_restart_and_holds_sync_wallpaper_when_busy() {
         let mut deferred = DeferredUiEvents::new();
         assert!(deferred.is_empty());
 
         deferred.explorer_restarted = true;
-        deferred.wallpaper_check = true;
+        deferred.sync_wallpaper = true;
         assert!(!deferred.is_empty());
 
-        // While COM wallpaper is busy, explorer_restarted drains immediately and wallpaper_check stays queued.
+        // While COM wallpaper is busy, explorer_restarted drains immediately and sync_wallpaper stays queued.
         let busy_ready = deferred.take_ready(true);
         assert!(busy_ready.explorer_restarted);
-        assert!(!busy_ready.wallpaper_check);
+        assert!(!busy_ready.sync_wallpaper);
         assert!(!deferred.is_empty());
         assert!(deferred.take_ready(true).is_empty());
 
-        // Once COM wallpaper finishes, wallpaper_check drains cleanly.
+        // Once COM wallpaper finishes, sync_wallpaper drains cleanly.
         let free_ready = deferred.take_ready(false);
         assert!(!free_ready.explorer_restarted);
-        assert!(free_ready.wallpaper_check);
+        assert!(free_ready.sync_wallpaper);
         assert!(deferred.is_empty());
     }
 
     #[test]
     fn wallpaper_time_store_state_updates_motion_and_orchestration() {
-        use crate::wallpaper::mock::{MockBackend, desk};
-        use crate::wallpaper::{Backend, Library, Manager};
-
         let dir = std::env::temp_dir().join(format!(
             "mistle-win-app-wallpaper-time-{}",
             std::process::id()
@@ -8117,214 +7361,6 @@ mod tests {
             });
             assert_eq!(motion.wallpaper_time, mode);
         }
-
-        // 4. sync/advance/apply_wallpaper_command honor Day & Night frames and return Ok(None).
-        let wall_dir = dir.join("Wallpapers");
-        std::fs::create_dir_all(&wall_dir).unwrap();
-        let times = ["06:30", "12:00", "17:30", "22:00"];
-        let frames_json: Vec<String> = times
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let file = format!("aurora-fjord-3840x2160-{i}.jpg");
-                std::fs::write(wall_dir.join(&file), b"jpg").unwrap();
-                format!(r#"{{"file":"{file}","from":"{t}"}}"#)
-            })
-            .collect();
-        std::fs::write(
-            wall_dir.join("aurora-fjord-3840x2160.json"),
-            format!(
-                r#"{{"scene":"aurora-fjord","width":3840,"height":2160,"frames":[{}]}}"#,
-                frames_json.join(",")
-            ),
-        )
-        .unwrap();
-
-        let target = MonitorTarget::new("mon-a", frame);
-        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0);
-        let mut manager = Manager::new(Library::load(wall_dir), backend);
-        let mut settings = Settings::default();
-        let noon = TimeOfDay::from_hm(12, 30).unwrap();
-        let late_night = TimeOfDay::from_hm(23, 30).unwrap();
-
-        // A startup retry still needs to capture the original before it can advance the scene.
-        let mut startup = Settings {
-            wallpaper: true,
-            ..Settings::default()
-        };
-        let targets = std::slice::from_ref(&target);
-        let first = sync_wallpaper_with(
-            &mut manager,
-            &mut startup,
-            targets,
-            noon,
-            WallpaperTime::Auto,
-            |_| Err("disk busy".into()),
-        );
-        assert_eq!(
-            resolve_wallpaper_timer(&first, true),
-            Some(WALLPAPER_RETRY_MS)
-        );
-        let retry = advance_wallpaper_with(
-            &mut manager,
-            &mut startup,
-            targets,
-            noon,
-            WallpaperTime::Auto,
-            |_| Ok(()),
-        );
-        assert_eq!(retry, Ok(Some(5 * 3_600_000)));
-        assert_eq!(
-            startup.wallpaper_before.get("mon-a"),
-            Some(r"C:\orig-a.jpg")
-        );
-        assert_eq!(manager.active_ownership(targets), [true]);
-
-        // A control that opened late also brings back what an earlier session left behind, as soon
-        // as Windows names the picture that is up.
-        startup.wallpaper = false;
-        startup.wallpaper_before = Previous::default();
-        startup.wallpaper_before.push("mon-a", "");
-        manager.retry = Some(wallpaper::RETRY);
-        let winter = manager.backend().wp("dev-a");
-        for (named, retry) in [(None, Some(WALLPAPER_RETRY_MS)), (winter, None)] {
-            // Another scene chosen meanwhile does not call that off.
-            let chosen = apply_wallpaper_command_with(
-                &mut manager,
-                &mut startup,
-                &Command::SetWallpaperScene {
-                    scene: "aurora-fjord".into(),
-                },
-                targets,
-                noon,
-                WallpaperTime::Auto,
-                |_| Ok(()),
-            );
-            assert_eq!(chosen, Ok(Some(WALLPAPER_RETRY_MS)));
-            manager.backend().desktop.borrow_mut()[0].wallpaper = named;
-            let late = advance_wallpaper_with(
-                &mut manager,
-                &mut startup,
-                targets,
-                noon,
-                WallpaperTime::Auto,
-                |_| Ok(()),
-            );
-            assert_eq!(late, Ok(retry));
-        }
-        assert_eq!(startup.wallpaper_before, Previous::default());
-        assert_eq!(manager.active_ownership(targets), [false]);
-        manager
-            .backend()
-            .set_wallpaper("dev-a", r"C:\orig-a.jpg")
-            .unwrap();
-
-        // Enable wallpaper under Night mode at 12:30 -> selects `-3.jpg` and returns Ok(None).
-        let timer = apply_wallpaper_command_with(
-            &mut manager,
-            &mut settings,
-            &Command::SetWallpaper { on: true },
-            std::slice::from_ref(&target),
-            noon,
-            WallpaperTime::Night,
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-3.jpg")
-        );
-
-        // Sync under Day mode at 23:30 -> switches to `-1.jpg` and returns Ok(None).
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            late_night,
-            WallpaperTime::Day,
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-1.jpg")
-        );
-
-        // Advance under Night mode at 12:30 -> switches to `-3.jpg` and returns Ok(None).
-        let timer = advance_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            noon,
-            WallpaperTime::Night,
-            |_| unreachable!(),
-        )
-        .unwrap();
-        assert_eq!(timer, None);
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-3.jpg")
-        );
-
-        // Sync back to Auto at 12:30 -> selects `-1.jpg` and arms timer until 17:30 (5h).
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            std::slice::from_ref(&target),
-            noon,
-            WallpaperTime::Auto,
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(timer, Some(5 * 3_600_000));
-        assert!(
-            manager
-                .backend()
-                .wp("dev-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-1.jpg")
-        );
-
-        // A known second display misses the change to Night. Fixed modes have no next frame.
-        let b = MonitorTarget::new("mon-b", PixelRect::new(1920, 0, 3840, 1080));
-        let both = &[target, b.clone()];
-        settings
-            .wallpaper_before
-            .remember("mon-b", "original-b", false);
-        let day = manager.backend().wp("dev-a");
-        let unread = desk("dev-b", Some(b.frame), None);
-        manager.backend().desktop.borrow_mut().push(unread);
-        let timer = sync_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            both,
-            noon,
-            WallpaperTime::Night,
-            |_| Ok(()),
-        );
-        assert_eq!(timer, Ok(Some(WALLPAPER_RETRY_MS)));
-        manager.backend().desktop.borrow_mut()[1].wallpaper = day;
-        let retry = advance_wallpaper_with(
-            &mut manager,
-            &mut settings,
-            both,
-            noon,
-            WallpaperTime::Night,
-            |_| Ok(()),
-        );
-        assert_eq!(retry, Ok(None));
-        assert!(manager.backend().wp("dev-b").unwrap().ends_with("-3.jpg"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

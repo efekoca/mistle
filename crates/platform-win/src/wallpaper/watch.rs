@@ -20,7 +20,7 @@ use windows::core::{HSTRING, w};
 
 /// One pick writes several files. Explorer names the new picture about 30 ms after the last.
 const SETTLE_MS: u32 = 200;
-/// How often to read the fit, which takes a few microseconds.
+/// How often to read the fit and the desktop ID.
 const LOOK_MS: u32 = 2_000;
 
 /// The chosen fit as Windows writes it down, a number of a few digits.
@@ -107,12 +107,14 @@ pub struct Watch {
 impl Watch {
     /// Calls `on_change` from its own thread after the desktop picture may have changed.
     pub fn start(on_change: impl Fn() + Send + 'static) -> Result<Self, String> {
-        Self::start_in(super::themes_folder().as_deref(), read_fit, on_change)
+        // Switching between identical pictures can leave the files alone.
+        let read = || (read_fit(), super::win::desktops());
+        Self::start_in(super::themes_folder().as_deref(), read, on_change)
     }
 
-    fn start_in(
+    fn start_in<T: PartialEq>(
         folder: Option<&Path>,
-        fit: impl Fn() -> Fit + Send + 'static,
+        read: impl Fn() -> T + Send + 'static,
         on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let folder = folder.map(|folder| HSTRING::from(folder.as_os_str()));
@@ -124,7 +126,7 @@ impl Watch {
         let thread = thread::Builder::new()
             .name("mistle-wallpaper-watch".to_owned())
             .spawn(move || {
-                if let Err(err) = run(folder.as_ref(), changes, &thread_stop, fit, on_change) {
+                if let Err(err) = run(folder.as_ref(), changes, &thread_stop, read, on_change) {
                     eprintln!("Desktop wallpaper watch stopped: {err}");
                 }
             })
@@ -152,17 +154,17 @@ impl Drop for Watch {
 }
 
 /// Without `changes` the folder is tried again at every look.
-fn run(
+fn run<T: PartialEq>(
     folder: Option<&HSTRING>,
     mut changes: Option<Changes>,
     stop: &Event,
-    fit: impl Fn() -> Fit,
+    read: impl Fn() -> T,
     on_change: impl Fn(),
 ) -> Result<(), String> {
     const STOP: WAIT_EVENT = WAIT_OBJECT_0;
     const CHANGED: WAIT_EVENT = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
 
-    let mut last = fit();
+    let mut last = read();
     let mut wait_ms = LOOK_MS;
     loop {
         let handles: Vec<_> = [stop.0]
@@ -175,7 +177,7 @@ fn run(
                 wait_ms = SETTLE_MS;
             }
             WAIT_TIMEOUT => {
-                let now = fit();
+                let now = read();
                 let watched = changes.is_some();
                 changes = changes.or_else(|| Changes::first(folder).ok());
                 if wait_ms == SETTLE_MS || now != last || changes.is_some() != watched {
