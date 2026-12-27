@@ -424,14 +424,15 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         }
     }
     let now = break_clock();
-    let settings = with(|c| -> Result<Settings, String> {
+    let (settings, wind) = with(|c| -> Result<_, String> {
         let previous_break = c.settings.effects_break;
-        c.settings.apply_at(&command, now)?;
+        let wind = preview_wind(c.preview.as_ref());
+        apply_choice(&mut c.settings, &command, now, wind)?;
         if previous_break != c.settings.effects_break {
             c.arm_break();
         }
         c.preview = next_preview(c.preview.take(), &command, from);
-        Ok(c.settings.clone())
+        Ok((c.settings.clone(), wind))
     })
     .ok_or_else(|| "Mistle isn’t running.".to_owned())??;
     if command.invalidates_snowball_undo() {
@@ -474,7 +475,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             | Command::Refresh
     ) {
         result = save(|saved| {
-            saved.apply_at(&command, now).expect("validated command");
+            apply_choice(saved, &command, now, wind).expect("validated command");
         });
     }
     show();
@@ -836,6 +837,20 @@ fn next_preview(
         | Command::ResetEffects => None,
         _ => current,
     }
+}
+
+fn apply_choice(
+    s: &mut Settings,
+    command: &Command,
+    now: Clock,
+    wind: PreviewWind,
+) -> Result<(), String> {
+    s.apply_at(command, now)?;
+    // The share from a resting recipe belongs to Breeze, whatever was selected before.
+    if wind == PreviewWind::Rest && matches!(command, Command::HoldWind { .. }) {
+        s.wind = Some(WINDS[DEFAULT_WIND].0.into());
+    }
+    Ok(())
 }
 
 fn preview_wind(preview: Option<&Preview>) -> PreviewWind {
@@ -1452,6 +1467,23 @@ mod tests {
         let shown = shown_weather(&s, Some(&heavy), run);
         assert!(shown.snowfall);
         assert_eq!(shown.density, 3);
+    }
+
+    #[test]
+    fn keeping_a_resting_recipe_holds_the_breeze_on_screen() {
+        let mut s = Settings::default();
+        s.set_wind(3);
+        let trial = preview(PreviewWind::Rest);
+        let shown = shown_wind(&s, Some(&trial));
+        apply_choice(
+            &mut s,
+            &Command::HoldWind { share: Some(0.4) },
+            Clock::new(SystemTime::UNIX_EPOCH, None),
+            trial.wind,
+        )
+        .unwrap();
+        assert_eq!(s.wind(), shown);
+        assert_eq!(s.held_share(), Some(0.4));
     }
 
     #[test]
