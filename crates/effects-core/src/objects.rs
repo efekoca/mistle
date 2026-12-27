@@ -2150,6 +2150,15 @@ pub struct Desks {
     removed: BTreeMap<String, undo::Removed>,
 }
 
+/// What Home shows about snowballs, all from the same frame.
+#[derive(Debug, PartialEq)]
+pub struct SnowballState {
+    pub per_screen: Vec<(String, Snowballs)>,
+    pub total: Snowballs,
+    pub undo: BTreeMap<String, Snowballs>,
+    pub snowman: Option<Vec<f32>>,
+}
+
 /// Resolve one display and a preferred local x before queuing a desktop action.
 pub fn snowball_screen(
     requested: Option<&str>,
@@ -2385,6 +2394,22 @@ impl Desks {
             }
         }
         tallest
+    }
+
+    pub fn snowball_state(&mut self, keys: Vec<String>) -> SnowballState {
+        let snowman = self.snowman_on(keys.iter().map(String::as_str));
+        SnowballState {
+            per_screen: keys
+                .into_iter()
+                .map(|key| {
+                    let counts = SnowballScope::Screen(&key).counts(self);
+                    (key, counts)
+                })
+                .collect(),
+            total: self.snowballs(),
+            undo: self.undo_counts(),
+            snowman: snowman.map(|radii| radii.into_iter().map(|r| r as f32).collect()),
+        }
     }
 
     /// Loose snowballs and snowmen across every known screen, live and offline.

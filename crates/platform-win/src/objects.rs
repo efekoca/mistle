@@ -28,7 +28,7 @@ use effects_core::Window;
 use effects_core::hesper_schedule::{self, Calendar, Visits};
 use effects_core::ipc::{self, Snowballs};
 use effects_core::memory::Memories;
-use effects_core::objects::{Desk, Desks, Objects};
+use effects_core::objects::{Desk, Desks, Objects, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 #[cfg(test)]
@@ -523,16 +523,13 @@ impl DesktopStore {
         self.inner.desktop.lock().unwrap().desks.cancel_cat(key)
     }
 
-    pub fn snowballs(&self, keys: &[String]) -> (Vec<(String, Snowballs)>, Snowballs) {
-        let state = self.inner.desktop.lock().unwrap();
-        let per_screen = keys
-            .iter()
-            .map(|key| {
-                let counts = SnowballScope::Screen(key).counts(&state.desks);
-                (key.clone(), counts)
-            })
-            .collect();
-        (per_screen, SnowballScope::All.counts(&state.desks))
+    pub fn snowballs(&self, keys: Vec<String>) -> SnowballState {
+        self.inner
+            .desktop
+            .lock()
+            .unwrap()
+            .desks
+            .snowball_state(keys)
     }
 
     pub fn undo_counts(&self) -> BTreeMap<String, Snowballs> {
@@ -550,12 +547,6 @@ impl DesktopStore {
             .unwrap()
             .desks
             .discard_edited_removal()
-    }
-
-    pub fn snowman(&self, keys: &[String]) -> Option<Vec<f32>> {
-        let state = self.inner.desktop.lock().unwrap();
-        let radii = state.desks.snowman_on(keys.iter().map(String::as_str))?;
-        Some(radii.into_iter().map(|r| r as f32).collect())
     }
 
     /// Reads both the local display and total snowball counts under one lock.
@@ -1378,33 +1369,32 @@ mod tests {
             loose: 1,
             snowmen: 1,
         };
+        let snapshot = store.snowballs(keys);
+        assert_eq!(snapshot.total, both_total);
+        assert_eq!(snapshot.snowman, Some(vec![24.0, 16.0]));
         assert_eq!(
-            store.snowballs(&keys),
-            (
-                vec![
-                    (
-                        "A".into(),
-                        Snowballs {
-                            loose: 0,
-                            snowmen: 1
-                        }
-                    ),
-                    (
-                        "B".into(),
-                        Snowballs {
-                            loose: 1,
-                            snowmen: 0
-                        }
-                    ),
-                ],
-                both_total,
-            )
+            snapshot.per_screen,
+            vec![
+                (
+                    "A".into(),
+                    Snowballs {
+                        loose: 0,
+                        snowmen: 1
+                    }
+                ),
+                (
+                    "B".into(),
+                    Snowballs {
+                        loose: 1,
+                        snowmen: 0
+                    }
+                ),
+            ]
         );
-        assert_eq!(
-            store.snowballs(&["C".to_owned()]),
-            (vec![("C".into(), Snowballs::default())], both_total)
-        );
-        assert_eq!(store.snowman(&keys), Some(vec![24.0, 16.0]));
+        let other = store.snowballs(vec!["C".to_owned()]);
+        assert_eq!(other.per_screen, [("C".into(), Snowballs::default())]);
+        assert_eq!(other.total, both_total);
+        assert!(other.snowman.is_none());
 
         let here = SnowballScope::Screen("A");
         let (local, total) = store.removal_counts("A").unwrap();

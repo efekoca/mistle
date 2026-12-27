@@ -433,9 +433,7 @@ impl App {
             .iter()
             .map(|m| m.key.clone())
             .collect();
-        let (snowballs, total_snowballs) = self.desktop.snowballs(&keys);
-        let undo_snowballs = self.desktop.undo_counts();
-        let snowman = self.desktop.snowman(&keys);
+        let objects = self.desktop.snowballs(keys);
         let memory = self.desktop.memory();
         let memory_error = self.desktop.memory_error();
         let objects_error = self.desktop.objects_error();
@@ -449,10 +447,10 @@ impl App {
                 friendly_names: &self.friendly_names,
                 overlay_keys: &self.monitor_keys,
                 active: &self.pause_events.active,
-                snowballs: &snowballs,
-                total_snowballs: Some(total_snowballs),
-                undo_snowballs: &undo_snowballs,
-                snowman,
+                snowballs: &objects.per_screen,
+                total_snowballs: Some(objects.total),
+                undo_snowballs: &objects.undo,
+                snowman: objects.snowman,
                 memory,
                 memory_error: memory_error.as_deref(),
                 objects_error: objects_error.as_deref(),

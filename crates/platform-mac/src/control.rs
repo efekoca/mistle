@@ -2,7 +2,6 @@
 //! both interfaces together on the main thread.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -19,7 +18,7 @@ use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
-use effects_core::objects::SnowballScope;
+use effects_core::objects::{SnowballScope, SnowballState};
 use effects_core::panel::{State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
@@ -117,9 +116,7 @@ struct Control {
     automatic: Option<Automatic>,
     status: PanelState,
     power_saving: bool,
-    snowballs: Vec<(String, ipc::Snowballs)>,
-    total_snowballs: ipc::Snowballs,
-    undo_snowballs: BTreeMap<String, ipc::Snowballs>,
+    last_broadcast: Option<SnowballState>,
     reports: Option<Reports>,
 }
 
@@ -215,9 +212,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             automatic: None,
             status: PanelState::Starting,
             power_saving: false,
-            snowballs: Vec::new(),
-            total_snowballs: ipc::Snowballs::default(),
-            undo_snowballs: BTreeMap::new(),
+            last_broadcast: None,
             reports: None,
         })
     });
@@ -999,11 +994,11 @@ pub(crate) fn show_status(status: PanelState, reasons_changed: bool) {
     }
 }
 
-/// Publishes updated snowball counts when an object action or settle changes them.
+/// An action or settle can change the postcard snowman even if the counts stay the same.
 pub(crate) fn snowballs_changed() {
     crate::menu::refresh_panel();
-    let undo = crate::hit::undo_counts();
     if with(|c| c.server.as_ref().is_some_and(Server::has_clients)) != Some(true) {
+        crate::hit::undo_counts();
         return;
     }
     let mtm = MainThreadMarker::new().expect("main thread");
@@ -1011,10 +1006,8 @@ pub(crate) fn snowballs_changed() {
         .iter()
         .map(|screen| crate::screen_key(&screen))
         .collect();
-    let (now, total) = crate::hit::snowballs(keys);
-    if with(|c| c.snowballs != now || c.total_snowballs != total || c.undo_snowballs != undo)
-        == Some(true)
-    {
+    let now = crate::hit::snowballs(keys);
+    if with(|c| c.last_broadcast.as_ref() != Some(&now)) == Some(true) {
         publish();
     }
 }
@@ -1042,7 +1035,9 @@ pub(crate) fn publish() {
 pub(crate) fn publish_objects(restored: Option<ipc::Snowballs>) {
     if let Some((server, mut state)) = with(|c| {
         let server = c.server.as_ref().filter(|s| s.has_clients())?;
-        Some((server.clone(), state(c)))
+        let (state, objects) = state(c);
+        c.last_broadcast = Some(objects);
+        Some((server.clone(), state))
     })
     .flatten()
     {
@@ -1051,21 +1046,17 @@ pub(crate) fn publish_objects(restored: Option<ipc::Snowballs>) {
     }
 }
 
-fn state(c: &mut Control) -> State {
+fn state(c: &Control) -> (State, SnowballState) {
     let mtm = MainThreadMarker::new().expect("main thread");
     let screens = NSScreen::screens(mtm);
     let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
-    let snowman = crate::hit::snowman(&keys);
-    let (per_screen, snowballs) = crate::hit::snowballs(keys);
-    c.snowballs = per_screen;
-    c.total_snowballs = snowballs;
-    c.undo_snowballs = crate::hit::undo_counts();
+    let objects = crate::hit::snowballs(keys);
     let s = &c.settings;
     let cat_available = crate::snow::cat_available();
     let login = crate::login::current();
     let event = crate::render::event();
     let available = crate::pause::event_available();
-    State {
+    let state = State {
         version: ipc::VERSION,
         densities: ipc::names(&DENSITIES),
         winds: ipc::names(&WINDS),
@@ -1115,7 +1106,7 @@ fn state(c: &mut Control) -> State {
         hesper_available: Some(available && event != DesktopEvent::Plow),
         screens: screens
             .iter()
-            .zip(&c.snowballs)
+            .zip(&objects.per_screen)
             .map(|(screen, (key, counts))| {
                 let on = !s.screens_off.contains(key);
                 let paused_reason = on
@@ -1128,7 +1119,7 @@ fn state(c: &mut Control) -> State {
                     key: key.clone(),
                     paused_reason,
                     snowballs: Some(*counts),
-                    undo_snowballs: c.undo_snowballs.get(key).copied(),
+                    undo_snowballs: objects.undo.get(key).copied(),
                 }
             })
             .collect(),
@@ -1159,19 +1150,29 @@ fn state(c: &mut Control) -> State {
         power_saving: c.power_saving,
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
         wind_held: Some(s.held_share().is_some()),
-        snowballs: Some(snowballs),
-        snowman,
+        snowballs: Some(objects.total),
+        snowman: objects.snowman.clone(),
         memory: c.memory.clone(),
         objects_error: c.objects_error.clone(),
-        undo_snowballs: (!c.undo_snowballs.is_empty()).then(|| ipc::Snowballs {
-            loose: c.undo_snowballs.values().map(|counts| counts.loose).sum(),
-            snowmen: c.undo_snowballs.values().map(|counts| counts.snowmen).sum(),
+        undo_snowballs: (!objects.undo.is_empty()).then(|| ipc::Snowballs {
+            loose: objects.undo.values().map(|counts| counts.loose).sum(),
+            snowmen: objects.undo.values().map(|counts| counts.snowmen).sum(),
         }),
         restored_snowballs: None,
         crash_report_ms: c.reports.as_ref().and_then(Reports::unreviewed),
         wallpaper_restore_keys: Some(s.wallpaper_before.keys()),
         applied: None,
+    };
+    (state, objects)
+}
+
+fn private_state(c: &mut Control) -> State {
+    let (state, objects) = state(c);
+    // A private reply can see a change that reverses before its notice arrives.
+    if c.last_broadcast.as_ref() != Some(&objects) {
+        c.last_broadcast = None;
     }
+    state
 }
 
 fn heard(event: Event) {
@@ -1182,7 +1183,7 @@ fn heard(event: Event) {
         Event::Joined(client) | Event::Said(client, Command::Refresh) => {
             refresh_wallpaper(MainThreadMarker::new().expect("main thread"));
             crate::login::refresh();
-            if let Some(state) = with(state) {
+            if let Some(state) = with(private_state) {
                 server.send(client, &Message::State(Box::new(state)));
             }
         }
@@ -1216,7 +1217,9 @@ fn answer(client: Client, command: Command, result: Result<(), String>) {
     let message = match result {
         Err(message) => Message::Error { message },
         Ok(()) if step => {
-            let Some(mut state) = with(state) else { return };
+            let Some(mut state) = with(private_state) else {
+                return;
+            };
             state.applied = Some(command);
             Message::State(Box::new(state))
         }

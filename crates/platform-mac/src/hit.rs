@@ -11,7 +11,7 @@ use std::time::Duration;
 use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
 use effects_core::ipc::Snowballs;
 pub(crate) use effects_core::objects::HitKind;
-use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
+use effects_core::objects::{Desk, Desks, Objects, SnowballScope, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
@@ -87,16 +87,8 @@ pub(crate) fn holding() -> bool {
     DESKTOP.lock().unwrap().desks.holding()
 }
 
-pub(crate) fn snowballs(keys: Vec<String>) -> (Vec<(String, Snowballs)>, Snowballs) {
-    let desktop = DESKTOP.lock().unwrap();
-    let per_screen = keys
-        .into_iter()
-        .map(|key| {
-            let counts = SnowballScope::Screen(&key).counts(&desktop.desks);
-            (key, counts)
-        })
-        .collect();
-    (per_screen, SnowballScope::All.counts(&desktop.desks))
+pub(crate) fn snowballs(keys: Vec<String>) -> SnowballState {
+    DESKTOP.lock().unwrap().desks.snowball_state(keys)
 }
 
 pub(crate) fn undo_counts() -> BTreeMap<String, Snowballs> {
@@ -109,12 +101,6 @@ pub(crate) fn finish_plow() {
 
 pub(crate) fn forget_removal() {
     DESKTOP.lock().unwrap().desks.forget_removal();
-}
-
-pub(crate) fn snowman(keys: &[String]) -> Option<Vec<f32>> {
-    let desktop = DESKTOP.lock().unwrap();
-    let radii = desktop.desks.snowman_on(keys.iter().map(String::as_str))?;
-    Some(radii.into_iter().map(|r| r as f32).collect())
 }
 
 pub(crate) fn desk<T>(
@@ -799,6 +785,21 @@ mod tests {
     }
 
     #[test]
+    fn the_postcard_snowman_can_change_without_a_change_in_counts() {
+        let _profile = PROFILE.lock().unwrap();
+        load(None);
+        let snapshot = |radii| {
+            desk("A", [800., 500.], |desk, _, _, _| {
+                let saved = effects_core::objects::Saved { x: 100., radii };
+                *desk = Desk::new(800., 500., &[saved]);
+            });
+            snowballs(vec!["A".into()])
+        };
+        assert_ne!(snapshot(vec![24., 16.]), snapshot(vec![24., 16., 8.]));
+        load(None);
+    }
+
+    #[test]
     fn removal_waits_for_a_successful_save_and_never_retries_a_rejected_edit() {
         let _profile = PROFILE.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mistle-remove-{}", std::process::id()));
@@ -818,10 +819,13 @@ mod tests {
         let (local, total) = removal_counts("A").unwrap();
         assert_ne!(local, total);
         assert!(removal_counts("empty").is_none());
+        let snapshot = snowballs(vec!["empty".into()]);
         assert_eq!(
-            snowballs(vec!["empty".into()]),
-            (vec![("empty".into(), Snowballs::default())], total)
+            snapshot.per_screen,
+            [("empty".into(), Snowballs::default())]
         );
+        assert_eq!(snapshot.total, total);
+        assert!(snapshot.snowman.is_none());
         let partial = path.with_extension("partial");
         std::fs::create_dir(&partial).unwrap();
         assert!(clear(SnowballScope::Screen("empty"), None).is_err());
