@@ -195,8 +195,7 @@ impl CatSchedule {
     /// About every third nap is in the box, if she can get in and out again.
     pub(super) fn prefers_box(&mut self) -> bool {
         !self.nap.inside
-            && !self.blocked()
-            && !self.snow
+            && !self.passed()
             && self.can_turn()
             && self.to_spot().is_some()
             && self.way_out().is_some()

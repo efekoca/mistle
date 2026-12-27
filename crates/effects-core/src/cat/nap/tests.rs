@@ -181,7 +181,6 @@ fn she_lies_down_where_she_is_if_the_box_is_no_use() {
     let free = [f64::NEG_INFINITY, f64::INFINITY];
     let x = BOX - 200.;
     for (x, input, limits, near) in [
-        (x, WORK, free, Some(BOX)),
         (x, reduced, free, Some(BOX)),
         (x, IDLE, free, None),
         // No room to land or to leap in.
@@ -207,19 +206,33 @@ fn she_lies_down_where_she_is_if_the_box_is_no_use() {
 }
 
 #[test]
-fn a_user_who_is_back_at_work_keeps_her_out_of_the_box() {
-    for walking in [false, true] {
-        let (mut cat, mut now) = sleepy(BOX - 400., Facing::Right);
-        if walking {
-            until(&mut cat, &mut now, 20, IDLE, Walk);
+fn a_busy_user_does_not_keep_her_out_of_the_box() {
+    // She still wears the snow of a long sit beside a busy hand.
+    for snow in [false, true] {
+        let mut boxed = 0;
+        for seed in 0..120 {
+            let (mut cat, mut now) = (drowsy(seed, BOX - 300., Facing::Left), 0);
+            let snowfall = snow.then_some(Event::SnowAccumulated);
+            cat.update(now, WORK, snowfall.as_slice());
+            let seen = until(&mut cat, &mut now, 20, WORK, Sleep);
+            assert_eq!(seen.contains(&Shake), snow && cat.in_box());
+            boxed += usize::from(cat.in_box());
+            // And there, too, she sleeps on until the user has a break.
+            now += 3_600_000;
+            assert_eq!(cat.update(now, WORK, &[]).state, Sleep);
+            assert_eq!(cat.update(now + 20, IDLE, &[]).state, WakeUp);
         }
-        until(&mut cat, &mut now, 20, WORK, Sit);
-        until(&mut cat, &mut now, 20, WORK, Loaf);
-        assert!(!cat.nap.sleepy && !cat.in_box());
-        assert_eq!(
-            until(&mut cat, &mut now, 20, WORK, Sleep),
-            [Loaf, LieDown, Sleep]
-        );
+        assert!((28..52).contains(&boxed), "{boxed}");
+    }
+}
+
+#[test]
+fn a_user_who_is_back_at_work_does_not_stop_her_on_the_way() {
+    for state in [Sit, Walk, Peer, Hop] {
+        let (mut cat, mut now) = sleepy(BOX - 400., Facing::Right);
+        until(&mut cat, &mut now, 20, IDLE, state);
+        until(&mut cat, &mut now, 20, WORK, Sleep);
+        assert!(cat.in_box(), "{state:?}");
     }
 }
 

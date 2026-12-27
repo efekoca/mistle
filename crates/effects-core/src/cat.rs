@@ -608,9 +608,9 @@ impl CatSchedule {
         self.now = to;
     }
 
-    /// A busy user doesn't keep the cat from coming in.
+    /// A busy user doesn't keep the cat from coming in, nor from going to bed in the box.
     fn blocked(&self) -> bool {
-        self.working && self.arrival.is_none() || self.passed()
+        self.working && self.arrival.is_none() && !self.nap.sleepy || self.passed()
     }
 
     /// A visitor or the plow is on the cat's lane.
@@ -893,7 +893,18 @@ impl CatSchedule {
         self.struck &= matches!(state, Startled | Sit | Turn);
         self.nap.sleepy &= matches!(
             state,
-            SitToStand | Stand | Start | Walk | Stop | Turn | Peer | Hop | Settle | Sit | Loaf
+            SitToStand
+                | Stand
+                | Start
+                | Walk
+                | Stop
+                | Turn
+                | Peer
+                | Hop
+                | Settle
+                | Sit
+                | Loaf
+                | Shake
         );
         if state == Carried {
             self.nap.inside = false;
