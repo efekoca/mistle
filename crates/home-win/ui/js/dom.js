@@ -635,6 +635,7 @@ export function createSegments({
   value,
   onChange,
   kind = "text", // "text" | "density" | "wind" | "tabs"
+  allowReselect = false,
   disabled = false,
   focusPrefix = null,
   tabIdPrefix = null,
@@ -719,7 +720,7 @@ export function createSegments({
         className: btnClasses.join(" "),
         dataset: focusPrefix ? { focusId: `${focusPrefix}:${choiceVal}` } : null,
         onClick: (e) => {
-          if (!disabled && choiceVal !== value && onChange) {
+          if (!disabled && (allowReselect || choiceVal !== value) && onChange) {
             onChange(choiceVal, e);
           }
         },
@@ -743,7 +744,7 @@ export function createSegments({
               });
             }
             const nextVal = getValue(choices[nextIdx]);
-            if (nextVal !== value && onChange) {
+            if ((allowReselect || nextVal !== value) && onChange) {
               onChange(nextVal, e);
             }
             if (buttons[nextIdx] && buttons[nextIdx].isConnected) {

@@ -151,6 +151,29 @@ test("removing the memory in another client ends only its weather preview", asyn
   }
 });
 
+test("choosing the selected preset can restart snowfall or take manual control", async () => {
+  const { renderSnowTab } = await import("../ui/js/views/snow-tab.js");
+  const commands = [];
+  const choose = (id, fields) => {
+    const roots = renderSnowTab({
+      state: { ...example, automatic_weather: false, density: "Light", wind: "Breeze", ...fields },
+      uiState: {}, send: (command) => commands.push(command),
+    });
+    roots.map((root) => button(id, root)).find(Boolean).listeners.click();
+  };
+  choose("snow-density:Light", { snowfall: false });
+  choose("snow-wind:Breeze", { wind_resting: true });
+  choose("snow-wind:Breeze", { wind_held: true });
+  choose("snow-density:Light", { snowfall: true, previewing: true });
+  choose("snow-density:Light", { snowfall: true, previewing: false });
+  assert.deepEqual(commands, [
+    { type: "set_density", name: "Light" },
+    { type: "set_wind", name: "Breeze" },
+    { type: "set_wind", name: "Breeze" },
+    { type: "set_density", name: "Light" },
+  ]);
+});
+
 test("composition keys belong to the input method in custom breaks and recipes", async () => {
   const { renderSnowTab } = await import("../ui/js/views/snow-tab.js");
   const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
