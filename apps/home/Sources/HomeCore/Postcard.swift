@@ -17,7 +17,7 @@ enum PostcardError: LocalizedError {
         case .artwork(let name): "The \(name) artwork is unavailable. Reinstall Mistle to restore it."
         case .drawing: "Couldn’t draw the postcard."
         case .encoding: "Couldn’t finish the clip. Check the available space and try again."
-        case .nameTaken: "Another file has taken this name meanwhile. Save the clip under another name."
+        case .nameTaken: "Another file has taken this name meanwhile. Save the postcard under another name."
         case .copying: "Couldn’t copy the picture."
         }
     }

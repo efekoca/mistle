@@ -2,7 +2,7 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Where a clip goes, and the file the save panel has asked about replacing there.
+/// Where a postcard goes, and the file the save panel has asked about replacing there.
 struct PostcardDestination: Sendable {
     private struct Standing: Equatable {
         let size: Int?
@@ -24,12 +24,18 @@ struct PostcardDestination: Sendable {
         replaces = Standing(at: url)
     }
 
-    func receive(_ clip: URL) throws {
+    /// A folder on the same disk, to make the file in.
+    func workshop() throws -> URL {
+        try FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+    }
+
+    func receive(_ file: URL) throws {
         let files = FileManager.default
         if let replaces, Standing(at: url) == replaces {
-            _ = try files.replaceItemAt(url, withItemAt: clip)
+            _ = try files.replaceItemAt(url, withItemAt: file)
         } else {
-            do { try files.moveItem(at: clip, to: url) }
+            do { try files.moveItem(at: file, to: url) }
             catch CocoaError.fileWriteFileExists { throw PostcardError.nameTaken }
         }
     }
@@ -42,7 +48,7 @@ struct PostcardExport: Sendable {
     #if compiler(>=6.2)
     @concurrent
     #endif
-    func picture(to url: URL? = nil) async throws -> Data {
+    func picture(to target: PostcardDestination? = nil) async throws -> Data {
         let frame = try PostcardRenderer(scene, aspect: aspect).frame()
         let data = NSMutableData()
         guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
@@ -50,21 +56,25 @@ struct PostcardExport: Sendable {
         CGImageDestinationAddImage(output, frame, nil)
         guard CGImageDestinationFinalize(output) else { throw PostcardError.drawing }
         try Task.checkCancellation()
-        if let url { try (data as Data).write(to: url, options: .atomic) }
+        if let target {
+            let folder = try target.workshop()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let file = folder.appendingPathComponent("Postcard.png")
+            try (data as Data).write(to: file)
+            try target.receive(file)
+        }
         return data as Data
     }
 
     #if compiler(>=6.2)
     @concurrent
     #endif
-    func clip(to url: URL, progress: @Sendable (Double) async -> Void = { _ in }) async throws {
+    func clip(to target: PostcardDestination, progress: @Sendable (Double) async -> Void = { _ in }) async throws {
         try Task.checkCancellation()
-        let target = PostcardDestination(chosen: url)
         let renderer = try PostcardRenderer(scene, aspect: aspect)
         // A cancelled or failed encode must also leave a previously saved file intact.
-        let files = FileManager.default
-        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
-        defer { try? files.removeItem(at: folder) }
+        let folder = try target.workshop()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let movie = folder.appendingPathComponent("Postcard.mov")
         let writer = try AVAssetWriter(outputURL: movie, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [

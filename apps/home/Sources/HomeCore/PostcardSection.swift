@@ -24,7 +24,7 @@ final class PostcardJob {
         panel.nameFieldStringValue = format == .picture ? "Postcard.png" : "Postcard.mov"
         let finish = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
-            self.start(scene, to: url)
+            self.start(scene, to: PostcardDestination(chosen: url))
         }
         // As a sheet it keeps the format from changing under the chosen file name.
         if let window = NSApp.keyWindow {
@@ -34,7 +34,7 @@ final class PostcardJob {
         }
     }
 
-    func start(_ scene: PostcardScene, to url: URL? = nil) {
+    func start(_ scene: PostcardScene, to target: PostcardDestination? = nil) {
         guard task == nil else { return }
         let export = PostcardExport(scene: scene, aspect: aspect)
         message = nil
@@ -45,13 +45,13 @@ final class PostcardJob {
                 task = nil
             }
             do {
-                if format == .clip, let url {
-                    try await export.clip(to: url) { value in
+                if format == .clip, let target {
+                    try await export.clip(to: target) { value in
                         await MainActor.run { self.progress = value }
                     }
                 } else {
-                    let data = try await export.picture(to: url)
-                    if url == nil {
+                    let data = try await export.picture(to: target)
+                    if target == nil {
                         let board = NSPasteboard.general
                         board.clearContents()
                         guard board.setData(data, forType: .png) else { throw PostcardError.copying }

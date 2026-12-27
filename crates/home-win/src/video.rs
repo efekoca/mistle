@@ -292,7 +292,7 @@ mod job_sync {
 
     pub(crate) const MAX_IN_FLIGHT_FRAMES: usize = 8;
     pub(crate) const NAME_TAKEN: &str =
-        "Another file has taken this name meanwhile. Save the clip under another name.";
+        "Another file has taken this name meanwhile. Save the postcard under another name.";
 
     pub(crate) enum NextWork {
         Frame { frame_index: u32, rgba: Vec<u8> },
