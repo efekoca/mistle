@@ -227,14 +227,18 @@ impl Cat {
     }
 
     pub fn pointer_near(&self, snow: &Snow) -> bool {
-        let Some((_, at)) = snow.pointer else {
+        let (Some((_, at)), Some(drawing)) = (snow.pointer, self.visible()) else {
             return false;
         };
+        // A crouching tail or falling paw can reach past the space set aside for a visitor.
+        let corners = &drawing.vertices[..4];
+        let spans = |i: usize, lift: f64| {
+            let p = at[i] - f64::from(drawing.uniforms.anchor[i]);
+            corners.iter().any(|v| f64::from(v.world[i]) <= p + lift)
+                && corners.iter().any(|v| f64::from(v.world[i]) >= p)
+        };
         // Include the highest floor pile before the first readback arrives.
-        let mut bounds = self.space();
-        bounds.y -= 22.;
-        bounds.height += 22.;
-        bounds.contains(at) && self.visible().is_some()
+        spans(0, 0.) && spans(1, 22.)
     }
 
     pub fn hit_target(

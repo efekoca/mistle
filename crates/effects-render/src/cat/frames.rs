@@ -3081,6 +3081,27 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_pointer_can_reach_the_tail_of_a_crouching_cat() {
+        let dir = testing::require_cat_frames!();
+        let mut snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        cat.set_frames(Some(testing::load_coat(&dir, effects_core::CatCoat::Ginger)));
+        let mut frame = held(State::Crouch);
+        cat.state = frame.state;
+        for facing in [Facing::Right, Facing::Left] {
+            frame.facing = facing;
+            cat.drawing.update(&frame, 144.);
+            let at = [frame.x - 53. * facing.sign(), 123.];
+            snow.set_pointer(0., at);
+            let target = cat
+                .hit_target(&snow, &[], &Visit::default(), &Plow::default(), None)
+                .unwrap();
+            assert!(target.hit_rect(at).is_some());
+            assert!(cat.pointer_near(&snow));
+        }
+    }
+
+    #[test]
     fn feet_hit_regions_and_pixels_turn_together_through_play() {
         let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
