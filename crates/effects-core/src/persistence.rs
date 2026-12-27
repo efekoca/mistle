@@ -177,6 +177,15 @@ pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
 
 /// Write and sync a sibling file before replacing the single writer's last good copy.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_beside(path, bytes, |temp| fs::rename(temp, path))
+}
+
+/// Writes and syncs a sibling of `path`, which `put` then moves there.
+pub fn write_beside(
+    path: &Path,
+    bytes: &[u8],
+    put: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = path.with_extension("partial");
     let mut n = 0;
     let mut file = loop {
@@ -197,7 +206,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)
+        put(&temp)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);

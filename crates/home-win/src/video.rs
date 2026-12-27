@@ -223,7 +223,10 @@ impl Drop for UnfinishedClip {
     }
 }
 
-/// Where a clip goes, and the file the save dialog has asked about replacing there.
+pub(crate) const NAME_TAKEN: &str =
+    "Another file has taken this name meanwhile. Save the postcard under another name.";
+
+/// Where a postcard goes, and the file the save dialog has asked about replacing there.
 #[derive(Clone, Debug)]
 pub struct Destination {
     pub path: PathBuf,
@@ -245,12 +248,21 @@ impl Destination {
     }
 
     /// Fails with `AlreadyExists` rather than replace a file nobody was asked about.
-    pub fn receive(&self, clip: &Path) -> io::Result<()> {
+    pub fn receive(&self, file: &Path) -> io::Result<()> {
         if self.replaces.is_some() && self.replaces == Self::standing(&self.path) {
-            fs::rename(clip, &self.path)
+            fs::rename(file, &self.path)
         } else {
-            move_to_new(clip, &self.path)
+            move_to_new(file, &self.path)
         }
+    }
+
+    pub fn save_png(&self, bytes: &[u8]) -> Result<(), String> {
+        effects_core::write_beside(&self.path, bytes, |file| self.receive(file)).map_err(|err| {
+            match err.kind() {
+                io::ErrorKind::AlreadyExists => NAME_TAKEN.into(),
+                _ => format!("Could not save PNG file: {err}"),
+            }
+        })
     }
 }
 
@@ -290,9 +302,9 @@ mod job_sync {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
 
+    use super::NAME_TAKEN;
+
     pub(crate) const MAX_IN_FLIGHT_FRAMES: usize = 8;
-    pub(crate) const NAME_TAKEN: &str =
-        "Another file has taken this name meanwhile. Save the postcard under another name.";
 
     pub(crate) enum NextWork {
         Frame { frame_index: u32, rgba: Vec<u8> },
@@ -1221,8 +1233,35 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_replaces_only_the_file_the_save_dialog_asked_about() {
+        let dir = std::env::temp_dir().join(format!("mistle-picture-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let (card, beside) = (dir.join("Winter.png"), dir.join("Winter.partial"));
+        fs::write(&beside, b"not ours").unwrap();
+
+        let free = Destination::chosen(card.clone());
+        fs::write(&card, b"arrived meanwhile").unwrap();
+        assert_eq!(free.save_png(b"card"), Err(NAME_TAKEN.to_owned()));
+        assert_eq!(fs::read(&card).unwrap(), b"arrived meanwhile");
+
+        let confirmed = Destination::chosen(card.clone());
+        assert_eq!(confirmed.save_png(b"card"), Ok(()));
+        fs::remove_file(&card).unwrap();
+        assert_eq!(free.save_png(b"card"), Ok(()));
+        assert_eq!(fs::read(&card).unwrap(), b"card");
+
+        let nowhere = Destination::chosen(dir.join("away").join("Winter.png"));
+        let failed = nowhere.save_png(b"card").unwrap_err();
+        assert!(failed.starts_with("Could not save PNG file"), "{failed}");
+
+        assert_eq!(fs::read(&beside).unwrap(), b"not ours");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_clip_replaces_only_the_file_the_save_dialog_asked_about() {
-        use super::job_sync::{JobShared, NAME_TAKEN};
+        use super::job_sync::JobShared;
 
         let dir = std::env::temp_dir().join(format!("mistle-place-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();

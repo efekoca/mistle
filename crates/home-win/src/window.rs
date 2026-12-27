@@ -1340,12 +1340,12 @@ mod win {
                     }
                     match pick_res {
                         Ok(SaveOutcome::Saved(path)) => {
-                            let write_res = paths::atomic_write(&path, &png_bytes)
-                                .map_err(|e| format!("Could not save PNG file: {e}"));
-                            if write_res.is_ok() {
-                                *self.last_saved_postcard.borrow_mut() = Some(path);
+                            let target = Destination::chosen(path);
+                            let saved = target.save_png(&png_bytes);
+                            if saved.is_ok() {
+                                *self.last_saved_postcard.borrow_mut() = Some(target.path);
                             }
-                            self.send_action_result(request_id, write_res);
+                            self.send_action_result(request_id, saved);
                         }
                         Ok(SaveOutcome::Cancelled) => {
                             self.post_to_ui(&HostToUi::ActionResult {
