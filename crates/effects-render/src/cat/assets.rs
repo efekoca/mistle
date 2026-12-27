@@ -180,11 +180,11 @@ impl Loader {
                 }
             }
         }
+        // Another coat is worth a try at once.
+        self.refused = self.refused.filter(|&(refused, _)| refused == coat);
         if self.active == Some(coat) {
             return Load::Unchanged;
         }
-        // Another coat is worth a try at once.
-        self.refused = self.refused.filter(|&(refused, _)| refused == coat);
         if self
             .refused
             .is_some_and(|(_, retry)| !retry.is_due(now_ns()))
@@ -359,6 +359,27 @@ mod tests {
         assert!(SOURCE.available());
         assert_eq!(loader.active, Some(CatCoat::Black));
         assert!(cat.drawing.frames.is_some());
+        std::fs::remove_dir_all(&SOURCE.dir).unwrap();
+    }
+
+    #[test]
+    fn going_back_to_the_coat_she_wears_ends_a_row_of_refusals() {
+        static REFUSE: AtomicBool = AtomicBool::new(false);
+        static SOURCE: LazyLock<Captures> = LazyLock::new(|| {
+            refusing("given-up-coat", |file, len| {
+                (!REFUSE.load(Relaxed)).then(|| read(file, len))?
+            })
+        });
+        let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        let mut loader = Loader::default();
+        settle(&mut loader, &mut cat, CatCoat::Ginger, &SOURCE);
+        REFUSE.store(true, Relaxed);
+        for _ in 0..TRIES {
+            settle(&mut loader, &mut cat, CatCoat::Grey, &SOURCE);
+            settle(&mut loader, &mut cat, CatCoat::Ginger, &SOURCE);
+        }
+        assert!(SOURCE.available());
         std::fs::remove_dir_all(&SOURCE.dir).unwrap();
     }
 
