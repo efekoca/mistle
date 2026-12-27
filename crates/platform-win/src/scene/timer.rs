@@ -61,7 +61,9 @@ pub const fn ticks_to_ns(start: u64, end: u64, frequency: u64, disjoint: bool) -
 pub struct PollSummary {
     pub gpu_ns: u64,
     pub gpu_frames: u64,
-    pub dropped: u64,
+    /// Frames whose clock changed its pace meanwhile.
+    pub disjoint: u64,
+    pub failed: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,7 +143,7 @@ impl TimerRing {
     }
 
     /// Polls pending slots oldest-first without blocking, stopping at the first slot that is not
-    /// ready yet. Disjoint, reversed or errored slots are freed and counted in `dropped`.
+    /// ready yet. The slots of disjoint, reversed and errored frames are freed as well.
     pub fn poll(
         &mut self,
         mut try_read: impl FnMut(usize) -> QueryPoll<RawTimestamps>,
@@ -155,13 +157,15 @@ impl TimerRing {
                     if let Some(ns) = ticks_to_ns(raw.start, raw.end, raw.frequency, raw.disjoint) {
                         summary.gpu_ns = summary.gpu_ns.saturating_add(ns);
                         summary.gpu_frames += 1;
+                    } else if raw.disjoint {
+                        summary.disjoint += 1;
                     } else {
-                        summary.dropped += 1;
+                        summary.failed += 1;
                     }
                 }
                 QueryPoll::Error(_) => {
                     self.slots[slot] = SlotState::Free;
-                    summary.dropped += 1;
+                    summary.failed += 1;
                 }
             }
         }
@@ -305,7 +309,7 @@ mod sys {
                 start: 0,
                 end: 0,
                 frequency: disjoint.Frequency,
-                disjoint: true,
+                disjoint: disjoint.Disjoint.as_bool(),
             });
         }
         let start = match get_query_data::<u64>(context, &slot.start, "timestamp-start") {
@@ -379,14 +383,14 @@ mod sys {
                 let s = timer.poll(&context);
                 total.gpu_ns += s.gpu_ns;
                 total.gpu_frames += s.gpu_frames;
-                total.dropped += s.dropped;
+                total.disjoint += s.disjoint;
                 if timer.in_flight() == 0 {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(timer.in_flight(), 0, "WARP GPU timer did not finish");
-            assert_eq!(total.gpu_frames + total.dropped, 1);
+            assert_eq!(total.gpu_frames + total.disjoint, 1);
         }
     }
 }
@@ -468,7 +472,7 @@ mod tests {
         assert_eq!(none_ready, PollSummary::default());
         assert_eq!(ring.in_flight(), TIMER_RING);
 
-        // Slot 0 valid (1 ms), slot 1 disjoint (dropped), slot 2 error (dropped), slot 3 pending.
+        // Slot 0 valid (1 ms), slot 1 disjoint, slot 2 error, slot 3 pending.
         visited.clear();
         let summary = ring.poll(|slot| {
             visited.push(slot);
@@ -496,7 +500,8 @@ mod tests {
             PollSummary {
                 gpu_ns: 1_000_000,
                 gpu_frames: 1,
-                dropped: 2,
+                disjoint: 1,
+                failed: 1,
             }
         );
         assert_eq!(ring.in_flight(), 1);
@@ -524,7 +529,7 @@ mod tests {
             PollSummary {
                 gpu_ns: 1_000_000,
                 gpu_frames: 2,
-                dropped: 0,
+                ..Default::default()
             }
         );
         assert_eq!(ring.in_flight(), 0);

@@ -338,7 +338,9 @@ mod tests {
         );
         let live = MonitorTarget::from_resolved(&resolved);
         let (pairs, has_duplicates) = match_monitors(&live, &monitors);
-        assert!(!has_duplicates);
+        assert!(!has_duplicates && !live.is_empty());
         assert_eq!(pairs.len(), live.len(), "{live:?} {monitors:?}");
+        let unread = pairs.iter().any(|&(_, i)| monitors[i].wallpaper.is_none());
+        assert!(!unread, "{monitors:?}");
     }
 }

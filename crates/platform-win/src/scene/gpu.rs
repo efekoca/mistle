@@ -2524,14 +2524,14 @@ mod tests {
             let s = scene.poll_gpu_time();
             drained.gpu_ns += s.gpu_ns;
             drained.gpu_frames += s.gpu_frames;
-            drained.dropped += s.dropped;
-            if drained.gpu_frames + drained.dropped > 0 {
+            drained.disjoint += s.disjoint;
+            if drained.gpu_frames + drained.disjoint > 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(
-            drained.gpu_frames + drained.dropped > 0,
+            drained.gpu_frames + drained.disjoint > 0,
             "no timing came back"
         );
         assert_eq!(drained.gpu_ns > 0, drained.gpu_frames > 0);
