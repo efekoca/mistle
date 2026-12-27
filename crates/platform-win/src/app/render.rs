@@ -51,9 +51,9 @@ use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    self, Clock, DeviceLossSignal, GateDecision, MonitorWaitState, PresentStatus, RenderWait,
-    SCENE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome, evaluate_frame_gate,
-    plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
+    self, Clock, DeviceLossSignal, GateDecision, HIDE_RETRY, MonitorWaitState, PresentStatus,
+    RenderWait, SCENE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome,
+    evaluate_frame_gate, plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
 use crate::scene::{PileCopy, Scene, cat::KeptResident, plow};
 use crate::stats::{COUNTERS, since_start};
@@ -520,6 +520,7 @@ struct MonitorRender {
     monitor: Monitor,
     taskbar: Option<Rect>,
     surface: Surface,
+    hide_retry: RetryBackoff,
     scene: Option<Scene>,
     scene_retry: RetryBackoff,
     snow: Snow,
@@ -556,6 +557,44 @@ impl MonitorRender {
         evaluate_frame_gate(self.active, self.active_gate.load(Acquire)) == GateDecision::Proceed
     }
 
+    fn lingers(&self) -> bool {
+        !self.active && !self.surface.is_hidden()
+    }
+
+    /// Takes the last frame of an inactive monitor down, or tries again when that failed. The
+    /// error is the reason of a device loss.
+    fn hide(&mut self, gpu: Option<&Gpu>, now_ns: u64) -> Result<(), String> {
+        if !self.lingers() || !self.hide_retry.is_due(now_ns) {
+            return Ok(());
+        }
+        let Err(err) = self.surface.hide() else {
+            self.hide_retry.reset();
+            return Ok(());
+        };
+        if let Some(reason) = surface_device_loss(&err, gpu) {
+            return Err(reason);
+        }
+        eprintln!("Surface::hide failed on monitor {}: {err}", self.ui_index);
+        self.hide_retry.record_failure(now_ns);
+        Ok(())
+    }
+
+    fn wait_state(&self) -> MonitorWaitState {
+        let lingers = self.lingers();
+        let retry = if lingers {
+            &self.hide_retry
+        } else {
+            &self.scene_retry
+        };
+        MonitorWaitState {
+            active: self.active,
+            gate_open: self.active_gate.load(Acquire),
+            has_scene: self.scene.is_some(),
+            lingers,
+            next_retry_ns: retry.next_retry_ns(),
+        }
+    }
+
     fn cancel_paused_tick(&mut self) {
         self.snow.hide_pointer();
         self.last_commit_ns = None;
@@ -566,6 +605,11 @@ impl MonitorRender {
 struct RenderState {
     gpu: Option<Gpu>,
     monitors: Vec<MonitorRender>,
+    /// Monitors, by their place in the layout, whose surface was refused and is tried again.
+    refused: Vec<(usize, NewMonitor)>,
+    refused_retry: RetryBackoff,
+    /// The monitors the last pause decision left on.
+    active: Vec<bool>,
     kept_cat: Option<KeptResident>,
     ledger: Ledger<ID3D11Buffer>,
     surface_check: SurfaceCheck,
@@ -618,6 +662,9 @@ impl RenderState {
         let mut state = Self {
             gpu: Some(gpu),
             monitors: Vec::new(),
+            refused: Vec::new(),
+            refused_retry: RetryBackoff::REFUSED,
+            active: Vec::new(),
             kept_cat: None,
             ledger: Ledger::default(),
             surface_check: SurfaceCheck::new(),
@@ -714,13 +761,31 @@ impl RenderState {
                 self.handle_device_loss(&reason);
                 continue;
             }
+            let hidden = self
+                .monitors
+                .iter_mut()
+                .try_for_each(|mon| mon.hide(Some(gpu), now_ns));
+            if let Err(reason) = hidden {
+                self.handle_device_loss(&reason);
+                continue;
+            }
+            if !self.refused.is_empty() && self.refused_retry.is_due(now_ns) {
+                self.add_refused();
+                self.apply_active();
+                continue;
+            }
+            let waiting = (!self.refused.is_empty()).then(|| MonitorWaitState {
+                active: true,
+                gate_open: true,
+                has_scene: false,
+                lingers: false,
+                next_retry_ns: self.refused_retry.next_retry_ns(),
+            });
             match plan_render_wait(
-                self.monitors.iter().map(|mon| MonitorWaitState {
-                    active: mon.active,
-                    gate_open: mon.active_gate.load(Acquire),
-                    has_scene: mon.scene.is_some(),
-                    next_retry_ns: mon.scene_retry.next_retry_ns(),
-                }),
+                self.monitors
+                    .iter()
+                    .map(MonitorRender::wait_state)
+                    .chain(waiting),
                 self.surface_check.is_pending() || self.paint.pending(),
                 now_ns,
             ) {
@@ -729,12 +794,12 @@ impl RenderState {
                     self.wake.wait_infinite();
                     continue;
                 }
-                RenderWait::RetryScene { wait_ns: 0 } => {
+                RenderWait::Retry { wait_ns: 0 } => {
                     self.qos.set_elevated(false);
                     self.try_init_due_scenes(now_ns);
                     continue;
                 }
-                RenderWait::RetryScene { wait_ns } => {
+                RenderWait::Retry { wait_ns } => {
                     self.qos.set_elevated(false);
                     self.wake.wait_timeout(wait_ns_to_timeout_ms(wait_ns));
                     continue;
@@ -852,9 +917,13 @@ impl RenderState {
                     }
                 }
                 RenderCommand::SetActive(active) => {
-                    self.apply_active(&active);
+                    self.active = active;
+                    self.apply_active();
                 }
                 RenderCommand::SetEnabled(enabled) => {
+                    for (ui_index, item) in &mut self.refused {
+                        item.enabled = enabled.get(*ui_index).copied().unwrap_or(false);
+                    }
                     for mon in &mut self.monitors {
                         let is_enabled = enabled.get(mon.ui_index).copied().unwrap_or(false);
                         mon.enabled = is_enabled;
@@ -865,6 +934,11 @@ impl RenderState {
                     self.discard_missing_cat();
                 }
                 RenderCommand::UpdateTaskbars(taskbars) => {
+                    for (ui_index, item) in &mut self.refused {
+                        let bar = taskbars.get(*ui_index).copied().unwrap_or_default();
+                        item.monitor.work_area = bar.work_area;
+                        item.taskbar = bar.surface;
+                    }
                     for mon in &mut self.monitors {
                         let bar = taskbars.get(mon.ui_index).copied().unwrap_or_default();
                         mon.monitor.work_area = bar.work_area;
@@ -1161,6 +1235,8 @@ impl RenderState {
         }
         self.ledger = Ledger::default();
         self.retire_monitors();
+        self.refused.clear();
+        self.refused_retry.reset();
         self.sync_event_status();
         let Some(layout) = pending.lock().take() else {
             return;
@@ -1171,16 +1247,24 @@ impl RenderState {
         if let Some(generation) = layout.generation {
             self.emit(RenderEvent::SurfacesDropped(generation));
         }
+        self.active = layout.active;
+        self.refused = layout.monitors.into_iter().enumerate().collect();
+        self.add_refused();
+        self.discard_missing_cat();
+        self.apply_active();
+    }
+
+    /// Makes the surfaces that are still missing.
+    fn add_refused(&mut self) {
         let Some(gpu) = self.gpu.as_ref() else {
             return;
         };
-        let now_secs = self.clock.now_ns() as f64 * 1e-9;
+        let now_ns = self.clock.now_ns();
         let weather = self
             .wind
-            .weather(now_secs, &self.config, read_local_minutes);
-        self.monitors.reserve(layout.monitors.len());
+            .weather(now_ns as f64 * 1e-9, &self.config, read_local_minutes);
 
-        for (ui_index, item) in layout.monitors.into_iter().enumerate() {
+        for (ui_index, item) in std::mem::take(&mut self.refused) {
             if self.wake.stopping() {
                 return;
             }
@@ -1192,6 +1276,7 @@ impl RenderState {
                         return;
                     }
                     eprintln!("Could not create surface for monitor {ui_index}: {err}");
+                    self.refused.push((ui_index, item));
                     continue;
                 }
             };
@@ -1215,6 +1300,7 @@ impl RenderState {
                 monitor: item.monitor,
                 taskbar: item.taskbar,
                 surface,
+                hide_retry: HIDE_RETRY,
                 scene: None,
                 scene_retry: SCENE_RETRY,
                 snow,
@@ -1232,27 +1318,36 @@ impl RenderState {
                 last_commit_ns: None,
             });
         }
+        if self.refused.is_empty() {
+            self.refused_retry.reset();
+        } else {
+            self.refused_retry.record_failure(now_ns);
+        }
+    }
 
-        self.discard_missing_cat();
-        self.apply_active(&layout.active);
+    fn enabled_keys(&self) -> impl Iterator<Item = &Arc<str>> {
+        let waiting = self.refused.iter().map(|(_, m)| (m.enabled, &m.key));
+        let shown = self.monitors.iter().map(|m| (m.enabled, &m.key));
+        shown
+            .chain(waiting)
+            .filter_map(|(enabled, key)| enabled.then_some(key))
     }
 
     fn discard_missing_cat(&mut self) {
         if let Some(kept) = &self.kept_cat
-            && (!self.config.cat_enabled
-                || !self.monitors.iter().any(|m| m.enabled && m.key == kept.key))
+            && (!self.config.cat_enabled || !self.enabled_keys().any(|key| *key == kept.key))
         {
             self.kept_cat = None;
         }
     }
 
-    fn apply_active(&mut self, active: &[bool]) {
+    fn apply_active(&mut self) {
         let was_any = self.any_active();
+        let now_ns = self.clock.now_ns();
         let mut device_lost: Option<String> = None;
 
         for mon in &mut self.monitors {
-            let index = mon.ui_index;
-            let should_render = active.get(index).copied().unwrap_or(false);
+            let should_render = self.active.get(mon.ui_index).copied().unwrap_or(false);
             let was_active = mon.active;
             mon.active = should_render;
             if !should_render {
@@ -1286,15 +1381,12 @@ impl RenderState {
                         });
                 }
             }
-            if !should_render
-                && !mon.surface.is_hidden()
-                && let Err(err) = mon.surface.hide()
-            {
-                if let Some(reason) = surface_device_loss(&err, self.gpu.as_ref()) {
-                    device_lost = Some(reason);
-                    break;
-                }
-                eprintln!("Surface::hide failed on monitor {index}: {err}");
+            if was_active {
+                mon.hide_retry.reset();
+            }
+            if let Err(reason) = mon.hide(self.gpu.as_ref(), now_ns) {
+                device_lost = Some(reason);
+                break;
             }
         }
 
@@ -1891,6 +1983,7 @@ impl RenderState {
         self.surface_check.clear();
         self.ledger = Ledger::default();
         self.retire_monitors();
+        self.refused.clear();
         self.gpu = None;
         self.sync_event_status();
     }

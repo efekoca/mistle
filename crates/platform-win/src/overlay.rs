@@ -213,12 +213,17 @@ pub const fn evaluate_frame_gate(active: bool, gate_open: bool) -> GateDecision 
 /// After a transient non-device-loss `Scene::new` failure: one second, then up to thirty.
 pub const SCENE_RETRY: RetryBackoff = RetryBackoff::new(1_000_000_000, 30_000_000_000);
 
+/// After a failed hide, which leaves the last frame over whatever paused the monitor.
+pub const HIDE_RETRY: RetryBackoff = RetryBackoff::new(100_000_000, 5_000_000_000);
+
 /// Per-monitor readiness snapshot used by [`plan_render_wait`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorWaitState {
     pub active: bool,
     pub gate_open: bool,
     pub has_scene: bool,
+    /// Its last frame could not be hidden yet.
+    pub lingers: bool,
     pub next_retry_ns: Option<u64>,
 }
 
@@ -230,10 +235,10 @@ pub enum RenderWait {
     /// At least one active monitor has a scene ready, or a surface check is pending: run the
     /// fixed-rate frame clock.
     FrameClock,
-    /// No active monitor has a scene ready (and no surface check is pending), but at least one
-    /// active monitor needs scene creation now (`wait_ns == 0`) or at a backoff deadline
+    /// No active monitor has a scene ready (and no surface check is pending), but a surface, a
+    /// scene or a hide is to be tried now (`wait_ns == 0`) or at a backoff deadline
     /// (`wait_ns > 0`).
-    RetryScene { wait_ns: u64 },
+    Retry { wait_ns: u64 },
 }
 
 /// Chooses how the render thread sleeps so monitors without a scene wake only at their retry
@@ -245,10 +250,11 @@ pub fn plan_render_wait(
 ) -> RenderWait {
     let mut earliest_retry: Option<u64> = None;
     for mon in monitors {
-        if evaluate_frame_gate(mon.active, mon.gate_open) != GateDecision::Proceed {
+        let proceeds = evaluate_frame_gate(mon.active, mon.gate_open) == GateDecision::Proceed;
+        if !proceeds && !mon.lingers {
             continue;
         }
-        if mon.has_scene {
+        if proceeds && mon.has_scene {
             return RenderWait::FrameClock;
         }
         let deadline = mon.next_retry_ns.unwrap_or(now_ns);
@@ -261,7 +267,7 @@ pub fn plan_render_wait(
         return RenderWait::FrameClock;
     }
     match earliest_retry {
-        Some(deadline) => RenderWait::RetryScene {
+        Some(deadline) => RenderWait::Retry {
             wait_ns: deadline.saturating_sub(now_ns),
         },
         None => RenderWait::SleepUntilCommand,
@@ -797,42 +803,49 @@ mod tests {
             active: false,
             gate_open: false,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let paused_gate = MonitorWaitState {
             active: true,
             gate_open: false,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let needs_initial = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let retry_in_4s = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now + 4_000_000_000),
         };
         let retry_in_1s = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now + 1_000_000_000),
         };
         let retry_overdue = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now - 10),
         };
         let ready = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: true,
+            lingers: false,
             next_retry_ns: None,
         };
 
@@ -847,17 +860,34 @@ mod tests {
         assert_eq!(plan_render_wait([idle], true, now), RenderWait::FrameClock);
         assert_eq!(
             plan_render_wait([needs_initial], false, now),
-            RenderWait::RetryScene { wait_ns: 0 }
+            RenderWait::Retry { wait_ns: 0 }
         );
         assert_eq!(
             plan_render_wait([retry_in_4s, retry_in_1s], false, now),
-            RenderWait::RetryScene {
+            RenderWait::Retry {
                 wait_ns: 1_000_000_000,
             }
         );
         assert_eq!(
             plan_render_wait([retry_overdue], false, now),
-            RenderWait::RetryScene { wait_ns: 0 }
+            RenderWait::Retry { wait_ns: 0 }
+        );
+        // A frame that could not be hidden is tried again although its monitor is paused.
+        let lingering = MonitorWaitState {
+            has_scene: true,
+            lingers: true,
+            next_retry_ns: Some(now + 100_000_000),
+            ..idle
+        };
+        assert_eq!(
+            plan_render_wait([idle, lingering], false, now),
+            RenderWait::Retry {
+                wait_ns: 100_000_000,
+            }
+        );
+        assert_eq!(
+            plan_render_wait([lingering, ready], false, now),
+            RenderWait::FrameClock
         );
         // Any active monitor with a scene keeps the frame clock running.
         assert_eq!(
