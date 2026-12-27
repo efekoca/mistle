@@ -155,6 +155,7 @@ pub(crate) fn save() {
             DispatchQueue::main().exec_async(report_error);
         }
         if let Err(message) = result {
+            desktop.desks.write_failed();
             eprintln!("{message}");
         }
     });

@@ -2348,6 +2348,13 @@ impl Desks {
         self.to_save()
     }
 
+    /// Keep a failed snapshot pending for shutdown without asking every frame to retry.
+    pub fn write_failed(&mut self) {
+        for (_, desk) in &mut self.desks {
+            desk.save_requested = true;
+        }
+    }
+
     /// A release can happen either side of the last frame before quit.
     pub fn has_unsaved_changes(&self) -> bool {
         self.desks

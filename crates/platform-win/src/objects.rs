@@ -578,6 +578,9 @@ impl DesktopStore {
             let changed = {
                 let mut state = inner.desktop.lock().unwrap();
                 let next_error = result.as_ref().err();
+                if next_error.is_some() {
+                    state.desks.write_failed();
+                }
                 if state.objects_error.as_ref() != next_error {
                     state.objects_error = next_error.cloned();
                     true
@@ -1180,6 +1183,26 @@ mod tests {
             let saved = Objects::load(&dir.path().join("objects.json"));
             assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
         }
+    }
+
+    #[test]
+    fn shutdown_retries_an_edit_that_could_not_be_written() {
+        let dir = TempDir::new("retry-write");
+        let path = dir.path().join("objects.json");
+        let store =
+            DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+        store.desk("A", [800., 500.], |desk, _, _, _| {
+            desk.add(300.);
+            assert!(desk.step_on_desktop(1. / 30., None, &[]));
+        });
+        let partial = path.with_extension("partial");
+        std::fs::create_dir(&partial).unwrap();
+        store.save_async();
+        store.flush();
+        assert!(store.objects_error().is_some());
+        std::fs::remove_dir(&partial).unwrap();
+        store.shutdown();
+        assert_eq!(Objects::load(&path).screens["A"][0].x, 300.);
     }
 
     #[test]
