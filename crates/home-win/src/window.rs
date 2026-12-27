@@ -228,9 +228,11 @@ mod win {
     use std::mem::size_of;
     use std::path::PathBuf;
     use std::rc::Rc;
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
 
     use effects_core::ipc::Command;
+    use effects_core::ipc::server::MAX_QUEUED;
     use windows::Win32::Foundation::{
         COLORREF, CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
         ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
@@ -292,6 +294,10 @@ mod win {
         WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_THICKFRAME.0,
     );
     const WINDOW_EX_STYLE_FLAGS: WINDOW_EX_STYLE = WS_EX_APPWINDOW;
+
+    const IPC_IDLE: u8 = 0;
+    const IPC_POSTED: u8 = 1;
+    const IPC_MISSED: u8 = 2;
 
     const WM_APP_IPC_EVENT: u32 = WM_APP + 1;
     const WM_APP_VIDEO_EVENT: u32 = WM_APP + 2;
@@ -647,8 +653,10 @@ mod win {
         icon_small: RefCell<Option<OwnedIcon>>,
         webview: RefCell<Option<WebViewHost>>,
         client_state: RefCell<ClientState>,
+        // Drop the receiver before the worker, which can be waiting for room.
+        ipc_queue: RefCell<Option<mpsc::Receiver<PipeEvent>>>,
+        ipc_wake: Arc<AtomicU8>,
         pipe_client: RefCell<Option<PipeClient>>,
-        ipc_queue: Arc<Mutex<VecDeque<PipeEvent>>>,
         video_queue: Arc<Mutex<VecDeque<VideoEvent>>>,
         ui_queue: Mutex<VecDeque<UiToHost>>,
         fatal_error: Mutex<Option<String>>,
@@ -1028,9 +1036,10 @@ mod win {
         }
 
         fn drain_ipc_events(&self) {
-            let events: Vec<PipeEvent> = match self.ipc_queue.lock() {
-                Ok(mut queue) => queue.drain(..).collect(),
-                Err(_) => return,
+            self.ipc_wake.swap(IPC_IDLE, Ordering::AcqRel);
+            let events: Vec<PipeEvent> = match self.ipc_queue.borrow().as_ref() {
+                Some(queue) => queue.try_iter().take(MAX_QUEUED).collect(),
+                None => return,
             };
             let mut outbound = Vec::new();
             let mut drop_pipe = false;
@@ -1544,6 +1553,7 @@ mod win {
             if let Some(webview) = webview {
                 webview.close();
             }
+            self.ipc_queue.take();
             let pipe = self.pipe_client.borrow_mut().take();
             if let Some(mut pipe) = pipe {
                 pipe.shutdown();
@@ -1741,7 +1751,8 @@ mod win {
         let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
         apply_dwm_dark_mode(hwnd, initial_theme, PreviewMode::Normal);
 
-        let ipc_queue = Arc::new(Mutex::new(VecDeque::new()));
+        let (ipc_sender, ipc_queue) = mpsc::sync_channel(MAX_QUEUED);
+        let ipc_wake = Arc::new(AtomicU8::new(IPC_IDLE));
         let video_queue = Arc::new(Mutex::new(VecDeque::new()));
         let state = Rc::new(HostState {
             hwnd,
@@ -1771,7 +1782,8 @@ mod win {
             webview: RefCell::new(None),
             client_state: RefCell::new(ClientState::new()),
             pipe_client: RefCell::new(None),
-            ipc_queue: ipc_queue.clone(),
+            ipc_queue: RefCell::new(Some(ipc_queue)),
+            ipc_wake: Arc::clone(&ipc_wake),
             video_queue,
             ui_queue: Mutex::new(VecDeque::new()),
             fatal_error: Mutex::new(None),
@@ -1790,11 +1802,13 @@ mod win {
 
         let hwnd_raw = hwnd.0 as usize;
         match PipeClient::start(pipe_path, move |event| {
-            if let Ok(mut queue) = ipc_queue.lock() {
-                queue.push_back(event);
+            if ipc_sender.send(event).is_err()
+                || ipc_wake.swap(IPC_POSTED, Ordering::AcqRel) == IPC_POSTED
+            {
+                return;
             }
             // SAFETY: `PostMessageW` is thread-safe.
-            let _ = unsafe {
+            let posted = unsafe {
                 PostMessageW(
                     Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
                     WM_APP_IPC_EVENT,
@@ -1802,6 +1816,9 @@ mod win {
                     LPARAM(0),
                 )
             };
+            if posted.is_err() {
+                ipc_wake.store(IPC_MISSED, Ordering::Release);
+            }
         }) {
             Ok(client) => *state.pipe_client.borrow_mut() = Some(client),
             Err(err) => eprintln!("Could not start IPC pipe client: {err}"),
@@ -1862,6 +1879,10 @@ mod win {
         let mut msg = MSG::default();
         // SAFETY: Standard Win32 STA message pump until `WM_QUIT` (`0`) or error (`< 0`).
         loop {
+            // A full message queue can refuse the pipe's wake while Home is busy.
+            if state.ipc_wake.load(Ordering::Acquire) == IPC_MISSED {
+                state.drain_ipc_events();
+            }
             let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
             if ret > 0 {
                 let _ = unsafe { TranslateMessage(&msg) };
