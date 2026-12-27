@@ -1,7 +1,7 @@
 //! Articulated lantern visitor (Hesper) pass, in front of everything on the desktop.
 
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
-use effects_core::visitor::{PARTS, Pose};
+use effects_core::visitor::{PARTS, Part, Pose};
 use effects_render::atlas::VISITOR_SIZE;
 use effects_render::character::Sprite;
 use effects_render::{DOCK, Params};
@@ -16,6 +16,7 @@ pub const ATLAS_MIP_LEVELS: u32 = 1;
 
 pub const DRAW_VERTICES: u32 = 4;
 pub const DRAW_INSTANCES: u32 = PARTS as u32;
+pub type Joints = [Sprite; PARTS];
 pub const SPRITE_BYTES: usize = size_of::<Sprite>();
 pub const UNIFORM_BUFFER_BYTES: usize = PARTS * SPRITE_BYTES;
 
@@ -103,14 +104,17 @@ pub fn feather(has_stage: bool, params: &Params, anchor: [f32; 2], clip: [f32; 2
     }
 }
 
-/// Builds the 19 posed visitor joint sprites in back-to-front paint order.
-pub fn sprites(frame: Frame, has_stage: bool, params: &Params) -> [Sprite; PARTS] {
-    let scale = SCALE as f32;
+/// Builds the 19 posed visitor joint sprites in back-to-front paint order, if any of them shows.
+pub fn joints(frame: Frame, opacity: f32, has_stage: bool, params: &Params) -> Option<Joints> {
+    if !is_visible(&frame, opacity, params) {
+        return None;
+    }
     let edge = feather(has_stage, params, frame.anchor, frame.clip);
-    frame
-        .pose
-        .paint()
-        .map(|part| Sprite::new(part, &TILES, frame.anchor, scale, frame.clip, edge))
+    Some(frame.pose.paint().map(|part| {
+        let opacity = part.opacity * opacity;
+        let part = Part { opacity, ..part };
+        Sprite::new(part, &TILES, frame.anchor, SCALE as f32, frame.clip, edge)
+    }))
 }
 
 /// Logical GPU resources bound by `visitor_vs` and `visitor_fs`.
@@ -151,6 +155,8 @@ pub const fn visitor_resource(group: u32, binding: u32) -> Option<VisitorResourc
 pub struct BindPlan {
     pub visitor_vs: StageBindings<VisitorResource>,
     pub visitor_fs: StageBindings<VisitorResource>,
+    pub layer_vs: StageBindings<VisitorResource>,
+    pub layer_fs: StageBindings<VisitorResource>,
     pub vs_srv_slots: usize,
     pub ps_srv_slots: usize,
 }
@@ -164,11 +170,15 @@ impl BindPlan {
         };
         let visitor_vs = stage("visitor_vs", Stage::Vertex)?;
         let visitor_fs = stage("visitor_fs", Stage::Fragment)?;
+        let layer_vs = stage("visitor_layer_vs", Stage::Vertex)?;
+        let layer_fs = stage("visitor_layer_fs", Stage::Fragment)?;
         Ok(Self {
-            vs_srv_slots: visitor_vs.srv_slots(),
-            ps_srv_slots: visitor_fs.srv_slots(),
+            vs_srv_slots: visitor_vs.srv_slots().max(layer_vs.srv_slots()),
+            ps_srv_slots: visitor_fs.srv_slots().max(layer_fs.srv_slots()),
             visitor_vs,
             visitor_fs,
+            layer_vs,
+            layer_fs,
         })
     }
 }
@@ -176,32 +186,42 @@ impl BindPlan {
 #[cfg(windows)]
 mod sys {
     use effects_render::Params;
+    use effects_render::character::Layer;
     use windows::Win32::Graphics::Direct3D11::{
-        ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11SamplerState,
-        ID3D11ShaderResourceView, ID3D11Texture2D,
+        ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView,
+        ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
     };
 
     use super::{
         ATLAS, ATLAS_HEIGHT, ATLAS_MIP_LEVELS, ATLAS_WIDTH, BindPlan, DRAW_INSTANCES,
-        DRAW_VERTICES, Frame, UNIFORM_BUFFER_BYTES, VisitorResource, assert_visitor_layout,
-        sprites,
+        DRAW_VERTICES, Joints, UNIFORM_BUFFER_BYTES, VisitorResource, assert_visitor_layout,
     };
     use crate::scene::gpu::{
         BindResources, GraphicsPipeline, Shared, compile_graphics, create_bgra_atlas,
-        create_dynamic_cbuffer, upload_cbuffer,
+        create_bgra_target, create_dynamic_cbuffer, upload_cbuffer,
     };
 
     pub(crate) struct Pass {
         plan: BindPlan,
-        pipeline: GraphicsPipeline,
+        joints: GraphicsPipeline,
+        layer: GraphicsPipeline,
         _atlas: ID3D11Texture2D,
         atlas_srv: ID3D11ShaderResourceView,
         uniforms: ID3D11Buffer,
+        /// What `layer` lays on the screen: a fading visitor by itself.
+        alone: Option<Alone>,
+    }
+
+    struct Alone {
+        size: [u32; 2],
+        rtv: ID3D11RenderTargetView,
+        srv: ID3D11ShaderResourceView,
     }
 
     struct VisitorFrame<'a> {
         shared: &'a Shared,
-        pass: &'a Pass,
+        uniforms: &'a ID3D11Buffer,
+        atlas: &'a ID3D11ShaderResourceView,
         next: usize,
     }
 
@@ -209,7 +229,7 @@ mod sys {
         fn cbv(&self, resource: VisitorResource) -> Option<ID3D11Buffer> {
             match resource {
                 VisitorResource::Core(core) => self.shared.core_cbv(core),
-                VisitorResource::Sprites => Some(self.pass.uniforms.clone()),
+                VisitorResource::Sprites => Some(self.uniforms.clone()),
                 VisitorResource::Atlas | VisitorResource::LinearSampler => None,
             }
         }
@@ -217,7 +237,7 @@ mod sys {
         fn srv(&self, resource: VisitorResource) -> Option<ID3D11ShaderResourceView> {
             match resource {
                 VisitorResource::Core(core) => self.shared.core_srv(core, self.next),
-                VisitorResource::Atlas => Some(self.pass.atlas_srv.clone()),
+                VisitorResource::Atlas => Some(self.atlas.clone()),
                 VisitorResource::Sprites | VisitorResource::LinearSampler => None,
             }
         }
@@ -239,7 +259,8 @@ mod sys {
         ) -> Result<Self, String> {
             const { assert_visitor_layout() };
             let plan = BindPlan::build()?;
-            let pipeline = compile_graphics(device, "visitor_vs", "visitor_fs")?;
+            let joints = compile_graphics(device, "visitor_vs", "visitor_fs")?;
+            let layer = compile_graphics(device, "visitor_layer_vs", "visitor_layer_fs")?;
             let (atlas, atlas_srv) = create_bgra_atlas(
                 device,
                 context,
@@ -252,10 +273,12 @@ mod sys {
             let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             Ok(Self {
                 plan,
-                pipeline,
+                joints,
+                layer,
                 _atlas: atlas,
                 atlas_srv,
                 uniforms,
+                alone: None,
             })
         }
 
@@ -263,41 +286,87 @@ mod sys {
             (0, self.plan.vs_srv_slots, self.plan.ps_srv_slots)
         }
 
-        pub(crate) fn draw(
-            &self,
-            shared: &Shared,
-            next: usize,
-            frame: Frame,
-            opacity: f32,
-            has_stage: bool,
-            params: &Params,
-        ) {
-            let parts = sprites(frame, has_stage, params);
-            if !upload_cbuffer(&shared.context, &self.uniforms, &parts, "VisitorSprite") {
+        pub(crate) fn draw(&self, shared: &Shared, next: usize, joints: &Joints) {
+            if !upload_cbuffer(&shared.context, &self.uniforms, joints, "VisitorSprite") {
                 return;
             }
             let bindings = VisitorFrame {
                 shared,
-                pass: self,
+                uniforms: &self.uniforms,
+                atlas: &self.atlas_srv,
                 next,
             };
-            // Keep overlapping joints opaque to each other as the whole figure fades.
-            shared.with_blend_opacity(opacity, || {
-                shared.draw_strips(
-                    &self.pipeline,
-                    &self.plan.visitor_vs,
-                    &self.plan.visitor_fs,
-                    &bindings,
-                    DRAW_VERTICES,
-                    DRAW_INSTANCES,
-                );
-            });
+            shared.draw_strips(
+                &self.joints,
+                &self.plan.visitor_vs,
+                &self.plan.visitor_fs,
+                &bindings,
+                DRAW_VERTICES,
+                DRAW_INSTANCES,
+            );
+        }
+
+        /// Draws a fading visitor by itself, for `draw_layer` to lay on a screen of `size` pixels.
+        pub(crate) fn draw_alone(
+            &mut self,
+            shared: &Shared,
+            next: usize,
+            joints: &Joints,
+            params: &Params,
+            size: [u32; 2],
+        ) -> Option<Layer> {
+            let layer = Layer::new(joints, params, size[0] as f32 / params.screen[0]);
+            let fits = |alone: &Alone| (0..2).all(|i| alone.size[i] >= layer.size[i]);
+            if !self.alone.as_ref().is_some_and(fits) {
+                self.alone = create_bgra_target(&shared.device, layer.size, "visitor")
+                    .map(|(rtv, srv)| Alone {
+                        size: layer.size,
+                        rtv,
+                        srv,
+                    })
+                    .inspect_err(|err| eprintln!("platform-win: {err}"))
+                    .ok();
+            }
+            shared.begin_pass(&self.alone.as_ref()?.rtv, layer.origin, size);
+            self.draw(shared, next, joints);
+            shared.end_transparent_pass();
+            Some(layer)
+        }
+
+        pub(crate) fn draw_layer(
+            &self,
+            shared: &Shared,
+            next: usize,
+            layer: Layer,
+            opacity: f32,
+            scale: f32,
+        ) {
+            let sprites = layer.sprites(scale, opacity);
+            let Some(alone) = &self.alone else { return };
+            if !upload_cbuffer(&shared.context, &self.uniforms, &sprites, "VisitorSprite") {
+                return;
+            }
+            let bindings = VisitorFrame {
+                shared,
+                uniforms: &self.uniforms,
+                atlas: &alone.srv,
+                next,
+            };
+            shared.draw_strips(
+                &self.layer,
+                &self.plan.layer_vs,
+                &self.plan.layer_fs,
+                &bindings,
+                DRAW_VERTICES,
+                1,
+            );
         }
     }
 
     #[cfg(test)]
     mod warp_tests {
         use effects_core::DENSITIES;
+        use effects_core::tree::{Tree, TreeGifts};
         use effects_core::visit::{Frame as VisitFrame, SCALE};
         use effects_core::visitor::{Motion, sample};
         use effects_render::Snow;
@@ -370,6 +439,31 @@ mod sys {
                     "byte {i}: full={f}, half={h} (joints did not fade as one figure)"
                 );
             }
+
+            // What stands behind shows through as far as the visitor has faded.
+            let tree = Tree {
+                enabled: true,
+                ..Tree::default()
+            };
+            let place = Some(ANCHOR.map(f64::from));
+            scene.set_tree(tree, &TreeGifts::default(), place, 0.6, 0.0, true);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &base_params, &[]));
+            let both = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+            scene.set_visitor(None, ANCHOR, CLIP);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &base_params, &[]));
+            let behind =
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+            assert_ne!(behind, blank);
+            for (i, (&b, &v)) in behind.iter().zip(&half).enumerate() {
+                let clear = 255 - u16::from(half[i / 4 * 4 + 3]);
+                let expected = u16::from(v) + (u16::from(b) * clear + 127) / 255;
+                assert!(
+                    u16::from(both[i]).abs_diff(expected) <= 3,
+                    "byte {i}: {v} over {b} gave {}",
+                    both[i]
+                );
+            }
+            scene.set_tree(Tree::default(), &TreeGifts::default(), None, 1.0, 0.0, true);
 
             // Lifting the lantern updates the posed sprites.
             let lift = sample(Motion::Lift { seconds: 0.395 }, false);
@@ -553,8 +647,8 @@ mod tests {
         // Active star stage overrides Dock feather with -1.
         assert_eq!(feather(true, &params, [110.0, 80.0], [8.0, 120.0]), -1.0);
 
-        let built = sprites(frame, true, &params);
-        assert_eq!(built.len(), PARTS);
+        assert!(joints(frame, 0.5, true, &params).is_some());
+        assert!(joints(frame, 0.0, true, &params).is_none());
     }
 
     #[test]
@@ -563,6 +657,8 @@ mod tests {
         for (name, stage) in [
             ("visitor_vs", &plan.visitor_vs),
             ("visitor_fs", &plan.visitor_fs),
+            ("visitor_layer_vs", &plan.layer_vs),
+            ("visitor_layer_fs", &plan.layer_fs),
         ] {
             let entry = shaders::entry_point(name).expect(name);
             let planned =

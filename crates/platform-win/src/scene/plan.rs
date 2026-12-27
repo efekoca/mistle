@@ -969,6 +969,7 @@ mod tests {
         PlowAtlas,
         VisitorSprites,
         VisitorAtlas,
+        VisitorLayer,
         TreeSprites,
         TreeAtlas,
         SnowmanOutfit,
@@ -1382,6 +1383,18 @@ mod tests {
                             frame: usize,
                             plow_active: bool,
                             draw_flakes: bool| {
+            // A fading visitor is drawn by itself before everything else.
+            assert!(!tracker.is_bound(Physical::VisitorLayer));
+            tracker.bind_graphics(
+                &visitor_plan.visitor_vs,
+                &visitor_plan.visitor_fs,
+                vs_srvs,
+                ps_srvs,
+                |r| visitor_physical(r, next),
+            );
+            assert!(tracker.conflicts().is_empty(), "lone visitor conflict");
+            tracker.unbind_graphics_srvs(vs_srvs, ps_srvs);
+
             tracker.bind_graphics(
                 &star_path_plan.path_vs,
                 &star_path_plan.path_fs,
@@ -1410,6 +1423,18 @@ mod tests {
                 |r| visitor_physical(r, next),
             );
             assert!(tracker.conflicts().is_empty(), "visitor conflict");
+            tracker.bind_graphics(
+                &visitor_plan.layer_vs,
+                &visitor_plan.layer_fs,
+                vs_srvs,
+                ps_srvs,
+                |r| match r {
+                    visitor::VisitorResource::Atlas => Physical::VisitorLayer,
+                    other => visitor_physical(other, next),
+                },
+            );
+            assert!(tracker.is_bound(Physical::VisitorLayer));
+            assert!(tracker.conflicts().is_empty(), "visitor layer conflict");
 
             tracker.bind_graphics(&plan.snow_vs, &plan.snow_fs, vs_srvs, ps_srvs, |r| {
                 physical(r, next)

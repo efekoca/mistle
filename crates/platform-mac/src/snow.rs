@@ -460,18 +460,11 @@ impl Scene {
             None
         };
 
+        let visitor = self.draw_visitor_alone(&commands, target, params, current);
         let Some(enc) = transparent_pass(&commands, target) else {
             return self.defer(init, params, copies, shatter.deposits.as_ref());
         };
-        let bytes = NonNull::from(params).cast::<c_void>();
-        unsafe {
-            enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
-            enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
-            enc.setVertexBuffer_offset_atIndex(Some(&self.particles), 0, 4);
-            enc.setVertexBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
-            enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
-            enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
-        }
+        self.bind_render(&enc, params, current);
         self.unseen.take();
         let stage = self.stage.get();
         if let Some(path) = stage {
@@ -534,7 +527,7 @@ impl Scene {
         {
             gpu.draw_accessories(&enc, accessories, snowman_gpu.atlas());
         }
-        self.draw_visitor_behind(&enc, &self.heights[1 - current], params);
+        self.draw_visitor_behind(&enc, params);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         if !inside {
             drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
@@ -547,7 +540,7 @@ impl Scene {
             gpu.draw_powder(&enc, powder);
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        self.draw_visitor(&enc, &self.heights[1 - current], params);
+        self.draw_visitor(&enc, target, params, visitor);
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, true);
         }
@@ -697,6 +690,24 @@ impl Scene {
         }
         enc.endEncoding();
         Some(commands)
+    }
+
+    fn bind_render(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        params: &Params,
+        current: usize,
+    ) {
+        let bytes = NonNull::from(params).cast::<c_void>();
+        let bed = &self.heights[1 - current];
+        unsafe {
+            enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+            enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+            enc.setVertexBuffer_offset_atIndex(Some(&self.particles), 0, 4);
+            enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);
+            enc.setFragmentBuffer_offset_atIndex(Some(bed), 0, 5);
+            enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
+        }
     }
 
     fn bind_compute(

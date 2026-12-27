@@ -181,6 +181,8 @@ mod tests {
         // Characters, objects and star path
         ("visitor_vs", Stage::Vertex),
         ("visitor_fs", Stage::Fragment),
+        ("visitor_layer_vs", Stage::Vertex),
+        ("visitor_layer_fs", Stage::Fragment),
         ("cat_vs", Stage::Vertex),
         ("cat_fs", Stage::Fragment),
         ("cat_ball_fs", Stage::Fragment),

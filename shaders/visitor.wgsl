@@ -104,6 +104,20 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
     return tree_sample(in.atlas, pixel) * (in.opacity * edge * shown);
 }
 
+// A fading visitor is first drawn by itself, then laid on the screen as one picture.
+@vertex
+fn visitor_layer_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
+    let layer = visitor_sprites[0];
+    let world = layer.origin + vec2f(f32(v & 1u), f32(v >> 1u)) * layer.size;
+    return VisitorOut(ndc(world), world, layer.tile, layer.clip, layer.opacity, layer.feather);
+}
+
+// Pixel for pixel, `atlas` being the first one on the screen.
+@fragment
+fn visitor_layer_fs(in: VisitorOut) -> @location(0) vec4f {
+    return textureLoad(tree_atlas, vec2i(in.pos.xy - in.atlas), 0) * in.opacity;
+}
+
 struct Cat {
     anchor: vec2f,
     slot: u32,

@@ -4,6 +4,7 @@ use std::ffi::{CString, c_void};
 use std::ptr;
 
 use effects_core::objects::Unseen;
+use effects_render::character::Layer;
 use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
 use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -189,9 +190,19 @@ impl Shared {
         width: u32,
         height: u32,
     ) {
+        self.begin_pass(rtv, [0, 0], [width, height]);
+    }
+
+    /// Draws what a screen of `width` by `height` pixels shows from `x`, `y` on.
+    pub(super) fn begin_pass(
+        &self,
+        rtv: &ID3D11RenderTargetView,
+        [x, y]: [i32; 2],
+        [width, height]: [u32; 2],
+    ) {
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
+            TopLeftX: -x as f32,
+            TopLeftY: -y as f32,
             Width: width as f32,
             Height: height as f32,
             MinDepth: 0.0,
@@ -1292,19 +1303,37 @@ impl Scene {
         pass.draw(shared, next, resident, plan)
     }
 
-    fn draw_visitor(&mut self, params: &Params, next: usize, frame: visitor::Frame, stage: bool) {
-        if !visitor::is_visible(&frame, self.visitor_opacity, params) {
-            return;
-        }
+    fn visitor_pass(&mut self) -> Option<(&mut visitor::Pass, &Shared)> {
         let shared = &mut self.shared;
-        let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
+        let pass = self.visitor_gpu.get_or_init("visitor", || {
             visitor::Pass::new(&shared.device, &shared.context)
-        }) else {
-            return;
-        };
+        })?;
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        pass.draw(shared, next, frame, self.visitor_opacity, stage, params);
+        Some((pass, shared))
+    }
+
+    fn draw_visitor(&mut self, params: &Params, next: usize, frame: visitor::Frame, opacity: f32) {
+        let stage = self.stage.is_some();
+        if let Some(joints) = visitor::joints(frame, opacity, stage, params)
+            && let Some((pass, shared)) = self.visitor_pass()
+        {
+            pass.draw(shared, next, &joints);
+        }
+    }
+
+    /// Draws a fading visitor by itself first, to be laid on the screen as one picture.
+    fn draw_visitor_alone(
+        &mut self,
+        params: &Params,
+        next: usize,
+        size: [u32; 2],
+    ) -> Option<Layer> {
+        let fading = self.visitor_opacity > 0.0 && self.visitor_opacity < 1.0;
+        let frame = self.visitor.filter(|_| fading)?;
+        let joints = visitor::joints(frame, 1.0, self.stage.is_some(), params)?;
+        let (pass, shared) = self.visitor_pass()?;
+        pass.draw_alone(shared, next, &joints, params, size)
     }
 
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
@@ -1374,6 +1403,7 @@ impl Scene {
         let next = 1 - self.current;
         let particles = active_particles(params);
         let ran_granular = self.simulate(params, copies, next);
+        let alone = self.draw_visitor_alone(params, next, [width, height]);
 
         self.shared.begin_transparent_pass(rtv, width, height);
         self.unseen = Unseen::default();
@@ -1466,8 +1496,9 @@ impl Scene {
         if let Some(frame) = self.visitor
             && let Some(pose) = frame.pose.behind()
         {
+            // The cat hides most of the sleeve, so it needs no layer of its own to fade.
             let sleeve = visitor::Frame { pose, ..frame };
-            self.draw_visitor(params, next, sleeve, stage.is_some());
+            self.draw_visitor(params, next, sleeve, self.visitor_opacity);
         }
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         if !inside {
@@ -1492,8 +1523,14 @@ impl Scene {
             }
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        if let Some(frame) = self.visitor {
-            self.draw_visitor(params, next, frame, stage.is_some());
+        if let Some(frame) = self.visitor.filter(|_| self.visitor_opacity >= 1.0) {
+            self.draw_visitor(params, next, frame, 1.0);
+        }
+        if let Some(layer) = alone
+            && let Some(pass) = self.visitor_gpu.as_ref()
+        {
+            let scale = width as f32 / params.screen[0];
+            pass.draw_layer(&self.shared, next, layer, self.visitor_opacity, scale);
         }
         if let Some(path) = stage
             && let Some(pass) = self.stage_gpu.as_ref()
@@ -1989,6 +2026,42 @@ pub(super) fn create_bgra_atlas(
         unsafe { context.GenerateMips(&srv) };
     }
     Ok((texture, srv))
+}
+
+/// Something to draw to, then to draw from.
+pub(super) fn create_bgra_target(
+    device: &ID3D11Device,
+    [width, height]: [u32; 2],
+    label: &str,
+) -> Result<(ID3D11RenderTargetView, ID3D11ShaderResourceView), String> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let (mut texture, mut rtv, mut srv) = (None, None, None);
+    let failed = |what: &str| format!("{what}({label} target) failed");
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateTexture2D")))?;
+    let texture = texture.ok_or_else(|| failed("CreateTexture2D"))?;
+    unsafe { device.CreateRenderTargetView(&texture, None, Some(&mut rtv)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateRenderTargetView")))?;
+    unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut srv)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateShaderResourceView")))?;
+    Ok((
+        rtv.ok_or_else(|| failed("CreateRenderTargetView"))?,
+        srv.ok_or_else(|| failed("CreateShaderResourceView"))?,
+    ))
 }
 
 fn create_crystal_atlas(
