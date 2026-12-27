@@ -243,18 +243,21 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
     let mut snow = Snow::new(320., 32., DENSITIES[1].1, 30.);
     snow.set_flakes(FlakeMode::Rich, FlakeSize::Medium);
     stage.draw(snow.step(&[], &[]));
-    let data = unsafe {
-        stage
-            .queue
-            .device()
-            .newBufferWithBytes_length_options(
-                NonNull::from(&row).cast(),
-                size_of_val(&row),
-                MTLResourceOptions::StorageModeShared,
-            )
-            .unwrap()
+    let seed = |row: &[[f32; 10]; 10]| {
+        let data = unsafe {
+            stage
+                .queue
+                .device()
+                .newBufferWithBytes_length_options(
+                    NonNull::from(row).cast(),
+                    size_of_val(row),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap()
+        };
+        stage.copy(&data, &stage.scene.particles, size_of_val(row));
     };
-    stage.copy(&data, &stage.scene.particles, size_of_val(&row));
+    seed(&row);
     let render_at = |t: f32| {
         let mut p = *snow.params();
         p.dt = 0.;
@@ -275,6 +278,25 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
         max_diff <= 1,
         "crystal popped across wrap: max channel diff {max_diff}"
     );
+
+    // So must the sway of every flake, whatever its rate.
+    let swaying = std::array::from_fn(|i| {
+        let mut flake = row[i];
+        flake[6] = i as f32 * 0.61 + 1. / 64.;
+        flake
+    });
+    let sway_at = |t: f32| {
+        seed(&swaying);
+        let mut p = *snow.params();
+        p.count = swaying.len() as u32;
+        p.time = t;
+        stage.draw(&p);
+        read_particles(&stage, 0, swaying.len())
+    };
+    for (a, b) in sway_at(0.).iter().zip(&sway_at(CLOCK_PERIOD as f32)) {
+        assert_eq!(a[7], b[7], "a flake was replaced");
+        assert!((a[2] - b[2]).abs() < 0.01, "sway jumped: {a:?} {b:?}");
+    }
 
     // 2. Compare fresh start, crossing the wrap, and 30 days of uptime on the GPU:
     // flakes stay finite and smooth, piles accumulate, and spilled clumps fly across

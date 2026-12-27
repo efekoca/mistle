@@ -547,7 +547,8 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     let t = params.time;
     let gust = 0.6 + 0.4 * sin(t * 0.07 + 1.3);
     let wind = swirl(p.pos, t) * params.wind + vec2f(params.drift * gust, 0.0);
-    let sway = vec2f(cos(t * mix(0.6, 1.4, fract(p.phase)) + p.phase) * mix(4.0, 12.0, p.z), 0.0);
+    let rate = round(mix(0.6, 1.4, fract(p.phase)) * CLOCK_TURNS) / CLOCK_TURNS;
+    let sway = vec2f(cos(t * rate + p.phase) * mix(4.0, 12.0, p.z), 0.0);
     let target_vel = vec2f(0.0, fall_speed(p.z)) + (wind + sway) * mix(0.4, 1.0, p.z);
     p.vel = mix(p.vel, target_vel, 1.0 - exp(-3.0 * params.dt));
     let prev = p.pos;
