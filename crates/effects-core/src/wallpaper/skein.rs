@@ -127,7 +127,8 @@ pub enum Sky {
 /// Follows the flights over one screen.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Watch {
-    airborne: Option<u64>,
+    /// The flight in the sky and when it set out on this screen.
+    airborne: Option<(u64, f64)>,
     drawn: f64,
 }
 
@@ -152,7 +153,7 @@ impl Watch {
         if flying && now - self.drawn < FRAME_PERIOD - FRAME_DUE_SLACK {
             return Sky::Unchanged;
         }
-        self.airborne = Some(flight.number);
+        self.airborne = Some((flight.number, flight.start));
         self.drawn = if flying {
             (self.drawn + FRAME_PERIOD).max(now - FRAME_PERIOD)
         } else {
@@ -172,21 +173,27 @@ impl Watch {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Flight {
     number: u64,
+    start: f64,
     age: f64,
     width: f64,
 }
 
 impl Flight {
-    /// The flight in the sky at monotonic time `now` over a drawing of this `width`. A flight that
-    /// is not `airborne` yet is only picked up at the edge, so no bird ever appears in mid-air.
-    fn at(now: f64, width: f32, airborne: Option<u64>) -> Option<Self> {
+    /// The flight in the sky at monotonic time `now` over a drawing of this `width`. One that is
+    /// not `airborne` yet is only picked up soon after its time, and sets out from the edge then,
+    /// so no bird ever appears in mid-air.
+    fn at(now: f64, width: f32, airborne: Option<(u64, f64)>) -> Option<Self> {
         let number = (now / EVERY) as u64;
+        let (on_time, start) = match airborne {
+            Some((flying, start)) => (flying == number, start),
+            None => (now - number as f64 * EVERY < 0.5, now),
+        };
         let flight = Self {
             number,
-            age: now - number as f64 * EVERY,
+            start,
+            age: now - start,
             width: width.into(),
         };
-        let on_time = airborne.map_or(flight.age < 0.5, |airborne| airborne == number);
         (on_time && flight.age < flight.route().duration(flight.width)).then_some(flight)
     }
 
@@ -284,6 +291,27 @@ mod tests {
             // The machine slept until the next flight was over the middle of the screen.
             let sky = watch.look(start + EVERY + 6.0, ARTWORK, SCREEN, 1.0, false);
             assert_eq!(sky, Sky::Empty);
+        }
+    }
+
+    #[test]
+    fn a_flight_noticed_late_still_enters_from_the_edge() {
+        let art = [0.0, 0.0, 3840.0, 2160.0, 3840.0, 2160.0];
+        for number in 0..ROUTES.len() {
+            let start = number as f64 * EVERY;
+            let mut watch = Watch::default();
+            let mut ages = Vec::new();
+            for age in [0.4, 0.9, 1.4] {
+                let sky = watch.look(start + age, art, SCREEN, 1.0, false);
+                let (_, u) = frame(sky).unwrap();
+                ages.push(u[11]);
+                if ages.len() == 1 {
+                    // The leader's place across the drawing, from its middle.
+                    let across = u[4] * u[8] / u[10];
+                    assert!(across.abs() > u[5], "{across} of {}", u[5]);
+                }
+            }
+            assert_eq!(ages, [0.0, 0.5, 1.0]);
         }
     }
 
