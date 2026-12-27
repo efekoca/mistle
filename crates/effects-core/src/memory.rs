@@ -196,6 +196,19 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_kept_slot_recovers_the_saved_card() {
+        let dir = std::env::temp_dir().join(format!("mistle-kept-{}", std::process::id()));
+        let path = dir.join("memory.json");
+        let mut cards = Memories::default();
+        assert!(offer(&mut cards, 23));
+        assert!(cards.keep());
+        cards.save(&path).unwrap();
+        std::fs::write(&path, r#"{"schema":1,"offered":null,"offered_on":0}"#).unwrap();
+        assert!(Memories::recover(&path).unwrap().visible().unwrap().kept);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recovery_preserves_the_daily_limit_and_cannot_resurrect_a_forgotten_card() {
         let dir = std::env::temp_dir().join(format!("mistle-memory-{}", std::process::id()));
         let path = dir.join("memory.json");

@@ -11,26 +11,26 @@ const LIMIT: u64 = 1024 * 1024;
 const SCHEMA: u32 = 1;
 
 pub(super) trait Profile: Serialize + DeserializeOwned + Default {
-    const REQUIRED: &'static str;
+    const REQUIRED: &'static [&'static str];
     /// Restoring an older backup must never undo a deliberate removal.
     const MIRRORED: bool = false;
 }
 
 impl Profile for crate::memory::Memories {
-    const REQUIRED: &'static str = "offered";
+    const REQUIRED: &'static [&'static str] = &["offered", "kept"];
     const MIRRORED: bool = true;
 }
 
 impl Profile for crate::Settings {
-    const REQUIRED: &'static str = "wallpaper_before";
+    const REQUIRED: &'static [&'static str] = &["wallpaper_before"];
 }
 
 impl Profile for crate::objects::Objects {
-    const REQUIRED: &'static str = "screens";
+    const REQUIRED: &'static [&'static str] = &["screens"];
 }
 
 impl Profile for crate::hesper_schedule::Visits {
-    const REQUIRED: &'static str = "day";
+    const REQUIRED: &'static [&'static str] = &["day"];
 }
 
 fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
@@ -51,7 +51,7 @@ fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
                 "Unknown profile version.",
             ));
         }
-        if !fields.contains_key(T::REQUIRED) {
+        if !T::REQUIRED.iter().all(|&key| fields.contains_key(key)) {
             return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
         }
     }
