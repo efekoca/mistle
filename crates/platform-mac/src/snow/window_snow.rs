@@ -1,5 +1,7 @@
-//! How each flake fades in front of application windows, read back from the GPU.
+//! How each flake fades in front of application windows and waits above the screen, read back from
+//! the GPU.
 
+use effects_core::weather::Chosen;
 use effects_core::{DENSITIES, Rect, Window};
 use effects_render::{PARTICLE_BYTES, Snow};
 
@@ -85,4 +87,32 @@ fn flakes_fade_gradually_whatever_windows_and_the_setting_do() {
             }
         }
     }
+}
+
+#[test]
+fn flakes_keep_falling_from_above_when_the_power_goes_during_a_preview() {
+    let stage = Stage::new(600, 400, 1);
+    let mut snow = Snow::new(600.0, 400.0, DENSITIES[1].1, 30.0);
+    stage.draw(snow.step(&[], &[]));
+    let heavy = Chosen {
+        density: 4,
+        preview: true,
+        ..Chosen::DEFAULT
+    };
+    snow.follow(&heavy.at(0.0, 1.0));
+    snow.ease_power_scale(0.5);
+    let mut last: Vec<Flake> = Vec::new();
+    let mut waited = 0;
+    for step in 0..30 {
+        let params = *snow.step(&[], &[]);
+        assert!(params.supply[2] > 0.0, "the preview is still fading in");
+        stage.draw(&params);
+        let now = flakes(&stage, params.count);
+        for (was, is) in last.iter().zip(&now).filter(|(was, _)| was.at[1] < -50.0) {
+            assert_eq!(was.seed, is.seed, "started over at step {step}");
+            waited += 1;
+        }
+        last = now;
+    }
+    assert!(waited > 100, "{waited}");
 }
