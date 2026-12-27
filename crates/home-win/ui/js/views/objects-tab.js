@@ -275,9 +275,9 @@ export class PostcardController {
 
   ensurePreviewRenderer() {
     if (!this.loadedScene) return;
-    const rKey = `${this.loadedKey}:${this.aspect}`;
+    const rKey = `${this.loadedKey}:${this.aspect}:${this.duration}`;
     if (this.previewRendererKey !== rKey || !this.previewRenderer) {
-      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true);
+      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true, this.duration);
       this.previewRendererKey = rKey;
     }
   }

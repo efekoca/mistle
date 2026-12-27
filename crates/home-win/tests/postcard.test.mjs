@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { postcardTreeLayout } from "../ui/js/postcard-render.js";
+import { loadPostcardScene, PostcardRenderer, postcardTreeLayout } from "../ui/js/postcard-render.js";
 
 test("a large tree keeps both outer gifts between the portrait edge and the snowman", () => {
   const spec = {
@@ -15,4 +15,51 @@ test("a large tree keeps both outer gifts between the portrait edge and the snow
   assert.ok(wide.center + 97 * wide.scale <= 677);
   spec.balls = [];
   assert.deepEqual(postcardTreeLayout(spec, true), { scale: wide.scale, center: 640 });
+});
+
+test("both layers of snow loop for every clip length and wind", async () => {
+  const { POSTCARD_CLIP_DURATIONS } = await import("../ui/js/constants.js");
+  globalThis.Image = class { set src(url) { this.onload(); } };
+  const flakes = [];
+  const ctx = new Proxy({
+    arc(x, y, r) { flakes.push([x, y, r, this.globalAlpha]); },
+  }, { get: (obj, key) => obj[key] ?? (() => ctx) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  for (const wind of ["Calm", "Breeze", "Windy", "Blizzard"]) {
+    const scene = await loadPostcardScene({
+      scene: "pine-valley", wind, density: "Very light", balls: [], mode: "natural",
+    });
+    let reference;
+    for (const { id: duration } of POSTCARD_CLIP_DURATIONS) {
+      const renderer = new PostcardRenderer(scene, "landscape", true, duration);
+      function frame(seconds) {
+        flakes.length = 0;
+        renderer.drawAt(ctx, seconds);
+        return flakes.slice().sort((a, b) => a[2] - b[2]);
+      }
+      const first = frame(0);
+      assert.equal(first.length, 90);
+      assert.notDeepEqual(frame(duration / 2), first);
+      const last = frame(duration - 1e-6);
+      for (const [i, [x, y]] of first.entries()) {
+        assert.ok(Math.hypot(x - last[i][0], y - last[i][1]) < 0.001);
+      }
+      assert.deepEqual(frame(duration), first);
+
+      // Track each radius through a full loop, including falls across the wrap.
+      const speed = first.map(() => 0);
+      let previous = first;
+      for (let step = 1; step <= 8; step++) {
+        const next = frame(duration * step / 8);
+        next.forEach(([, y], i) => {
+          speed[i] += ((y - previous[i][1] + 800) % 800) / duration;
+        });
+        previous = next;
+      }
+      if (duration === 6) reference = speed;
+      if (duration > 6) {
+        assert.ok(speed.every((v, i) => Math.abs(v / reference[i] - 1) <= 1 / 3));
+      }
+    }
+  }
 });
