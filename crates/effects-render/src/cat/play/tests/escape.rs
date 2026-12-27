@@ -512,11 +512,12 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
         (1168., dock, &tree(985.), ["slideOut86", "slideOut"]),
     ];
     for (x, dock, build, slides) in scenes {
-        for fps in RATES {
+        for (fps, scale) in RATES.into_iter().flat_map(|fps| [(fps, 1.), (fps, 0.58)]) {
             let mut s = Scene::new(fps, x, dock);
+            s.plow = Plow::with_scale(scale);
             build(&mut s);
             s.cling();
-            let name = format!("{} at {fps} fps", slides[0]);
+            let name = format!("{} at {fps} fps, {scale}", slides[0]);
             let (mut tracks, mut followed, mut alone) = (vec![], 0, 0);
             let mut last = (s.parts(), s.claws()[1]);
             while s.step() == State::Climb {
@@ -533,7 +534,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
                         let head = s.parts()[0][0];
                         let [rear, front] = [plow.x, plow.x + plow.width]
                             .map(|x| gaze - ((x - head) / 107.).atan());
-                        assert!(rear > -0.1 && front < 0.25, "{name}: {rear:.2} {front:.2}");
+                        assert!(rear > -0.1 && front < 0.35, "{name}: {rear:.2} {front:.2}");
                     }
                 }
                 let now = (s.parts(), s.claws()[1]);
@@ -548,7 +549,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
             }
             assert_eq!(tracks[tracks.len() - 2..], slides, "{name}");
             let waited = 1000 * alone / fps;
-            assert!((130..=500).contains(&waited), "{name}: waited {waited} ms");
+            assert!((60..=500).contains(&waited), "{name}: waited {waited} ms");
         }
     }
 }

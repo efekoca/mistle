@@ -79,8 +79,7 @@ const CREEP: f64 = 2.4e-4;
 const EYES: f64 = 18.;
 const NEAR: f64 = 200.;
 const GONE: f64 = 220.;
-/// From the tip of the blade back to the middle of the plow, and how far that is below its head.
-const MIDDLE: f64 = 80.;
+/// How far the middle of the plow is below its head.
 const BELOW_HEAD: f64 = 107.;
 /// The share of a stroke by which its claws have slipped by then, and the most they may slip.
 const SLIP: f64 = 0.5;
@@ -399,7 +398,7 @@ impl Flight {
             .zip(plow.approach())
             .map(|(middle, [tip, speed])| {
                 let pace = speed / 1000. / (NEAR + GONE);
-                [gaze(middle), share(tip - MIDDLE - eyes), pace]
+                [gaze(middle), share(tip - 0.5 * plow.length() - eyes), pace]
             });
         let w = self.watch.get_or_insert_with(|| {
             // How long it stays in sight, if it never gets close enough to pass.

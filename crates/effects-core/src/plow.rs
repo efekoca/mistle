@@ -98,7 +98,7 @@ impl Trip {
 pub struct Plow {
     idle: f64,
     trip: Option<Trip>,
-    tire_behind_tip: f64,
+    scale: f64,
 }
 
 impl Default for Plow {
@@ -108,13 +108,18 @@ impl Default for Plow {
 }
 
 impl Plow {
-    /// The vehicle scales about the blade tip. Locate the tire before clipping its track.
+    /// The vehicle scales about the blade tip.
     pub fn with_scale(scale: f32) -> Self {
         Self {
             idle: 0.,
             trip: None,
-            tire_behind_tip: (TIP + REAR_AXLE) * f64::from(scale),
+            scale: f64::from(scale),
         }
+    }
+
+    /// From the tip of the blade to the tail.
+    pub fn length(&self) -> f64 {
+        (TIP + REAR) * self.scale
     }
 
     pub fn running(&self) -> bool {
@@ -130,14 +135,14 @@ impl Plow {
         let trip = self.trip.as_ref()?;
         let lane = trip.track.lane;
         let tip = trip.tip();
-        let rear = tip - TIP - REAR;
+        let rear = tip - self.length();
         let right = trip.exit_right.unwrap_or(lane.right);
         if tip <= lane.left || rear >= right {
             return None;
         }
         let x0 = rear.max(lane.left);
         let x1 = (tip + f64::from(BLADE_RUNOUT)).min(lane.right);
-        let height = 90.0;
+        let height = 90.0 * self.scale;
         (x1 > x0).then(|| Rect::new(x0, lane.y - height, x1 - x0, height))
     }
 
@@ -170,8 +175,8 @@ impl Plow {
         let [tip, _] = self.approach()?;
         let trip = self.trip.as_ref()?;
         let Lane { left, right, .. } = trip.track.lane;
-        let rear = tip - TIP - REAR;
-        let shows = trip.exit_right.is_none() && rear < right - REMNANT;
+        let rear = tip - self.length();
+        let shows = trip.exit_right.is_none() && rear < right - self.remnant();
         shows.then(|| 0.5 * (tip.clamp(left, right) + rear.clamp(left, right)))
     }
 
@@ -179,8 +184,15 @@ impl Plow {
     pub fn leaves(&self) -> Option<[f64; 2]> {
         self.sight()?;
         let [tip, speed] = self.approach()?;
-        let end = self.trip.as_ref()?.track.lane.right - REMNANT;
-        Some([(end + TIP + REAR - tip) / speed, end + 0.5 * REMNANT])
+        let end = self.trip.as_ref()?.track.lane.right - self.remnant();
+        Some([
+            (end + self.length() - tip) / speed,
+            end + 0.5 * self.remnant(),
+        ])
+    }
+
+    fn remnant(&self) -> f64 {
+        REMNANT * self.scale
     }
 
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
@@ -326,7 +338,7 @@ impl Plow {
                 reduced,
             },
             sweep: contact(0.0, blade_end).filter(|_| !trip.unseen(tip)),
-            tire: contact(self.tire_behind_tip, right),
+            tire: contact((TIP + REAR_AXLE) * self.scale, right),
             on_dock: lane.dock,
         })
     }
@@ -538,12 +550,16 @@ mod tests {
 
     #[test]
     fn an_onlooker_never_sees_it_beyond_the_lane() {
-        for (dock, [left, right]) in [(DOCK, [126., 1386.]), (None, [0., SIZE[0]])] {
-            let mut plow = Plow::default();
+        let lanes = [(DOCK, [126., 1386.]), (None, [0., SIZE[0]])];
+        for (scale, (dock, [left, right])) in
+            [1., 0.58].into_iter().flat_map(|s| lanes.map(|l| (s, l)))
+        {
+            let mut plow = Plow::with_scale(scale);
+            let remnant = REMNANT * f64::from(scale);
             assert_eq!(plow.sight(), None);
             plow.start(SIZE, dock);
             let (mut seen, mut left_at) = (vec![], vec![]);
-            let mut gone = 0.;
+            let (mut gone, mut tail) = (0., 0.);
             while plow.step(0.01, SIZE, dock, false, false).is_some() {
                 let Some(x) = plow.sight() else {
                     assert_eq!(plow.leaves(), None);
@@ -561,9 +577,11 @@ mod tests {
                     assert!((x - middle).abs() < 1e-6);
                 }
                 seen.push(x);
+                tail = plow.approach().unwrap()[0] - 160. * f64::from(scale);
             }
             assert!(seen.is_sorted() && (seen[0] - left).abs() < 1.);
-            assert!((right - seen.last().unwrap() - 0.5 * REMNANT).abs() < 1.);
+            assert!((right - seen.last().unwrap() - 0.5 * remnant).abs() < 1.);
+            assert!((tail - right + remnant).abs() < 2.);
             // It knew all the time when and where that would be.
             for (at, end) in left_at {
                 assert!((at - 0.01 * seen.len() as f64).abs() < 0.011, "{at}");
