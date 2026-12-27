@@ -603,8 +603,22 @@ impl DesktopStore {
         });
     }
 
-    /// Waits for every previously queued write job to finish. No-op if already shut down.
+    fn save_pending(&self) {
+        if self
+            .inner
+            .desktop
+            .lock()
+            .unwrap()
+            .desks
+            .has_unsaved_changes()
+        {
+            self.save_async();
+        }
+    }
+
+    /// Saves the last release and waits for queued writes before answering a sign-out request.
     pub fn flush(&self) {
+        self.save_pending();
         let Some(tx) = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone()) else {
             return;
         };
@@ -616,16 +630,7 @@ impl DesktopStore {
 
     /// Drains queued writes, stops the `"mistle-objects"` thread, and joins it.
     pub fn shutdown(&self) {
-        if self
-            .inner
-            .desktop
-            .lock()
-            .unwrap()
-            .desks
-            .has_unsaved_changes()
-        {
-            self.save_async();
-        }
+        self.save_pending();
         let handle = self.writer.lock().unwrap().take();
         if let Some(WriterHandle { tx, thread }) = handle {
             drop(tx);
@@ -1161,7 +1166,7 @@ mod tests {
 
     #[test]
     fn shutdown_saves_a_box_released_either_side_of_the_last_frame() {
-        for stepped in [true, false] {
+        for (stepped, sign_out) in [(true, false), (false, false), (false, true)] {
             let dir = TempDir::new("last-release");
             let store =
                 DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
@@ -1176,7 +1181,11 @@ mod tests {
                     assert!(desk.step_on_desktop(1. / 30., None, &[]));
                 }
             });
-            store.shutdown();
+            if sign_out {
+                store.flush();
+            } else {
+                store.shutdown();
+            }
             let saved = Objects::load(&dir.path().join("objects.json"));
             assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
         }
