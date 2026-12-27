@@ -512,10 +512,12 @@ async function loadCrystals({ mode, size }) {
   const preset = modes.find((m) => m.id === mode);
   const scale = sizeScales[size];
   const { minDepth, crystalShare, rareHeroShare, crystalSizePt, rareHeroSizePt, crystalAlpha } = preset;
-  const ranges = [...crystalSizePt, ...rareHeroSizePt, ...crystalAlpha];
+  const numbers = [scale, minDepth, crystalShare, rareHeroShare];
+  const ranges = [crystalSizePt, rareHeroSizePt, crystalAlpha];
   if (
-    ranges.length !== 6 ||
-    ![scale, minDepth, crystalShare, rareHeroShare, ...ranges].every(Number.isFinite)
+    ![...numbers, ...ranges.flat()].every(Number.isFinite) ||
+    ranges.some((range) => range.length !== 2) ||
+    Math.min(scale, ...crystalSizePt, ...rareHeroSizePt) <= 0
   ) {
     throw new Error(`The preset of ${mode} snow is incomplete.`);
   }

@@ -66,6 +66,12 @@ test("a snow without its crystals or their preset is never shown as plain dots",
     manifest.presets = { sizeScales, modes: [{ ...rich, [field]: undefined }] };
     await assert.rejects(load("rich", "small"), lost, field);
   }
+  for (const crystalSizePt of [[11], [0, 14], "11"]) {
+    manifest.presets = { sizeScales, modes: [{ ...rich, crystalSizePt, rareHeroSizePt: [16, 20, 24] }] };
+    await assert.rejects(load("rich", "small"), lost, String(crystalSizePt));
+    manifest.presets.modes[0].rareHeroSizePt = rich.rareHeroSizePt;
+    await assert.rejects(load("rich", "small"), lost, String(crystalSizePt));
+  }
   manifest.presets = { sizeScales, modes: [] };
   await assert.rejects(load("rich", "small"), lost);
   manifest.presets = { sizeScales: {}, modes };
