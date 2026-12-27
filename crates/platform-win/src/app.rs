@@ -1888,22 +1888,32 @@ impl StateInputs<'_> {
 #[derive(Default)]
 struct StateUpdates {
     last: Option<(Message, WallpaperTime)>,
+    diverged: bool,
 }
 
 impl StateUpdates {
-    fn snapshot(&mut self, state: State, time: WallpaperTime) -> &Message {
-        &self.last.insert((Message::State(Box::new(state)), time)).0
+    fn matches(&self, state: &State, time: WallpaperTime) -> bool {
+        matches!(
+            &self.last,
+            Some((Message::State(last), last_time))
+                if last.as_ref() == state && *last_time == time
+        )
+    }
+
+    /// If a private reply differs, even a return to the last public state needs a broadcast.
+    fn snapshot(&mut self, state: &State, time: WallpaperTime) {
+        if self.last.is_none() {
+            self.last = Some((Message::State(Box::new(state.clone())), time));
+        } else {
+            self.diverged |= !self.matches(state, time);
+        }
     }
 
     fn changed(&mut self, state: State, time: WallpaperTime) -> Option<&Message> {
-        if matches!(
-            &self.last,
-            Some((Message::State(last), last_time))
-                if **last == state && *last_time == time
-        ) {
+        if !std::mem::take(&mut self.diverged) && self.matches(&state, time) {
             return None;
         }
-        Some(self.snapshot(state, time))
+        Some(&self.last.insert((Message::State(Box::new(state)), time)).0)
     }
 }
 
@@ -2767,17 +2777,31 @@ mod tests {
         assert_eq!(initial.wallpaper_scene, None);
         assert_eq!(initial.applied, None);
         let mut updates = StateUpdates::default();
-        updates.snapshot(initial.clone(), WallpaperTime::Auto);
+        updates.snapshot(&initial, WallpaperTime::Auto);
         assert_eq!(updates.changed(initial.clone(), WallpaperTime::Auto), None);
         let mut next = initial.clone();
         next.launch_at_login = true;
         next.launch_at_login_available = true;
         next.launch_at_login_requires_approval = Some(false);
+        // A second Home refreshes after the change, before the first is told.
+        updates.snapshot(&next, WallpaperTime::Auto);
         assert_eq!(
             updates.changed(next.clone(), WallpaperTime::Auto),
             Some(&Message::State(Box::new(next.clone())))
         );
         assert_eq!(updates.changed(next, WallpaperTime::Auto), None);
+        assert!(
+            updates
+                .changed(initial.clone(), WallpaperTime::Auto)
+                .is_some()
+        );
+        assert_eq!(updates.changed(initial.clone(), WallpaperTime::Auto), None);
+
+        // Home alone sees a third ball before the two frames' notices arrive.
+        let mut private = initial.clone();
+        private.snowman = Some(vec![24., 18., 12.]);
+        updates.snapshot(&private, WallpaperTime::Auto);
+        updates.snapshot(&initial, WallpaperTime::Auto);
         assert!(
             updates
                 .changed(initial.clone(), WallpaperTime::Auto)
@@ -7801,7 +7825,7 @@ mod tests {
         // 2. StateUpdates::changed triggers on WallpaperTime change alone.
         let state = state_inputs(&store).build();
         let mut updates = StateUpdates::default();
-        updates.snapshot(state.clone(), WallpaperTime::Auto);
+        updates.snapshot(&state, WallpaperTime::Auto);
         assert_eq!(updates.changed(state.clone(), WallpaperTime::Auto), None);
         assert!(
             updates
@@ -8392,7 +8416,7 @@ mod tests {
         let mut updates = StateUpdates::default();
         let state = state_inputs(&reopened).build();
         assert_eq!(state.tree_gifts, Some(custom));
-        updates.snapshot(state.clone(), WallpaperTime::Auto);
+        updates.snapshot(&state, WallpaperTime::Auto);
         assert_eq!(updates.changed(state.clone(), WallpaperTime::Auto), None);
         store.set_tree_gifts(hidden).unwrap();
         let next = state_inputs(&store).build();

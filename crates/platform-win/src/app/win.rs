@@ -483,7 +483,7 @@ impl App {
             if restored.is_some() {
                 let mut cached = state.clone();
                 cached.restored_snowballs = None;
-                self.updates.snapshot(cached, time);
+                self.updates.changed(cached, time);
                 server.broadcast(&Message::State(Box::new(state)));
             } else if let Some(update) = self.updates.changed(state, time) {
                 server.broadcast(update);
@@ -495,12 +495,13 @@ impl App {
         self.publish_with_restored(None);
     }
 
-    fn acknowledge(&self, server: &Server, client: Client, command: Command) {
+    fn acknowledge(&mut self, server: &Server, client: Client, command: Command) {
         if let Some(home) = &self.home {
             home.listener
                 .set_wallpaper_time(self.store.wallpaper_time());
         }
         if let Some(mut state) = self.state(server) {
+            self.updates.snapshot(&state, self.store.wallpaper_time());
             state.applied = Some(command);
             server.send(client, &Message::State(Box::new(state)));
         }
@@ -688,7 +689,7 @@ impl App {
             }
         } else if let (Some(home), Some(client), Some(false)) = (&self.home, client, requested) {
             self.acknowledge(
-                home.listener.server(),
+                &home.listener.server().clone(),
                 client,
                 Command::SetLaunchAtLogin { on: false },
             );
@@ -1767,7 +1768,8 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
                     home.listener.set_wallpaper_time(time);
                 }
                 if let Some(state) = app.state(server) {
-                    server.send(client, app.updates.snapshot(state, time));
+                    app.updates.snapshot(&state, time);
+                    server.send(client, &Message::State(Box::new(state)));
                 }
             });
         }
