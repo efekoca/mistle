@@ -288,7 +288,7 @@ mod win {
     use crate::paths::{self, AssetDirs};
     use crate::pipe_client::{PipeClient, PipeEvent, current_user_sid};
     use crate::protocol::{HostToUi, PreviewMode, UiToHost, WallpaperPreviewInfo};
-    use crate::video::{Mp4ExportParams, Mp4Exporter, VideoEvent};
+    use crate::video::{Destination, Mp4ExportParams, Mp4Exporter, VideoEvent};
     use crate::wake::Wake;
     use crate::webview::{self, SharedFrameRing, WebViewCallbacks, WebViewConfig, WebViewHost};
 
@@ -1458,8 +1458,8 @@ mod win {
                         return;
                     }
 
-                    let target_path = match pick_res {
-                        Ok(SaveOutcome::Saved(path)) => path,
+                    let target = match pick_res {
+                        Ok(SaveOutcome::Saved(path)) => Destination::chosen(path),
                         Ok(SaveOutcome::Cancelled) => {
                             self.post_to_ui(&HostToUi::ExportDone {
                                 job_id,
@@ -1491,19 +1491,16 @@ mod win {
                     }
 
                     *self.active_shared_ring.borrow_mut() = None;
-                    *self.active_mp4_target.borrow_mut() = Some((job_id, target_path.clone()));
+                    *self.active_mp4_target.borrow_mut() = Some((job_id, target.path.clone()));
                     let ring = self.webview.borrow().as_ref().and_then(|wv| {
                         wv.create_mp4_shared_ring(job_id, params.frame_byte_len(), 2)
                     });
                     *self.active_shared_ring.borrow_mut() = ring;
 
                     let cb = self.video_callback();
-                    self.video_exporter.borrow_mut().start_with_path(
-                        job_id,
-                        params,
-                        target_path,
-                        cb,
-                    );
+                    self.video_exporter
+                        .borrow_mut()
+                        .start(job_id, params, target, cb);
                 }
                 UiToHost::PushMp4Frame {
                     job_id,

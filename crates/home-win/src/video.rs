@@ -4,6 +4,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::bridge::decode_base64_bounded;
 
@@ -222,6 +223,52 @@ impl Drop for UnfinishedClip {
     }
 }
 
+/// Where a clip goes, and the file the save dialog has asked about replacing there.
+#[derive(Clone, Debug)]
+pub struct Destination {
+    pub path: PathBuf,
+    replaces: Option<Standing>,
+}
+
+type Standing = (u64, Option<SystemTime>);
+
+impl Destination {
+    /// To be made as soon as the save dialog closes: later a file could have arrived unasked.
+    pub fn chosen(path: PathBuf) -> Self {
+        let replaces = Self::standing(&path);
+        Self { path, replaces }
+    }
+
+    fn standing(path: &Path) -> Option<Standing> {
+        let file = fs::metadata(path).ok()?;
+        Some((file.len(), file.modified().ok()))
+    }
+
+    /// Fails with `AlreadyExists` rather than replace a file nobody was asked about.
+    pub fn receive(&self, clip: &Path) -> io::Result<()> {
+        if self.replaces.is_some() && self.replaces == Self::standing(&self.path) {
+            fs::rename(clip, &self.path)
+        } else {
+            move_to_new(clip, &self.path)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::HSTRING;
+    // SAFETY: Both names are NUL-terminated and outlive the call.
+    unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) }
+        .map_err(crate::pipe_client::win32_to_io)
+}
+
+#[cfg(not(windows))]
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
 /// Events emitted by the MP4 exporter back to the UI thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VideoEvent {
@@ -244,6 +291,8 @@ mod job_sync {
     use std::sync::{Condvar, Mutex};
 
     pub(crate) const MAX_IN_FLIGHT_FRAMES: usize = 8;
+    pub(crate) const NAME_TAKEN: &str =
+        "Another file has taken this name meanwhile. Save the clip under another name.";
 
     pub(crate) enum NextWork {
         Frame { frame_index: u32, rgba: Vec<u8> },
@@ -317,6 +366,9 @@ mod job_sync {
                     return Err((true, String::new()));
                 }
                 let Err(err) = rename() else { return Ok(()) };
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Err((false, NAME_TAKEN.into()));
+                }
                 if retries == 0 {
                     return Err((false, format!("Could not save finalized clip: {err}")));
                 }
@@ -458,7 +510,7 @@ mod job_sync {
 #[cfg(windows)]
 mod win {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::sync::{Arc, OnceLock};
     use std::thread;
 
@@ -478,7 +530,7 @@ mod win {
 
     use super::job_sync::{JobShared, NextWork, PushResult};
     use super::{
-        Mp4ExportParams, UnfinishedClip, VideoEvent, decode_rgba_frame, pack_u64_pair,
+        Destination, Mp4ExportParams, UnfinishedClip, VideoEvent, decode_rgba_frame, pack_u64_pair,
         rgba_to_bgra_bottom_up,
     };
 
@@ -536,15 +588,15 @@ mod win {
             self.active.is_some()
         }
 
-        /// Launches the Media Foundation writer thread targeting an already-chosen `.mp4` path.
+        /// Launches the Media Foundation writer thread for an already-chosen `.mp4` file.
         ///
         /// The caller must prompt via `pick_save_path` outside any `RefCell` borrow on
         /// `Mp4Exporter` before calling this method.
-        pub fn start_with_path(
+        pub fn start(
             &mut self,
             job_id: u64,
             params: Mp4ExportParams,
-            target_path: PathBuf,
+            target: Destination,
             on_event: Arc<dyn Fn(VideoEvent) + Send + Sync>,
         ) {
             self.reap_inactive();
@@ -565,7 +617,7 @@ mod win {
             match thread::Builder::new()
                 .name("home-mp4".into())
                 .spawn(move || {
-                    run_encoder_worker(job_id, params, target_path, worker_shared, worker_events);
+                    run_encoder_worker(job_id, params, target, worker_shared, worker_events);
                 }) {
                 Ok(handle) => {
                     self.active = Some(ActiveJob {
@@ -930,14 +982,14 @@ mod win {
     fn run_mf_encode(
         job_id: u64,
         params: Mp4ExportParams,
-        target_path: &Path,
+        target: &Destination,
         shared: &JobShared,
         on_event: &Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) -> Result<(), (bool, String)> {
         let _com = ComGuard::init().map_err(|err| (false, err))?;
         let _mf = MfGuard::init().map_err(|err| (false, err))?;
         // Goes after the writer, which holds the file open.
-        let clip = UnfinishedClip::beside(target_path, job_id).map_err(|err| {
+        let clip = UnfinishedClip::beside(&target.path, job_id).map_err(|err| {
             (
                 false,
                 format!("Could not save a clip in this folder: {err}"),
@@ -1021,7 +1073,7 @@ mod win {
 
         outcome.and_then(|()| {
             shared.save_finalized(
-                || fs::rename(&clip.file, target_path),
+                || target.receive(&clip.file),
                 || thread::sleep(std::time::Duration::from_millis(50)),
             )
         })
@@ -1030,11 +1082,11 @@ mod win {
     fn run_encoder_worker(
         job_id: u64,
         params: Mp4ExportParams,
-        target_path: PathBuf,
+        target: Destination,
         shared: Arc<JobShared>,
         on_event: Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) {
-        let outcome = run_mf_encode(job_id, params, &target_path, &shared, &on_event);
+        let outcome = run_mf_encode(job_id, params, &target, &shared, &on_event);
         // `_mf` (`MFShutdown`) and `_com` (`CoUninitialize`) have already dropped inside
         // `run_mf_encode`, so emitting `Done` happens after full teardown.
         shared.mark_worker_done();
@@ -1157,12 +1209,55 @@ mod tests {
         }
         drop(ours);
         assert!(theirs.file.is_file());
-        fs::rename(&theirs.file, &target).unwrap();
+        Destination::chosen(target.clone())
+            .receive(&theirs.file)
+            .unwrap();
         drop(theirs);
         let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].path(), target);
         assert!(UnfinishedClip::beside(&dir.join("gone").join("a.mp4"), 1).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_clip_replaces_only_the_file_the_save_dialog_asked_about() {
+        use super::job_sync::{JobShared, NAME_TAKEN};
+
+        let dir = std::env::temp_dir().join(format!("mistle-place-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let (clip, target) = (dir.join("clip.mp4"), dir.join("Winter.mp4"));
+        let save = |target: &Destination| {
+            fs::write(&clip, b"clip").unwrap();
+            JobShared::new().save_finalized(
+                || target.receive(&clip),
+                || panic!("waited for a name that is taken"),
+            )
+        };
+        let taken = Err((false, NAME_TAKEN.to_owned()));
+
+        let free = Destination::chosen(target.clone());
+        fs::write(&target, b"arrived meanwhile").unwrap();
+        assert_eq!(save(&free), taken);
+        assert_eq!(fs::read(&target).unwrap(), b"arrived meanwhile");
+
+        let confirmed = Destination::chosen(target.clone());
+        fs::write(&target, b"another one, longer than the first").unwrap();
+        assert_eq!(save(&confirmed), taken);
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"another one, longer than the first"
+        );
+
+        let confirmed = Destination::chosen(target.clone());
+        assert_eq!(save(&confirmed), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"clip");
+        assert!(!clip.exists());
+
+        let confirmed = Destination::chosen(target.clone());
+        fs::remove_file(&target).unwrap();
+        assert_eq!(save(&confirmed), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"clip");
         fs::remove_dir_all(dir).unwrap();
     }
 

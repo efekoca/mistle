@@ -332,6 +332,41 @@ extension PictureTests {
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
+    func testPostcardClipReplacesOnlyTheFileThePanelAskedAbout() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (clip, url) = (folder.appendingPathComponent("clip.mov"), folder.appendingPathComponent("Winter.mov"))
+        func write(_ text: String, to file: URL) throws { try Data(text.utf8).write(to: file) }
+        func saved() throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
+        func refuses(_ target: PostcardDestination) throws {
+            try write("clip", to: clip)
+            XCTAssertThrowsError(try target.receive(clip)) {
+                XCTAssertEqual($0.localizedDescription, PostcardError.nameTaken.localizedDescription)
+            }
+        }
+
+        let free = PostcardDestination(chosen: url)
+        try write("arrived meanwhile", to: url)
+        try refuses(free)
+        XCTAssertEqual(try saved(), "arrived meanwhile")
+
+        var confirmed = PostcardDestination(chosen: url)
+        try write("another one, longer than the first", to: url)
+        try refuses(confirmed)
+        XCTAssertEqual(try saved(), "another one, longer than the first")
+
+        confirmed = PostcardDestination(chosen: url)
+        try confirmed.receive(clip)
+        XCTAssertEqual(try saved(), "clip")
+
+        confirmed = PostcardDestination(chosen: url)
+        try FileManager.default.removeItem(at: url)
+        try write("clip", to: clip)
+        try confirmed.receive(clip)
+        XCTAssertEqual(try saved(), "clip")
+    }
+
     func testPostcardSection() async throws {
         let state = postcardState
         let scene = try await loadCard(state, time: Postcard.light(at: Date()))

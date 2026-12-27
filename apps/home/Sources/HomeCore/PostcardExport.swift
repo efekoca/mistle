@@ -2,6 +2,39 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Where a clip goes, and the file the save panel has asked about replacing there.
+struct PostcardDestination: Sendable {
+    private struct Standing: Equatable {
+        let size: Int?
+        let changed: Date?
+
+        init?(at url: URL) {
+            guard let file = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+            size = file[.size] as? Int
+            changed = file[.modificationDate] as? Date
+        }
+    }
+
+    let url: URL
+    private let replaces: Standing?
+
+    /// To be made as soon as the panel closes: later a file could have arrived unasked.
+    init(chosen url: URL) {
+        self.url = url
+        replaces = Standing(at: url)
+    }
+
+    func receive(_ clip: URL) throws {
+        let files = FileManager.default
+        if let replaces, Standing(at: url) == replaces {
+            _ = try files.replaceItemAt(url, withItemAt: clip)
+        } else {
+            do { try files.moveItem(at: clip, to: url) }
+            catch CocoaError.fileWriteFileExists { throw PostcardError.nameTaken }
+        }
+    }
+}
+
 struct PostcardExport: Sendable {
     let scene: PostcardScene
     let aspect: PostcardAspect
@@ -26,6 +59,7 @@ struct PostcardExport: Sendable {
     #endif
     func clip(to url: URL, progress: @Sendable (Double) async -> Void = { _ in }) async throws {
         try Task.checkCancellation()
+        let target = PostcardDestination(chosen: url)
         let renderer = try PostcardRenderer(scene, aspect: aspect)
         // A cancelled or failed encode must also leave a previously saved file intact.
         let files = FileManager.default
@@ -73,11 +107,7 @@ struct PostcardExport: Sendable {
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? PostcardError.encoding }
         try Task.checkCancellation()
-        if files.fileExists(atPath: url.path) {
-            _ = try files.replaceItemAt(url, withItemAt: movie)
-        } else {
-            try files.moveItem(at: movie, to: url)
-        }
+        try target.receive(movie)
         await progress(1)
     }
 }
