@@ -58,7 +58,7 @@ use super::{
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
-    WALLPAPER_OPENING, advance_wallpaper_with, align_wallpaper_ownership,
+    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, advance_wallpaper_with, align_wallpaper_ownership,
     apply_wallpaper_command_with, build_motion_state, build_panel_model, clamp_timer_ms,
     classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors, effective_taskbars,
     evaluate_pause, format_power_setup, format_screen_setup, format_snow_setup,
@@ -692,11 +692,13 @@ impl App {
         }
     }
 
-    fn finish_wallpaper_timer(&self, result: Result<Option<u32>, String>, what: &str) {
+    fn finish_wallpaper_timer(&self, result: Result<Option<u32>, String>, what: &str, read: bool) {
         if let Err(err) = &result {
             eprintln!("{what}: {err}");
         }
-        let ms = resolve_wallpaper_timer(&result, self.store.settings.wallpaper);
+        let settings = &self.store.settings;
+        let wanted = settings.wallpaper || !settings.wallpaper_before.0.is_empty();
+        let ms = resolve_wallpaper_timer(&result, wanted, read);
         self.set_timer(TIMER_WALLPAPER_CHANGE, ms);
     }
 
@@ -1304,18 +1306,14 @@ impl App {
         if let Some(ambient) = self.ambient.take() {
             ambient.shutdown();
         }
+        // Explorer may have come up only after the last try to reach it.
+        let owed = !self.wallpaper_in_flight && !self.store.settings.wallpaper_before.0.is_empty();
+        let late = || (owed && exit.restores_wallpaper()).then(open_wallpaper_manager);
         // Release `IDesktopWallpaper` before `_com` drops, even when nothing is restored.
-        if let Some(mut manager) = self.wallpaper.take() {
+        if let Some(mut manager) = self.wallpaper.take().or_else(|| late().flatten()) {
             let targets = MonitorTarget::from_resolved(&self.resolved_monitors);
             if let Err(err) = self.store.run_wallpaper(|settings, persist| {
-                restore_wallpaper_on_exit_with(
-                    exit,
-                    &mut manager,
-                    settings,
-                    &targets,
-                    wallpaper::is_restorable_file,
-                    persist,
-                )
+                restore_wallpaper_on_exit_with(exit, &mut manager, settings, &targets, persist)
             }) {
                 eprintln!("Wallpaper restore on quit failed: {err}");
             }
@@ -1599,14 +1597,14 @@ fn checkout_wallpaper() -> WallpaperCheckout {
     }
 }
 
-/// Where the moving light finds its picture.
-fn query_job_ownership(job: &WallpaperJob) -> Vec<(String, bool)> {
-    let owned = if job.settings.wallpaper {
+/// Where the moving light finds its picture, and whether Windows said so for every monitor.
+fn query_job_ownership(job: &WallpaperJob) -> (Vec<(String, bool)>, bool) {
+    let (owned, read) = if job.settings.wallpaper {
         job.manager.shows_scene(&job.targets, job.settings.scene())
     } else {
-        vec![false; job.targets.len()]
+        (vec![false; job.targets.len()], true)
     };
-    pair_wallpaper_ownership(&job.targets, &owned)
+    (pair_wallpaper_ownership(&job.targets, &owned), read)
 }
 
 fn persist_wallpaper_from_checkout(snapshot: &Settings) -> Result<(), String> {
@@ -1627,7 +1625,7 @@ fn persist_wallpaper_from_checkout(snapshot: &Settings) -> Result<(), String> {
 
 fn return_wallpaper(
     manager: WinManager,
-    ownership: Option<Vec<(String, bool)>>,
+    (updates, read): (Vec<(String, bool)>, bool),
     timer_result: Option<(Result<Option<u32>, String>, &str)>,
     ack: Option<(&Server, Client, Command)>,
 ) {
@@ -1641,11 +1639,11 @@ fn return_wallpaper(
         };
         app.wallpaper = Some(manager);
         app.wallpaper_in_flight = false;
-        if let Some(updates) = ownership {
-            app.apply_wallpaper_ownership(&updates);
-        }
-        if let Some((result, what)) = timer_result {
-            app.finish_wallpaper_timer(result, what);
+        app.apply_wallpaper_ownership(&updates);
+        match timer_result {
+            Some((result, what)) => app.finish_wallpaper_timer(result, what, read),
+            None if !read => app.set_timer(TIMER_WALLPAPER_CHANGE, Some(WALLPAPER_RETRY_MS)),
+            None => {}
         }
         if let Some((server, client, command)) = ack {
             app.acknowledge(server, client, command);
@@ -1677,16 +1675,11 @@ fn sync_wallpaper() {
         &job.targets,
         wallpaper::local_time_now(),
         job.wallpaper_time,
-        wallpaper::is_restorable_file,
         persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
-    return_wallpaper(
-        job.manager,
-        Some(ownership),
-        Some((result, "Wallpaper sync failed")),
-        None,
-    );
+    let result = Some((result, "Wallpaper sync failed"));
+    return_wallpaper(job.manager, ownership, result, None);
 }
 
 fn advance_wallpaper_due() {
@@ -1707,12 +1700,8 @@ fn advance_wallpaper_due() {
         persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
-    return_wallpaper(
-        job.manager,
-        Some(ownership),
-        Some((result, "Wallpaper scheduled update failed")),
-        None,
-    );
+    let result = Some((result, "Wallpaper scheduled update failed"));
+    return_wallpaper(job.manager, ownership, result, None);
 }
 
 fn refresh_wallpaper_ownership() {
@@ -1725,7 +1714,7 @@ fn refresh_wallpaper_ownership() {
         WallpaperCheckout::Unavailable => return,
     };
     let ownership = query_job_ownership(&job);
-    return_wallpaper(job.manager, Some(ownership), None, None);
+    return_wallpaper(job.manager, ownership, None, None);
 }
 
 fn apply_wallpaper_command_external(
@@ -1749,17 +1738,18 @@ fn apply_wallpaper_command_external(
         &job.targets,
         wallpaper::local_time_now(),
         job.wallpaper_time,
-        wallpaper::is_restorable_file,
         persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
     match result {
         Ok(ms) => {
-            return_wallpaper(job.manager, Some(ownership), Some((Ok(ms), "")), ack);
+            return_wallpaper(job.manager, ownership, Some((Ok(ms), "")), ack);
             Ok(())
         }
         Err(err) => {
-            return_wallpaper(job.manager, Some(ownership), None, None);
+            // What the failed change left behind is still to be put right.
+            let retry = (job.manager.retry_sync).then_some((Ok(Some(WALLPAPER_RETRY_MS)), ""));
+            return_wallpaper(job.manager, ownership, retry, None);
             Err(err)
         }
     }

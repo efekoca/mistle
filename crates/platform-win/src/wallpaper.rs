@@ -6,7 +6,7 @@ mod watch;
 #[cfg(windows)]
 mod win;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -298,20 +298,15 @@ fn same_folder_of_other_version(a: &str, b: &str) -> bool {
 /// Windows rewrites its own copy of a picture with every change, so nobody picks that file.
 fn is_windows_copy(wallpaper_path: &str) -> bool {
     let path = norm_win_path(wallpaper_path);
-    path.contains(r"\themes\transcoded") || path.contains(r"\themes\cachedfiles\")
+    let Some((_, file)) = path.rsplit_once(r"\microsoft\windows\themes\") else {
+        return false;
+    };
+    file.starts_with(r"cachedfiles\") || (file.starts_with("transcoded") && !file.contains('\\'))
 }
 
 fn path_to_win_string(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     (!text.is_empty() && !text.contains('\0')).then(|| clean_win_path(text))
-}
-
-/// True when `path` can be passed back to `SetWallpaper`: empty (solid colour) or a non-empty file.
-pub fn is_restorable_file(path: &str) -> bool {
-    path.is_empty()
-        || Path::new(path)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 #[derive(Clone, Debug)]
@@ -585,17 +580,36 @@ pub(crate) fn match_monitors(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RestoreOutcome {
     pub restored_keys: Vec<String>,
+    /// Monitors that are not connected.
     pub deferred_keys: Vec<String>,
+    /// Monitors whose picture Windows did not name.
+    pub unread_keys: Vec<String>,
     pub untouched_keys: Vec<String>,
     pub missing_originals: Vec<String>,
     pub failed_keys: Vec<String>,
 }
 
+impl RestoreOutcome {
+    /// Whether another try may bring more pictures back.
+    pub fn wants_retry(&self) -> bool {
+        !self.unread_keys.is_empty() || !self.failed_keys.is_empty()
+    }
+}
+
 pub trait Backend {
     fn monitors(&self) -> Result<Vec<DesktopMonitor>, String>;
     fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String>;
+    /// Leaves the solid colour on every monitor. Windows has none for a single one, where it puts
+    /// up a picture of its own.
+    fn show_no_picture(&self) -> Result<(), String>;
     fn position(&self) -> Result<u32, String>;
     fn set_position(&self, position: u32) -> Result<(), String>;
+
+    /// Whether `path` can be put up again: a solid colour, or a picture whose file is still there.
+    fn can_show(&self, path: &str) -> bool {
+        let there = |m: Metadata| m.is_file() && m.len() > 0;
+        path.is_empty() || Path::new(path).metadata().is_ok_and(there)
+    }
 }
 
 struct Matches {
@@ -638,6 +652,14 @@ impl Matches {
     }
 }
 
+/// What to know about a picture of someone else's before ours covers it.
+#[derive(Clone, Copy)]
+struct Capture<'a> {
+    by_hand: &'a Previous,
+    /// Where Mistle itself brought the original back, which has covered it before.
+    put_back: &'a [String],
+}
+
 struct Write {
     key: String,
     monitor_id: String,
@@ -675,14 +697,15 @@ impl<B: Backend> Manager<B> {
     /// Unmatched monitors, duplicate keys, missing wallpaper readings, and backend errors return
     /// `false` rather than panicking.
     pub fn active_ownership(&self, targets: &[MonitorTarget]) -> Vec<bool> {
-        self.check_shown(targets, |_, _| true)
+        self.check_shown(targets, |_, _| true).0
     }
 
-    /// Where `scene` is up the way Mistle places it. On any other picture or fit the moving light
-    /// would fall beside its source.
-    pub fn shows_scene(&self, targets: &[MonitorTarget], scene: &str) -> Vec<bool> {
-        if targets.is_empty() || self.current_position() != Some(DWPOS_FILL_VAL) {
-            return vec![false; targets.len()];
+    /// Where `scene` is up the way Mistle places it, and whether Windows said so for every monitor.
+    /// On any other picture or fit the moving light would fall beside its source.
+    pub fn shows_scene(&self, targets: &[MonitorTarget], scene: &str) -> (Vec<bool>, bool) {
+        let fit = self.current_position();
+        if targets.is_empty() || fit != Some(DWPOS_FILL_VAL) {
+            return (vec![false; targets.len()], fit.is_some());
         }
         self.check_shown(targets, |target, path| {
             let size = |side: i32| u32::try_from(side).unwrap_or_default();
@@ -691,21 +714,22 @@ impl<B: Backend> Manager<B> {
         })
     }
 
-    /// Whether each monitor shows a picture of ours that passes `check`.
+    /// Whether each monitor shows a picture of ours that passes `check`, and whether Windows named
+    /// the picture of every one.
     fn check_shown(
         &self,
         targets: &[MonitorTarget],
         check: impl Fn(&MonitorTarget, &str) -> bool,
-    ) -> Vec<bool> {
+    ) -> (Vec<bool>, bool) {
         let mut owned = vec![false; targets.len()];
         if targets.is_empty() {
-            return owned;
+            return (owned, true);
         }
         let m = match self.query_matches(targets) {
             Ok(matches) => matches,
             Err(err) => {
                 eprintln!("Wallpaper ownership query failed: {err}");
-                return owned;
+                return (owned, false);
             }
         };
         for &(ti, di) in &m.pairs {
@@ -713,7 +737,8 @@ impl<B: Backend> Manager<B> {
                 owned[ti] = is_our_wallpaper(current, &m.folder) && check(&targets[ti], current);
             }
         }
-        owned
+        let read = m.unread(targets).next().is_none();
+        (owned, read)
     }
 
     fn query_matches(&self, monitors: &[MonitorTarget]) -> Result<Matches, String> {
@@ -736,7 +761,7 @@ impl<B: Backend> Manager<B> {
         scene: &str,
         now: TimeOfDay,
         mode: WallpaperTime,
-        enable_previous: Option<&Previous>,
+        capture: Option<Capture<'_>>,
     ) -> Result<(Vec<Write>, Option<NextChange>), String> {
         let mut writes = Vec::new();
         let mut changes = Vec::new();
@@ -760,12 +785,18 @@ impl<B: Backend> Manager<B> {
                 continue;
             };
             let ours = is_our_wallpaper(current, &m.folder);
-            readable |= ours || enable_previous.is_some();
-            let remember = match (ours, enable_previous) {
+            readable |= ours || capture.is_some();
+            let remember = match (ours, capture) {
                 (true, _) => None,
                 (false, None) => continue,
                 // Pending backup on a non-Mistle picture belongs to a manual change or other desktop.
-                (false, Some(prev)) if prev.get(&target.key).is_some() => continue,
+                (false, Some(c)) if c.by_hand.get(&target.key).is_some() => continue,
+                // Windows goes on showing a picture whose file is gone, until another covers it.
+                (false, Some(c))
+                    if !c.put_back.contains(&target.key) && !self.backend.can_show(current) =>
+                {
+                    continue;
+                }
                 (false, Some(_)) => Some(current.to_owned()),
             };
 
@@ -799,13 +830,35 @@ impl<B: Backend> Manager<B> {
         Ok((writes, earliest_change(changes)))
     }
 
-    /// The picture that came up on a monitor after `known` was read there. A slow change of
-    /// another monitor leaves time for one.
-    fn newer_pick(&self, monitor_id: &str, folder: &str, known: &str) -> Option<String> {
-        let monitors = self.backend.monitors().ok()?;
-        let now = (monitors.into_iter().find(|m| m.id == monitor_id)?).wallpaper?;
-        let same = now.is_empty() || norm_win_path(&now) == norm_win_path(known);
-        (!same && !is_our_wallpaper(&now, folder) && !is_windows_copy(&now)).then_some(now)
+    fn shown_on(&self, monitor_id: &str) -> Result<String, String> {
+        let monitors = self.backend.monitors()?;
+        (monitors.into_iter().find(|m| m.id == monitor_id))
+            .and_then(|m| m.wallpaper)
+            .ok_or_else(|| "Windows did not name the picture to change.".to_owned())
+    }
+
+    /// What came up on a monitor after `known` was read there. A slow change of another monitor
+    /// leaves time for it.
+    fn newer_pick(
+        &self,
+        monitor_id: &str,
+        folder: &str,
+        known: &str,
+    ) -> Result<Option<String>, String> {
+        let now = self.shown_on(monitor_id)?;
+        // The first picture after a solid colour brings one of Windows' own to every other monitor.
+        let same = known.is_empty() || norm_win_path(&now) == norm_win_path(known);
+        Ok((!same && !is_our_wallpaper(&now, folder) && !is_windows_copy(&now)).then_some(now))
+    }
+
+    /// Brings a picture back. A solid colour returns on the whole desktop, unless that would take
+    /// down one chosen by hand.
+    fn put_back(&self, monitor_id: &str, picture: &str, by_hand: bool) -> Result<(), String> {
+        if picture.is_empty() && !by_hand {
+            self.backend.show_no_picture()
+        } else {
+            self.backend.set_wallpaper(monitor_id, picture)
+        }
     }
 
     /// Puts up a planned picture and returns the one it replaced. A newer pick stays where ours
@@ -817,9 +870,9 @@ impl<B: Backend> Manager<B> {
         previous: &mut Previous,
         persist: impl FnMut(&Previous) -> Result<(), String>,
     ) -> Result<Option<String>, String> {
-        let pick = self.newer_pick(&w.monitor_id, folder, &w.previous);
+        let pick = self.newer_pick(&w.monitor_id, folder, &w.previous)?;
         if let Some(pick) = &pick {
-            if w.remember.is_none() {
+            if w.remember.is_none() || !self.backend.can_show(pick) {
                 return Ok(None);
             }
             let mut next = previous.clone();
@@ -916,16 +969,11 @@ impl<B: Backend> Manager<B> {
         )
     }
 
-    /// Whether every picture that ours would cover can be put up again. Windows goes on showing one
-    /// whose file is gone, until another takes its place.
-    pub fn can_bring_back(
-        &self,
-        monitors: &[MonitorTarget],
-        is_restorable: impl Fn(&str) -> bool,
-    ) -> Result<bool, String> {
+    /// Whether every picture that ours would cover can be put up again.
+    pub fn can_bring_back(&self, monitors: &[MonitorTarget]) -> Result<bool, String> {
         let m = self.query_matches(monitors)?;
         let mut shown = (m.pairs.iter()).filter_map(|&(_, di)| m.desktop[di].wallpaper.as_deref());
-        Ok(shown.all(|path| is_our_wallpaper(path, &m.folder) || is_restorable(path)))
+        Ok(shown.all(|path| is_our_wallpaper(path, &m.folder) || self.backend.can_show(path)))
     }
 
     /// The final settings write must succeed while the old pictures can still be rolled back.
@@ -959,8 +1007,11 @@ impl<B: Backend> Manager<B> {
         by_hand
             .0
             .retain(|(key, _)| !turning_on && !put_back.contains(key));
-        let (writes, next_due) =
-            self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand))?;
+        let capture = Capture {
+            by_hand: &by_hand,
+            put_back: &put_back,
+        };
+        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(capture))?;
         for w in &writes {
             if let Some(orig) = &w.remember {
                 checkpoint.push(&w.key, orig);
@@ -998,19 +1049,19 @@ impl<B: Backend> Manager<B> {
         if let Some(err) = first_err {
             let mut failed_rollback = Vec::new();
             for (w, replaced) in applied.iter().rev() {
-                if self
-                    .newer_pick(&w.monitor_id, &m.folder, replaced)
-                    .is_some()
-                {
-                    continue;
-                }
-                if let Err(rb_err) = self.backend.set_wallpaper(&w.monitor_id, replaced) {
+                let undone = match self.newer_pick(&w.monitor_id, &m.folder, replaced) {
+                    Ok(Some(_)) => Ok(()),
+                    Ok(None) => self.put_back(&w.monitor_id, replaced, false),
+                    Err(err) => Err(err),
+                };
+                if let Err(rb_err) = undone {
                     eprintln!("IDesktopWallpaper rollback failed for {}: {rb_err}", w.key);
                     failed_rollback.push(w.key.as_str());
                 }
             }
             if !failed_rollback.is_empty() {
                 self.fill(previous);
+                self.retry_sync = true;
             }
             let mut rollback = previous.clone();
             for w in &writes {
@@ -1067,13 +1118,12 @@ impl<B: Backend> Manager<B> {
             .then(|| "Could not read a scheduled wallpaper.".to_owned());
         let mut changed = false;
         for w in &writes {
-            if self
-                .newer_pick(&w.monitor_id, &m.folder, &w.previous)
-                .is_some()
-            {
-                continue;
-            }
-            match self.backend.set_wallpaper(&w.monitor_id, &w.target) {
+            let put_up = match self.newer_pick(&w.monitor_id, &m.folder, &w.previous) {
+                Ok(Some(_)) => continue,
+                Ok(None) => self.backend.set_wallpaper(&w.monitor_id, &w.target),
+                Err(err) => Err(err),
+            };
+            match put_up {
                 Ok(()) => changed = true,
                 Err(err) => failure = Some(err),
             }
@@ -1085,11 +1135,10 @@ impl<B: Backend> Manager<B> {
     }
 
     /// Restores recorded originals for connected monitors still showing our wallpaper.
-    pub fn restore_with_check(
+    pub fn restore(
         &mut self,
         monitors: &[MonitorTarget],
         previous: &mut Previous,
-        is_restorable: impl Fn(&str) -> bool,
         persist: impl FnMut(&Previous) -> Result<(), String>,
     ) -> Result<RestoreOutcome, String> {
         if previous.0.is_empty() {
@@ -1099,7 +1148,16 @@ impl<B: Backend> Manager<B> {
 
         let mut outcome = RestoreOutcome::default();
         let (mut pending, _) = m.pending(monitors, previous);
-        for key in previous.keys() {
+        let theirs = |now: &str| !is_our_wallpaper(now, &m.folder) && !is_windows_copy(now);
+        let mut shown = m
+            .pairs
+            .iter()
+            .filter_map(|&(_, di)| m.desktop[di].wallpaper.as_deref());
+        let mut by_hand = shown.any(|now| !now.is_empty() && theirs(now));
+        // A solid colour takes every picture down, so it comes last.
+        let mut keys = previous.keys();
+        keys.sort_by_key(|key| previous.get(key).is_some_and(str::is_empty));
+        for key in keys {
             let Some(original) = previous.get(&key) else {
                 continue;
             };
@@ -1107,22 +1165,27 @@ impl<B: Backend> Manager<B> {
                 outcome.deferred_keys.push(key);
                 continue;
             };
-            let Some(current) = m.desktop[di].wallpaper.as_deref() else {
-                outcome.deferred_keys.push(key);
+            let id = &m.desktop[di].id;
+            let Ok(now) = self.shown_on(id) else {
+                outcome.unread_keys.push(key);
                 continue;
             };
-            let id = &m.desktop[di].id;
-            if !is_our_wallpaper(current, &m.folder)
-                || self.newer_pick(id, &m.folder, current).is_some()
-            {
+            // It came back with the first monitor.
+            if now.is_empty() && original.is_empty() {
+                pending.take(&key);
+                outcome.restored_keys.push(key);
+                continue;
+            }
+            if theirs(&now) {
+                by_hand |= !now.is_empty();
                 outcome.untouched_keys.push(key);
                 continue;
             }
-            if !is_restorable(original) {
+            if !self.backend.can_show(original) {
                 outcome.missing_originals.push(key);
                 continue;
             }
-            match self.backend.set_wallpaper(id, original) {
+            match self.put_back(id, original, by_hand) {
                 Ok(()) => {
                     pending.take(&key);
                     outcome.restored_keys.push(key);
@@ -1159,12 +1222,138 @@ pub(crate) use win::ComApartment;
 pub use win::{DesktopWallpaperBackend, WinManager, local_time_now};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod mock {
     use std::cell::RefCell;
+
+    use super::*;
+
+    /// What Windows puts on a monitor that is left without a picture.
+    pub const WINDOWS_OWN: &str = r"C:\Windows\img0.jpg";
+
+    pub struct MockBackend {
+        pub desktop: RefCell<Vec<DesktopMonitor>>,
+        pub position: RefCell<u32>,
+        pub fail_rules: RefCell<Vec<(String, Option<String>)>>,
+        pub writes: RefCell<Vec<(String, String)>>,
+        pub positions_set: RefCell<Vec<u32>>,
+        pub picks: RefCell<Vec<(String, String, Option<String>)>>,
+        /// Pictures whose file is no longer there.
+        pub gone: RefCell<Vec<String>>,
+    }
+
+    impl MockBackend {
+        pub fn new(monitors: Vec<DesktopMonitor>, position: u32) -> Self {
+            Self {
+                desktop: RefCell::new(monitors),
+                position: RefCell::new(position),
+                fail_rules: RefCell::new(Vec::new()),
+                writes: RefCell::new(Vec::new()),
+                positions_set: RefCell::new(Vec::new()),
+                picks: RefCell::new(Vec::new()),
+                gone: RefCell::new(Vec::new()),
+            }
+        }
+
+        pub fn show(&self, id: &str, path: &str) {
+            self.name(id, Some(path));
+        }
+
+        fn name(&self, id: &str, path: Option<&str>) {
+            let mut desktop = self.desktop.borrow_mut();
+            for m in desktop.iter_mut().filter(|m| m.id == id) {
+                m.wallpaper = path.map(str::to_owned);
+            }
+        }
+
+        /// While Windows changes `during`, `path` comes up on `id`, or it no longer names one.
+        pub fn pick(&self, during: &str, id: &str, path: Option<&str>) {
+            let pick = (during.to_owned(), id.to_owned(), path.map(str::to_owned));
+            self.picks.borrow_mut().push(pick);
+        }
+
+        pub fn wp(&self, id: &str) -> Option<String> {
+            self.desktop
+                .borrow()
+                .iter()
+                .find(|m| m.id == id)
+                .and_then(|m| m.wallpaper.clone())
+        }
+
+        pub fn fail(&self, id: &str, path: Option<&str>) {
+            self.fail_rules
+                .borrow_mut()
+                .push((id.to_owned(), path.map(str::to_owned)));
+        }
+    }
+
+    impl Backend for MockBackend {
+        fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
+            Ok(self.desktop.borrow().clone())
+        }
+
+        fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
+            self.writes
+                .borrow_mut()
+                .push((monitor_id.to_owned(), path.to_owned()));
+            self.picks.borrow_mut().retain(|(during, id, path)| {
+                let now = during == monitor_id;
+                if now {
+                    self.name(id, path.as_deref());
+                }
+                !now
+            });
+            if self
+                .fail_rules
+                .borrow()
+                .iter()
+                .any(|(id, p)| id == monitor_id && p.as_deref().is_none_or(|want| want == path))
+            {
+                return Err(format!("mock failure on {monitor_id}"));
+            }
+            let shown = if path.is_empty() { WINDOWS_OWN } else { path };
+            self.show(monitor_id, shown);
+            Ok(())
+        }
+
+        fn show_no_picture(&self) -> Result<(), String> {
+            self.writes.borrow_mut().push(Default::default());
+            for m in self.desktop.borrow_mut().iter_mut() {
+                m.wallpaper = Some(String::new());
+            }
+            Ok(())
+        }
+
+        fn position(&self) -> Result<u32, String> {
+            Ok(*self.position.borrow())
+        }
+
+        fn set_position(&self, position: u32) -> Result<(), String> {
+            *self.position.borrow_mut() = position;
+            self.positions_set.borrow_mut().push(position);
+            Ok(())
+        }
+
+        fn can_show(&self, path: &str) -> bool {
+            !self.gone.borrow().iter().any(|gone| gone == path)
+        }
+    }
+
+    pub fn desk(id: &str, r: Option<PixelRect>, wp: Option<&str>) -> DesktopMonitor {
+        DesktopMonitor {
+            id: id.into(),
+            rect: r,
+            wallpaper: wp.map(str::to_owned),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
     use std::time::Duration;
 
     use effects_core::Settings;
 
+    use super::mock::{MockBackend, WINDOWS_OWN, desk};
     use super::*;
 
     struct TempDir(PathBuf);
@@ -1185,105 +1374,8 @@ mod tests {
         }
     }
 
-    struct MockBackend {
-        desktop: RefCell<Vec<DesktopMonitor>>,
-        position: RefCell<u32>,
-        fail_rules: RefCell<Vec<(String, Option<String>)>>,
-        writes: RefCell<Vec<(String, String)>>,
-        positions_set: RefCell<Vec<u32>>,
-        picks: RefCell<Vec<[String; 3]>>,
-    }
-
-    impl MockBackend {
-        fn new(monitors: Vec<DesktopMonitor>, position: u32) -> Self {
-            Self {
-                desktop: RefCell::new(monitors),
-                position: RefCell::new(position),
-                fail_rules: RefCell::new(Vec::new()),
-                writes: RefCell::new(Vec::new()),
-                positions_set: RefCell::new(Vec::new()),
-                picks: RefCell::new(Vec::new()),
-            }
-        }
-
-        fn show(&self, id: &str, path: &str) {
-            let mut desktop = self.desktop.borrow_mut();
-            for m in desktop.iter_mut().filter(|m| m.id == id) {
-                m.wallpaper = Some(path.to_owned());
-            }
-        }
-
-        /// While Windows changes `during`, `path` comes up on `id`.
-        fn pick(&self, during: &str, id: &str, path: &str) {
-            self.picks
-                .borrow_mut()
-                .push([during, id, path].map(str::to_owned));
-        }
-
-        fn wp(&self, id: &str) -> Option<String> {
-            self.desktop
-                .borrow()
-                .iter()
-                .find(|m| m.id == id)
-                .and_then(|m| m.wallpaper.clone())
-        }
-
-        fn fail(&self, id: &str, path: Option<&str>) {
-            self.fail_rules
-                .borrow_mut()
-                .push((id.to_owned(), path.map(str::to_owned)));
-        }
-    }
-
-    impl Backend for MockBackend {
-        fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-            Ok(self.desktop.borrow().clone())
-        }
-
-        fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-            self.writes
-                .borrow_mut()
-                .push((monitor_id.to_owned(), path.to_owned()));
-            self.picks.borrow_mut().retain(|[during, id, path]| {
-                let now = during == monitor_id;
-                if now {
-                    self.show(id, path);
-                }
-                !now
-            });
-            if self
-                .fail_rules
-                .borrow()
-                .iter()
-                .any(|(id, p)| id == monitor_id && p.as_deref().is_none_or(|want| want == path))
-            {
-                return Err(format!("mock failure on {monitor_id}"));
-            }
-            self.show(monitor_id, path);
-            Ok(())
-        }
-
-        fn position(&self) -> Result<u32, String> {
-            Ok(*self.position.borrow())
-        }
-
-        fn set_position(&self, position: u32) -> Result<(), String> {
-            *self.position.borrow_mut() = position;
-            self.positions_set.borrow_mut().push(position);
-            Ok(())
-        }
-    }
-
     fn rect(x: i32, w: i32, h: i32) -> PixelRect {
         PixelRect::from_xywh(x, 0, w, h)
-    }
-
-    fn desk(id: &str, r: Option<PixelRect>, wp: Option<&str>) -> DesktopMonitor {
-        DesktopMonitor {
-            id: id.into(),
-            rect: r,
-            wallpaper: wp.map(str::to_owned),
-        }
     }
 
     fn hm(h: u8, m: u8) -> TimeOfDay {
@@ -1426,8 +1518,7 @@ mod tests {
         assert!(is_our_wallpaper(&shown, new.to_str().unwrap()));
         assert!(shown.contains("1.0.1.0"));
 
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(mgr.backend().wp("mon-main").unwrap(), r"C:\lake.jpg");
         assert!(prev.0.is_empty());
     }
@@ -1631,9 +1722,7 @@ mod tests {
         let wide_pic = mgr.backend().wp("mon-wide").unwrap();
         let main_pic = mgr.backend().wp("mon-main").unwrap();
         *mgr.backend().desktop.borrow_mut() = vec![desk("mon-main", Some(main_r), Some(&main_pic))];
-        let out = mgr
-            .restore_with_check(&targets[..1], &mut prev, |_| true, save)
-            .unwrap();
+        let out = mgr.restore(&targets[..1], &mut prev, save).unwrap();
         assert_eq!(*mgr.backend().position.borrow(), 3);
         assert_eq!(out.restored_keys, ["main"]);
         assert_eq!(out.deferred_keys, ["wide"]);
@@ -1653,9 +1742,7 @@ mod tests {
             desk("mon-main", Some(main_r), Some(r"C:\lake.jpg")),
             desk("mon-wide", Some(wide_r), Some(&wide_pic)),
         ];
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, save)
-            .unwrap();
+        let out = mgr.restore(&targets, &mut prev, save).unwrap();
         assert_eq!(out.restored_keys, ["wide"]);
         assert_eq!(
             Settings::try_load(&path).unwrap().wallpaper_before,
@@ -1692,8 +1779,7 @@ mod tests {
         .unwrap();
         mgr.advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
             .unwrap();
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\orig.jpg"));
         assert!(mgr.backend().positions_set.borrow().is_empty());
         assert_eq!(prev, Previous::default());
@@ -1741,8 +1827,7 @@ mod tests {
         assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
 
         mgr.backend().fail_rules.borrow_mut().clear();
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert!(prev.0.is_empty() && *mgr.backend().position.borrow() == 3);
 
         // Persist failure before touching any monitor leaves the desktop untouched.
@@ -1827,8 +1912,7 @@ mod tests {
         mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
             .unwrap();
         prev.1 = Some(u32::MAX);
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(mgr.backend().wp("a").as_deref(), Some("original"));
         assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
         assert_eq!(prev, Previous::default());
@@ -1882,46 +1966,91 @@ mod tests {
         // Turning on covers it, and turning off brings it back.
         for (picked, back) in [
             (r"C:\new.jpg", r"C:\new.jpg"),
-            (r"C:\Me\Themes\TranscodedWallpaper", r"C:\b.jpg"),
+            (
+                r"C:\Me\Microsoft\Windows\Themes\TranscodedWallpaper",
+                r"C:\b.jpg",
+            ),
         ] {
             let (mut mgr, mut prev) = (start(), Previous::default());
-            mgr.backend().pick("a", "b", picked);
+            mgr.backend().pick("a", "b", Some(picked));
             turn_on(&mut mgr, &mut prev, true).unwrap();
             assert_eq!((ours(&mgr), prev.get("b")), (vec![true, true], Some(back)));
-            mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-                .unwrap();
+            mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
             assert_eq!(mgr.backend().wp("b").as_deref(), Some(back));
         }
 
-        // Once ours is up, the user's choice stays through every later change.
-        let on = || {
-            let (mut mgr, mut prev) = (start(), Previous::default());
-            turn_on(&mut mgr, &mut prev, true).unwrap();
-            mgr.backend().pick("a", "b", r"C:\new.jpg");
-            (mgr, prev)
-        };
-        let kept =
-            |mgr: &Manager<MockBackend>| mgr.backend().wp("b").as_deref() == Some(r"C:\new.jpg");
-        let (mut mgr, prev) = on();
-        mgr.advance_due(scene, &targets, hm(12, 0), &prev).unwrap();
-        assert!(kept(&mgr) && ours(&mgr) == [true, false]);
-        let (mut mgr, mut prev) = on();
-        mgr.apply(scene, &targets, hm(12, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        assert!(kept(&mgr) && prev.get("b") == Some(r"C:\b.jpg"));
-        let (mut mgr, mut prev) = on();
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert!(kept(&mgr) && out.untouched_keys == ["b"]);
+        // Once ours is up, the user's choice stays through every later change. What Windows does
+        // not name may be one too.
+        for pick in [Some(r"C:\new.jpg"), Some(""), None] {
+            let on = || {
+                let (mut mgr, mut prev) = (start(), Previous::default());
+                turn_on(&mut mgr, &mut prev, true).unwrap();
+                mgr.backend().pick("a", "b", pick);
+                (mgr, prev)
+            };
+            let kept = |mgr: &Manager<MockBackend>| mgr.backend().wp("b").as_deref() == pick;
+            let (mut mgr, prev) = on();
+            let next = mgr.advance_due(scene, &targets, hm(12, 0), &prev);
+            assert_eq!(next.is_err(), pick.is_none());
+            assert!(kept(&mgr) && ours(&mgr) == [true, false]);
+            let (mut mgr, mut prev) = on();
+            let next = mgr.apply(scene, &targets, hm(12, 0), &mut prev, |_| Ok(()));
+            assert_eq!(next.is_err(), pick.is_none());
+            assert!(kept(&mgr) && prev.get("b") == Some(r"C:\b.jpg"));
+            let (mut mgr, mut prev) = on();
+            let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
+            assert_eq!(out.wants_retry(), pick.is_none());
+            assert!(kept(&mgr) && [out.untouched_keys, out.unread_keys].concat() == ["b"]);
+        }
 
         // It also stays when a change that failed is taken back.
         let (mut mgr, mut prev) = (start(), Previous::default());
-        mgr.backend().pick("b", "a", r"C:\new.jpg");
+        mgr.backend().pick("b", "a", Some(r"C:\new.jpg"));
         assert!(turn_on(&mut mgr, &mut prev, false).is_err());
         let shown = ["a", "b"].map(|id| mgr.backend().wp(id).unwrap());
         assert_eq!(shown, [r"C:\new.jpg", r"C:\b.jpg"]);
         assert_eq!(prev, Previous::default());
+    }
+
+    #[test]
+    fn a_solid_colour_comes_back_on_the_whole_desktop() {
+        let dir = TempDir::new("solid");
+        let scene = "aurora-fjord";
+        write_scheduled(&dir.0, scene, 1920, 1080, &["06:30", "12:00"]);
+        let (a, b) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
+        let targets = [MonitorTarget::new("a", a), MonitorTarget::new("b", b)];
+        let turn_on = |saves: bool| {
+            let solid = vec![desk("a", Some(a), Some("")), desk("b", Some(b), Some(""))];
+            let backend = MockBackend::new(solid, DWPOS_FILL_VAL);
+            // Windows puts a picture of its own beside the first one.
+            backend.pick("a", "b", Some(WINDOWS_OWN));
+            let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+            let mut prev = Previous::default();
+            let (now, auto) = (hm(9, 0), WallpaperTime::Auto);
+            let save = |_: &Previous, commit| (saves || !commit).then_some(()).ok_or("full".into());
+            let on = mgr.apply_with_commit(scene, &targets, now, auto, true, &mut prev, save);
+            assert_eq!(on.is_ok(), saves);
+            (mgr, prev)
+        };
+        let shown = |mgr: &Manager<MockBackend>| ["a", "b"].map(|id| mgr.backend().wp(id).unwrap());
+
+        let (mut mgr, mut prev) = turn_on(true);
+        assert_eq!(mgr.active_ownership(&targets), [true, true]);
+        let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
+        assert_eq!(out.restored_keys, ["a", "b"]);
+        assert_eq!(
+            (shown(&mgr), prev),
+            (Default::default(), Previous::default())
+        );
+
+        // Also after a change that failed.
+        assert_eq!(shown(&turn_on(false).0), ["", ""]);
+
+        // A picture chosen by hand stays, and Windows fills the place beside it.
+        let (mut mgr, mut prev) = turn_on(true);
+        mgr.backend().show("b", r"C:\mine.jpg");
+        mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
+        assert_eq!(shown(&mgr), [WINDOWS_OWN, r"C:\mine.jpg"]);
     }
 
     #[test]
@@ -1945,12 +2074,17 @@ mod tests {
             assert_eq!(apply(&mut mgr, true), Ok(None));
             assert!(mgr.retry_sync);
 
-            mgr.backend().desktop.borrow_mut().truncate(1);
-            let found = desk("b", Some(b), Some(r"C:\b.jpg"));
-            mgr.backend().desktop.borrow_mut().push(found);
-            apply(&mut mgr, false).unwrap();
-            assert!(!mgr.retry_sync);
-            assert_eq!(mgr.active_ownership(&targets), [true, true]);
+            // Windows goes on showing a picture whose file is gone. Under ours it would be lost.
+            let gone = r"C:\gone.jpg";
+            mgr.backend().gone.borrow_mut().push(gone.to_owned());
+            for (found, ours) in [(gone, false), (r"C:\b.jpg", true)] {
+                mgr.backend().desktop.borrow_mut().truncate(1);
+                let found = desk("b", Some(b), Some(found));
+                mgr.backend().desktop.borrow_mut().push(found);
+                apply(&mut mgr, false).unwrap();
+                assert!(!mgr.retry_sync);
+                assert_eq!(mgr.active_ownership(&targets), [true, ours]);
+            }
             assert_eq!(prev.get("b"), Some(r"C:\b.jpg"));
         }
     }
@@ -2045,16 +2179,20 @@ mod tests {
         assert_eq!(prev.get("manual"), Some(r"C:\orig-manual.jpg"));
 
         // Unreadable and disconnected monitors stay deferred; missing originals stay recorded.
+        let deleted = r"C:\deleted.jpg".to_owned();
+        mgr.backend().gone.borrow_mut().push(deleted);
         prev.remember("unreadable", r"C:\unread.jpg", false);
         prev.remember("gone", r"C:\gone.jpg", false);
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, is_restorable_file, |_| Ok(()))
-            .unwrap();
+        let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(out.restored_keys, ["solid"]);
         assert_eq!(out.untouched_keys, ["manual"]);
         assert_eq!(out.missing_originals, ["deleted"]);
-        assert_eq!(out.deferred_keys, ["unreadable", "gone"]);
-        assert_eq!(mgr.backend().wp("id-solid").as_deref(), Some(""));
+        assert_eq!(
+            (out.unread_keys, out.deferred_keys),
+            (vec!["unreadable".into()], vec!["gone".into()])
+        );
+        // Beside a picture chosen by hand there is no solid colour to go back to.
+        assert_eq!(mgr.backend().wp("id-solid").as_deref(), Some(WINDOWS_OWN));
         assert_eq!(
             mgr.backend().wp("id-manual").as_deref(),
             Some(r"C:\custom.jpg")
@@ -2085,9 +2223,7 @@ mod tests {
         // The user picks a picture and a fit in Windows Settings, then turns the wallpaper off.
         mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\new.jpg".into());
         *mgr.backend().position.borrow_mut() = 2;
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(out.untouched_keys, ["a"]);
         assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
 
@@ -2104,9 +2240,7 @@ mod tests {
         assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
         assert_eq!(prev.get("a"), Some(r"C:\new.jpg"));
 
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(out.restored_keys, ["a"]);
         assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
         assert_eq!(*mgr.backend().position.borrow(), 2);
@@ -2125,23 +2259,18 @@ mod tests {
         prev.remember("a", r"\\?\UNC\Server\Share\Photo.jpg", false);
         prev.1 = Some(3);
         let mut disk = prev.clone();
-        let err =
-            mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Err("disk full".into()));
+        let err = mgr.restore(&targets, &mut prev, |_| Err("disk full".into()));
         assert_eq!(err, Err("disk full".into()));
         assert_eq!(mgr.backend().wp("a").as_deref(), disk.get("a"));
         assert_eq!(*mgr.backend().position.borrow(), 3);
         assert_eq!(prev, disk);
 
         mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"\\server\share\photo.jpg".into());
-        mgr.restore_with_check(
-            &targets,
-            &mut prev,
-            |_| false,
-            |p| {
-                disk = p.clone();
-                Ok(())
-            },
-        )
+        *mgr.backend().gone.borrow_mut() = disk.0.iter().map(|(_, path)| path.clone()).collect();
+        mgr.restore(&targets, &mut prev, |p| {
+            disk = p.clone();
+            Ok(())
+        })
         .unwrap();
         assert_eq!(disk, Previous::default());
         assert_eq!(prev, disk);
@@ -2207,7 +2336,7 @@ mod tests {
         mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
             .unwrap();
         let err = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Err("disk full".into()))
+            .restore(&targets, &mut prev, |_| Err("disk full".into()))
             .unwrap_err();
         assert_eq!(err, "disk full");
         assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\orig.jpg"));
@@ -2217,6 +2346,8 @@ mod tests {
 
         // Startup apply with settings.wallpaper still true re-applies Mistle, returns next_due,
         // keeps original position 3, and sets DWPOS_FILL without a redundant set_position(3).
+        // It does not wait for a network drive that holds the original.
+        mgr.backend().gone.borrow_mut().push(r"C:\orig.jpg".into());
         mgr.backend().writes.borrow_mut().clear();
         mgr.backend().positions_set.borrow_mut().clear();
         let mut saves = 0usize;
@@ -2237,6 +2368,8 @@ mod tests {
         assert_eq!(prev.get("a"), Some(r"C:\orig.jpg"));
         assert_eq!(prev.1, Some(3));
         assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
+
+        mgr.backend().gone.borrow_mut().clear();
 
         // Even if position was still DWPOS_FILL and path casing differed on disk, keep previous.1.
         mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\orig.jpg".into());
@@ -2281,8 +2414,7 @@ mod tests {
         assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
 
         // Subsequent restore recovers both picture and captured position.
-        mgr.restore_with_check(&targets, &mut legacy_prev, |_| true, |_| Ok(()))
-            .unwrap();
+        mgr.restore(&targets, &mut legacy_prev, |_| Ok(())).unwrap();
         assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\orig.jpg"));
         assert_eq!(*mgr.backend().position.borrow(), 2);
         assert_eq!(legacy_prev, Previous::default());
@@ -2327,9 +2459,7 @@ mod tests {
 
         // Partial restore failure on id-b restores id-a and keeps id-b in Previous.
         mgr.backend().fail("id-b", None);
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        let out = mgr.restore(&targets, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(out.restored_keys, ["a"]);
         assert_eq!(out.failed_keys, ["b"]);
         assert_eq!(
@@ -2398,9 +2528,7 @@ mod tests {
         let right_pic = mgr.backend().wp("mon-right").unwrap();
         *mgr.backend().desktop.borrow_mut() =
             vec![desk("mon-right", Some(r_right), Some(&right_pic))];
-        let out = mgr
-            .restore_with_check(&remaining, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
+        let out = mgr.restore(&remaining, &mut prev, |_| Ok(())).unwrap();
         assert_eq!(out.restored_keys, ["10ac-d0e4-0-u40200"]);
         assert_eq!(out.deferred_keys, ["10ac-d0e4-0"]);
         assert_eq!(
@@ -2452,6 +2580,9 @@ mod tests {
                 Err("COM unavailable".into())
             }
             fn set_wallpaper(&self, _: &str, _: &str) -> Result<(), String> {
+                Err("COM unavailable".into())
+            }
+            fn show_no_picture(&self) -> Result<(), String> {
                 Err("COM unavailable".into())
             }
             fn position(&self) -> Result<u32, String> {
@@ -2537,7 +2668,8 @@ mod tests {
             (r"C:\aurora-fjord-3840x2160-0.jpg".into(), scene, false),
         ] {
             mgr.backend().show("a", &picture);
-            assert_eq!(mgr.shows_scene(&targets, shown), [found], "{picture}");
+            let lit = mgr.shows_scene(&targets, shown);
+            assert_eq!(lit, (vec![found], true), "{picture}");
         }
 
         mgr.backend()
@@ -2545,10 +2677,15 @@ mod tests {
         for fit in 0..=5 {
             mgr.backend().set_position(fit).unwrap();
             let lit = mgr.shows_scene(&targets, scene);
-            assert_eq!(lit, [fit == DWPOS_FILL_VAL], "fit {fit}");
+            assert_eq!(lit, (vec![fit == DWPOS_FILL_VAL], true), "fit {fit}");
             assert_eq!(mgr.active_ownership(&targets), [true]);
         }
-        assert!(mgr.shows_scene(&[], scene).is_empty());
+        assert_eq!(mgr.shows_scene(&[], scene), (vec![], true));
+
+        // Windows did not say. The light stops, and someone has to ask again.
+        mgr.backend().desktop.borrow_mut()[0].wallpaper = None;
+        mgr.backend().set_position(DWPOS_FILL_VAL).unwrap();
+        assert_eq!(mgr.shows_scene(&targets, scene), (vec![false], false));
     }
 
     #[test]

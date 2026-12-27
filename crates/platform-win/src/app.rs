@@ -44,7 +44,7 @@ use crate::scene::tree;
 use crate::stats::{self, since_start};
 use crate::system::{self, SystemState};
 use crate::tracking::TrackingStats;
-use crate::wallpaper::{self, MonitorTarget, WallpaperTime};
+use crate::wallpaper::{self, MonitorTarget, RestoreOutcome, WallpaperTime};
 
 #[cfg(windows)]
 pub use win::{attach_parent_console, run};
@@ -1067,14 +1067,18 @@ fn wallpaper_open_delay_ms(opening: &mut RetryBackoff) -> Option<u32> {
     (opening.failures() < WALLPAPER_OPEN_TRIES).then(|| clamp_timer_ms(delay.into()))
 }
 
+/// `wanted` while ours is on, or a picture is still to come back. Where Windows did not say what it
+/// shows, `read` is false and the light has to ask again.
 fn resolve_wallpaper_timer(
     result: &Result<Option<u32>, String>,
-    wallpaper_on: bool,
+    wanted: bool,
+    read: bool,
 ) -> Option<u32> {
-    match result {
-        Ok(ms) => *ms,
-        Err(_) => wallpaper_on.then_some(WALLPAPER_RETRY_MS),
-    }
+    let retry = wanted && (result.is_err() || !read);
+    let due = result.as_ref().ok().copied().flatten();
+    due.into_iter()
+        .chain(retry.then_some(WALLPAPER_RETRY_MS))
+        .min()
 }
 
 fn recipe_scene_command(settings: &Settings, code: &str) -> Result<Option<Command>, String> {
@@ -1171,7 +1175,6 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
     targets: &[MonitorTarget],
     now: TimeOfDay,
     mode: WallpaperTime,
-    is_restorable: impl Fn(&str) -> bool,
     mut persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
     if targets.is_empty() {
@@ -1187,10 +1190,9 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
         manager.retry_sync |= result.is_err();
         return result.map(|next| after_wallpaper_sync(next, manager.retry_sync));
     }
-    if !settings.wallpaper_before.0.is_empty() {
-        restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)?;
-    }
-    Ok(None)
+    let back = restore_wallpaper_on_quit_with(manager, settings, targets, persist);
+    manager.retry_sync = !matches!(&back, Ok(outcome) if !outcome.wants_retry());
+    back.map(|_| after_wallpaper_sync(None, manager.retry_sync))
 }
 
 fn advance_wallpaper_with<B: wallpaper::Backend>(
@@ -1203,15 +1205,7 @@ fn advance_wallpaper_with<B: wallpaper::Backend>(
 ) -> Result<Option<u32>, String> {
     // A sync that failed, or never ran, may still need to capture or bring back originals.
     if manager.retry_sync {
-        return sync_wallpaper_with(
-            manager,
-            settings,
-            targets,
-            now,
-            mode,
-            wallpaper::is_restorable_file,
-            persist,
-        );
+        return sync_wallpaper_with(manager, settings, targets, now, mode, persist);
     }
     if !settings.wallpaper || targets.is_empty() {
         return Ok(None);
@@ -1265,16 +1259,12 @@ fn restore_wallpaper_on_quit_with<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
     targets: &[MonitorTarget],
-    is_restorable: impl Fn(&str) -> bool,
     mut persist: impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<(), String> {
-    if settings.wallpaper_before.0.is_empty() {
-        return Ok(());
-    }
+) -> Result<RestoreOutcome, String> {
     let mut previous = settings.wallpaper_before.clone();
     let records = previous.clone();
     let returns = settings.wallpaper;
-    manager.restore_with_check(targets, &mut previous, is_restorable, |left| {
+    manager.restore(targets, &mut previous, |left| {
         let mut left = left.clone();
         // An older record alone would make the restored picture look chosen by hand at the next
         // launch, so its own record stays too.
@@ -1284,8 +1274,7 @@ fn restore_wallpaper_on_quit_with<B: wallpaper::Backend>(
             left.0.retain(|(key, _)| keys.contains(key));
         }
         persist_wallpaper_before(settings, &left, None, &mut persist)
-    })?;
-    Ok(())
+    })
 }
 
 fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
@@ -1293,13 +1282,12 @@ fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
     targets: &[MonitorTarget],
-    is_restorable: impl Fn(&str) -> bool,
     persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !exit.restores_wallpaper() {
-        return Ok(());
+    if exit.restores_wallpaper() {
+        restore_wallpaper_on_quit_with(manager, settings, targets, persist)?;
     }
-    restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)
+    Ok(())
 }
 
 const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.";
@@ -1314,7 +1302,6 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
     targets: &[MonitorTarget],
     now: TimeOfDay,
     mode: WallpaperTime,
-    is_restorable: impl Fn(&str) -> bool,
     mut persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
     let mut next = settings.clone();
@@ -1341,7 +1328,7 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
         {
             return Err(DIFFERENT.into());
         }
-        if !settings.wallpaper && !manager.can_bring_back(targets, &is_restorable)? {
+        if !settings.wallpaper && !manager.can_bring_back(targets)? {
             return Err(NO_ORIGINAL.into());
         }
         let scene = next.scene().to_owned();
@@ -1364,17 +1351,18 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
         return Ok(after_wallpaper_sync(next_due, manager.retry_sync));
     }
     let mut previous = settings.wallpaper_before.clone();
-    let outcome = manager.restore_with_check(targets, &mut previous, is_restorable, |prev| {
+    let outcome = manager.restore(targets, &mut previous, |prev| {
         persist_wallpaper_before(settings, prev, Some(false), &mut persist)
     })?;
     if outcome.restored_keys.is_empty() {
         next.wallpaper_before = previous;
         commit_wallpaper(settings, next, &mut persist)?;
     }
+    manager.retry_sync = outcome.wants_retry();
     if !outcome.missing_originals.is_empty() || !outcome.failed_keys.is_empty() {
         return Err(NOT_RESTORED.into());
     }
-    Ok(None)
+    Ok(after_wallpaper_sync(None, manager.retry_sync))
 }
 
 fn command_persists(command: &Command) -> bool {
@@ -5664,63 +5652,8 @@ mod tests {
 
     #[test]
     fn wallpaper_lifecycle_applies_schedules_switches_restores_and_persists_before_write() {
-        use std::cell::RefCell;
-
-        use crate::wallpaper::{Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager};
-
-        struct MockWallpaperBackend {
-            desktop: RefCell<Vec<DesktopMonitor>>,
-            position: RefCell<u32>,
-            writes: RefCell<Vec<(String, String)>>,
-        }
-
-        impl MockWallpaperBackend {
-            fn new(desktop: Vec<DesktopMonitor>) -> Self {
-                Self {
-                    desktop: RefCell::new(desktop),
-                    position: RefCell::new(0),
-                    writes: RefCell::new(Vec::new()),
-                }
-            }
-
-            fn wallpaper_of(&self, id: &str) -> Option<String> {
-                self.desktop
-                    .borrow()
-                    .iter()
-                    .find(|m| m.id == id)
-                    .and_then(|m| m.wallpaper.clone())
-            }
-        }
-
-        impl Backend for MockWallpaperBackend {
-            fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-                Ok(self.desktop.borrow().clone())
-            }
-
-            fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-                self.writes
-                    .borrow_mut()
-                    .push((monitor_id.to_owned(), path.to_owned()));
-                if let Some(mon) = self
-                    .desktop
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|m| m.id == monitor_id)
-                {
-                    mon.wallpaper = Some(path.to_owned());
-                }
-                Ok(())
-            }
-
-            fn position(&self) -> Result<u32, String> {
-                Ok(*self.position.borrow())
-            }
-
-            fn set_position(&self, position: u32) -> Result<(), String> {
-                *self.position.borrow_mut() = position;
-                Ok(())
-            }
-        }
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{DWPOS_FILL_VAL, Library, Manager};
 
         let dir =
             std::env::temp_dir().join(format!("mistle-win-app-wallpaper-{}", std::process::id()));
@@ -5747,18 +5680,13 @@ mod tests {
         let target_a = MonitorTarget::new("mon-a", frame_a);
         let target_b = MonitorTarget::new("mon-b", frame_b);
 
-        let backend = MockWallpaperBackend::new(vec![
-            DesktopMonitor {
-                id: "dev-a".into(),
-                rect: Some(frame_a),
-                wallpaper: Some(r"C:\orig-a.jpg".into()),
-            },
-            DesktopMonitor {
-                id: "dev-b".into(),
-                rect: Some(frame_b),
-                wallpaper: Some(r"C:\orig-b.jpg".into()),
-            },
-        ]);
+        let backend = MockBackend::new(
+            vec![
+                desk("dev-a", Some(frame_a), Some(r"C:\orig-a.jpg")),
+                desk("dev-b", Some(frame_b), Some(r"C:\orig-b.jpg")),
+            ],
+            0,
+        );
         let mut manager = Manager::new(Library::load(wall_dir.clone()), backend);
         let mut settings = Settings::default();
         let morning = TimeOfDay::from_hm(9, 0).unwrap();
@@ -5771,7 +5699,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             |_| unreachable!("startup off must not persist"),
         )
         .unwrap();
@@ -5786,7 +5713,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             |_| Err("disk full".into()),
         );
         assert_eq!(failed, Err("disk full".into()));
@@ -5803,7 +5729,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             |s| {
                 if s.wallpaper {
                     return Err("disk full".into());
@@ -5814,7 +5739,7 @@ mod tests {
         );
         assert_eq!(failed, Err("disk full".into()));
         assert_eq!(
-            manager.backend().wallpaper_of("dev-a").as_deref(),
+            manager.backend().wp("dev-a").as_deref(),
             Some(r"C:\orig-a.jpg")
         );
         assert_eq!(*manager.backend().position.borrow(), 0);
@@ -5832,7 +5757,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             |s| {
                 persisted.push((s.wallpaper, s.wallpaper_before.clone()));
                 save_file(s)
@@ -5849,7 +5773,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-dawn.jpg")
         );
@@ -5868,7 +5792,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-night.jpg")
         );
@@ -5881,7 +5805,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
@@ -5897,7 +5820,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-b")
+                .wp("dev-b")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-night.jpg")
         );
@@ -5914,7 +5837,6 @@ mod tests {
                 &[target_a.clone(), target_b.clone()],
                 evening,
                 WallpaperTime::Auto,
-                |_| true,
                 &save_file,
             )
             .is_err()
@@ -5931,7 +5853,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |_| true,
             |_| Err("disk full".into()),
         );
         assert_eq!(failed, Err("disk full".into()));
@@ -5944,7 +5865,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
@@ -5973,7 +5893,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         );
         assert_eq!(refused, Err(DIFFERENT.into()));
@@ -5982,6 +5901,8 @@ mod tests {
 
         // Without the original files the switch still goes off, but the user hears about it.
         let mut off = settings.clone();
+        let originals = [r"C:\orig-a.jpg", r"C:\orig-b.jpg"].map(str::to_owned);
+        *manager.backend().gone.borrow_mut() = originals.to_vec();
         let refused = apply_wallpaper_command_with(
             &mut manager,
             &mut off,
@@ -5989,7 +5910,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |_| false,
             |_| Ok(()),
         );
         assert_eq!(refused, Err(NOT_RESTORED.into()));
@@ -5997,6 +5917,7 @@ mod tests {
 
         // A picture whose file is already gone would be lost under ours, so it does not go on.
         let (gone, writes) = (r"C:\gone.jpg", manager.backend().writes.borrow().len());
+        *manager.backend().gone.borrow_mut() = vec![gone.to_owned()];
         let shown = manager.backend().desktop.borrow().clone();
         manager.backend().desktop.borrow_mut()[1].wallpaper = Some(gone.into());
         let refused = apply_wallpaper_command_with(
@@ -6006,7 +5927,6 @@ mod tests {
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
-            |path| path != gone,
             |_| panic!("saved"),
         );
         assert_eq!(refused, Err(NO_ORIGINAL.into()));
@@ -6019,13 +5939,12 @@ mod tests {
             &mut manager,
             &mut settings,
             std::slice::from_ref(&target_a),
-            |_| true,
             &save_file,
         )
         .unwrap();
         assert!(settings.wallpaper);
         assert_eq!(
-            manager.backend().wallpaper_of("dev-a").as_deref(),
+            manager.backend().wp("dev-a").as_deref(),
             Some(r"C:\orig-a.jpg")
         );
         assert_eq!(settings.wallpaper_before.get("mon-a"), None);
@@ -6046,7 +5965,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
@@ -6069,7 +5987,6 @@ mod tests {
             std::slice::from_ref(&target_a),
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
@@ -6085,13 +6002,12 @@ mod tests {
             &[target_a, target_b],
             evening,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
         assert_eq!(timer, None);
         assert_eq!(
-            manager.backend().wallpaper_of("dev-b").as_deref(),
+            manager.backend().wp("dev-b").as_deref(),
             Some(r"C:\orig-b.jpg")
         );
         assert!(settings.wallpaper_before.0.is_empty());
@@ -6102,55 +6018,8 @@ mod tests {
 
     #[test]
     fn wallpaper_restore_runs_on_user_quit_and_skips_session_ending() {
-        use std::cell::RefCell;
-
-        use crate::wallpaper::{Backend, DesktopMonitor, Library, Manager};
-
-        struct ExitWallpaperBackend {
-            desktop: RefCell<Vec<DesktopMonitor>>,
-            position: RefCell<u32>,
-            writes: RefCell<Vec<(String, String)>>,
-        }
-
-        impl ExitWallpaperBackend {
-            fn wallpaper_of(&self, id: &str) -> Option<String> {
-                self.desktop
-                    .borrow()
-                    .iter()
-                    .find(|m| m.id == id)
-                    .and_then(|m| m.wallpaper.clone())
-            }
-        }
-
-        impl Backend for ExitWallpaperBackend {
-            fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-                Ok(self.desktop.borrow().clone())
-            }
-
-            fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-                self.writes
-                    .borrow_mut()
-                    .push((monitor_id.to_owned(), path.to_owned()));
-                if let Some(mon) = self
-                    .desktop
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|m| m.id == monitor_id)
-                {
-                    mon.wallpaper = Some(path.to_owned());
-                }
-                Ok(())
-            }
-
-            fn position(&self) -> Result<u32, String> {
-                Ok(*self.position.borrow())
-            }
-
-            fn set_position(&self, position: u32) -> Result<(), String> {
-                *self.position.borrow_mut() = position;
-                Ok(())
-            }
-        }
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{Library, Manager};
 
         let dir = std::env::temp_dir().join(format!(
             "mistle-win-app-wallpaper-exit-{}",
@@ -6165,15 +6034,7 @@ mod tests {
         let frame = PixelRect::new(0, 0, 1920, 1080);
         let target = MonitorTarget::new("mon-a", frame);
         let morning = TimeOfDay::from_hm(9, 0).unwrap();
-        let backend = ExitWallpaperBackend {
-            desktop: RefCell::new(vec![DesktopMonitor {
-                id: "dev-a".into(),
-                rect: Some(frame),
-                wallpaper: Some(r"C:\orig-a.jpg".into()),
-            }]),
-            position: RefCell::new(0),
-            writes: RefCell::new(Vec::new()),
-        };
+        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0);
         let mut manager = Manager::new(Library::load(wall_dir), backend);
         let mut settings = Settings {
             wallpaper_scene: Some("pine-valley".into()),
@@ -6188,11 +6049,10 @@ mod tests {
             std::slice::from_ref(&target),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
-        let mistle_wall = manager.backend().wallpaper_of("dev-a").unwrap();
+        let mistle_wall = manager.backend().wp("dev-a").unwrap();
         assert!(mistle_wall.ends_with("pine-valley-3840x2160.jpg"));
         assert!(settings.wallpaper);
         assert_eq!(
@@ -6208,13 +6068,12 @@ mod tests {
             &mut manager,
             &mut settings,
             std::slice::from_ref(&target),
-            |_| unreachable!("session ending must not inspect restorable files"),
             |_| unreachable!("session ending must not persist wallpaper changes"),
         )
         .unwrap();
         assert_eq!(manager.backend().writes.borrow().len(), writes_before);
         assert_eq!(
-            manager.backend().wallpaper_of("dev-a").as_deref(),
+            manager.backend().wp("dev-a").as_deref(),
             Some(mistle_wall.as_str())
         );
         assert!(settings.wallpaper);
@@ -6233,7 +6092,6 @@ mod tests {
             std::slice::from_ref(&target),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
@@ -6248,12 +6106,11 @@ mod tests {
             &mut manager,
             &mut settings,
             std::slice::from_ref(&target),
-            |_| true,
             &save_file,
         )
         .unwrap();
         assert_eq!(
-            manager.backend().wallpaper_of("dev-a").as_deref(),
+            manager.backend().wp("dev-a").as_deref(),
             Some(r"C:\orig-a.jpg")
         );
         assert!(settings.wallpaper);
@@ -6270,14 +6127,13 @@ mod tests {
             std::slice::from_ref(&target),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("pine-valley-3840x2160.jpg")
         );
@@ -6288,12 +6144,11 @@ mod tests {
             std::slice::from_ref(&target),
             morning,
             WallpaperTime::Auto,
-            |_| true,
             &save_file,
         )
         .unwrap();
         assert_eq!(
-            manager.backend().wallpaper_of("dev-a").as_deref(),
+            manager.backend().wp("dev-a").as_deref(),
             Some(r"C:\orig-a.jpg")
         );
         assert!(!settings.wallpaper);
@@ -6301,9 +6156,7 @@ mod tests {
 
         // The next launch shows the winter picture again, also when an older record stayed behind
         // because the user chose another picture by hand in between.
-        let shown = |manager: &Manager<ExitWallpaperBackend>| {
-            manager.backend().wallpaper_of("dev-a").unwrap()
-        };
+        let shown = |manager: &Manager<MockBackend>| manager.backend().wp("dev-a").unwrap();
         let launch = |manager: &mut Manager<_>, settings: &mut Settings| {
             sync_wallpaper_with(
                 manager,
@@ -6311,7 +6164,6 @@ mod tests {
                 std::slice::from_ref(&target),
                 morning,
                 WallpaperTime::Auto,
-                |_| true,
                 &save_file,
             )
             .unwrap();
@@ -6330,7 +6182,6 @@ mod tests {
                 std::slice::from_ref(&target),
                 morning,
                 WallpaperTime::Auto,
-                |_| true,
                 &save_file,
             )
             .unwrap();
@@ -6342,7 +6193,6 @@ mod tests {
                 &mut manager,
                 &mut settings,
                 std::slice::from_ref(&target),
-                |_| true,
                 &save_file,
             )
             .unwrap();
@@ -7093,17 +6943,23 @@ mod tests {
     }
 
     #[test]
-    fn resolve_wallpaper_timer_retries_errors_only_while_wallpaper_is_enabled() {
-        assert_eq!(
-            resolve_wallpaper_timer(&Ok(Some(12_345)), true),
-            Some(12_345)
-        );
-        assert_eq!(
-            resolve_wallpaper_timer(&Ok(Some(12_345)), false),
-            Some(12_345)
-        );
-        assert_eq!(resolve_wallpaper_timer(&Ok(None), true), None);
-        assert_eq!(resolve_wallpaper_timer(&Ok(None), false), None);
+    fn a_wallpaper_that_did_not_work_out_is_tried_again_while_it_matters() {
+        let failed = || Err("COM transient error".into());
+        let retry = Some(WALLPAPER_RETRY_MS);
+        for (result, wanted, read, next) in [
+            (Ok(Some(12_345)), true, true, Some(12_345)),
+            (Ok(Some(12_345)), false, true, Some(12_345)),
+            (Ok(None), true, true, None),
+            (Ok(None), false, true, None),
+            (failed(), true, true, retry),
+            (failed(), false, true, None),
+            // Windows did not say what it shows.
+            (Ok(None), true, false, retry),
+            (Ok(Some(12_345)), true, false, Some(12_345)),
+            (Ok(Some(WALLPAPER_RETRY_MS + 1)), true, false, retry),
+        ] {
+            assert_eq!(resolve_wallpaper_timer(&result, wanted, read), next);
+        }
 
         let mut opening = WALLPAPER_OPENING;
         let waits: Vec<_> = (0..9)
@@ -7111,55 +6967,12 @@ mod tests {
             .collect();
         assert_eq!(waits[..7], [2, 4, 8, 16, 32, 60, 60].map(Some));
         assert_eq!(waits[7..], [None, None]);
-        assert_eq!(
-            resolve_wallpaper_timer(&Err("COM transient error".into()), true),
-            Some(WALLPAPER_RETRY_MS)
-        );
-        assert_eq!(
-            resolve_wallpaper_timer(&Err("COM transient error".into()), false),
-            None
-        );
     }
 
     #[test]
     fn apply_recipe_changes_wallpaper_scene_first_and_stays_atomic_on_failure() {
-        use std::cell::{Cell, RefCell};
-
-        use crate::wallpaper::{Backend, DesktopMonitor, Library, Manager};
-
-        struct RecipeBackend {
-            desktop: RefCell<Vec<DesktopMonitor>>,
-            fail_writes: Cell<bool>,
-        }
-
-        impl Backend for RecipeBackend {
-            fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-                Ok(self.desktop.borrow().clone())
-            }
-
-            fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-                if self.fail_writes.get() {
-                    return Err("COM SetWallpaper failed".into());
-                }
-                if let Some(mon) = self
-                    .desktop
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|m| m.id == monitor_id)
-                {
-                    mon.wallpaper = Some(path.to_owned());
-                }
-                Ok(())
-            }
-
-            fn position(&self) -> Result<u32, String> {
-                Ok(0)
-            }
-
-            fn set_position(&self, _: u32) -> Result<(), String> {
-                Ok(())
-            }
-        }
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{Library, Manager};
 
         let dir =
             std::env::temp_dir().join(format!("mistle-win-app-recipe-{}", std::process::id()));
@@ -7196,18 +7009,11 @@ mod tests {
         let mut store = SettingsStore::open(initial, Some(path.clone()));
         let mut manager = Manager::new(
             Library::load(wall_dir),
-            RecipeBackend {
-                desktop: RefCell::new(vec![DesktopMonitor {
-                    id: "dev-a".into(),
-                    rect: Some(frame),
-                    wallpaper: Some(r"C:\orig-a.jpg".into()),
-                }]),
-                fail_writes: Cell::new(false),
-            },
+            MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0),
         );
 
         let apply_recipe = |store: &mut SettingsStore,
-                            manager: Option<&mut Manager<RecipeBackend>>,
+                            manager: Option<&mut Manager<MockBackend>>,
                             code: &str|
          -> Result<Option<Option<u32>>, String> {
             let mut timer = None;
@@ -7222,7 +7028,6 @@ mod tests {
                         std::slice::from_ref(&target),
                         morning,
                         mode,
-                        |_| true,
                         persist,
                     )
                 })?;
@@ -7268,14 +7073,14 @@ mod tests {
         let mut fjord = Recipe::of(&before);
         fjord.density = "Heavy".into();
         fjord.scene = "aurora-fjord".into();
-        manager.backend().fail_writes.set(true);
+        manager.backend().fail("dev-a", None);
         assert!(apply_recipe(&mut store, Some(&mut manager), &fjord.code()).is_err());
         assert_eq!(store.settings.density(), before.density());
         assert_eq!(store.settings.scene(), "pine-valley");
         assert!(store.preview.is_some());
 
         // 3. Succeeding scene switch updates desktop, returns scheduled timer, applies snow, clears preview.
-        manager.backend().fail_writes.set(false);
+        manager.backend().fail_rules.borrow_mut().clear();
         let timer = apply_recipe(&mut store, Some(&mut manager), &fjord.code()).unwrap();
         assert_eq!(timer, Some(Some(30_600_000)));
         assert_eq!(store.settings.scene(), "aurora-fjord");
@@ -7993,51 +7798,8 @@ mod tests {
 
     #[test]
     fn wallpaper_time_store_state_updates_motion_and_orchestration() {
-        use std::cell::RefCell;
-
-        use crate::wallpaper::{Backend, DesktopMonitor, Library, Manager};
-
-        struct ModeBackend {
-            desktop: RefCell<Vec<DesktopMonitor>>,
-            position: RefCell<u32>,
-        }
-
-        impl ModeBackend {
-            fn wallpaper_of(&self, id: &str) -> Option<String> {
-                self.desktop
-                    .borrow()
-                    .iter()
-                    .find(|m| m.id == id)
-                    .and_then(|m| m.wallpaper.clone())
-            }
-        }
-
-        impl Backend for ModeBackend {
-            fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-                Ok(self.desktop.borrow().clone())
-            }
-
-            fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-                if let Some(mon) = self
-                    .desktop
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|m| m.id == monitor_id)
-                {
-                    mon.wallpaper = Some(path.to_owned());
-                }
-                Ok(())
-            }
-
-            fn position(&self) -> Result<u32, String> {
-                Ok(*self.position.borrow())
-            }
-
-            fn set_position(&self, position: u32) -> Result<(), String> {
-                *self.position.borrow_mut() = position;
-                Ok(())
-            }
-        }
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{Backend, Library, Manager};
 
         let dir = std::env::temp_dir().join(format!(
             "mistle-win-app-wallpaper-time-{}",
@@ -8135,14 +7897,7 @@ mod tests {
         .unwrap();
 
         let target = MonitorTarget::new("mon-a", frame);
-        let backend = ModeBackend {
-            desktop: RefCell::new(vec![DesktopMonitor {
-                id: "dev-a".into(),
-                rect: Some(frame),
-                wallpaper: Some(r"C:\orig-a.jpg".into()),
-            }]),
-            position: RefCell::new(0),
-        };
+        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(r"C:\orig-a.jpg"))], 0);
         let mut manager = Manager::new(Library::load(wall_dir), backend);
         let mut settings = Settings::default();
         let noon = TimeOfDay::from_hm(12, 30).unwrap();
@@ -8160,11 +7915,10 @@ mod tests {
             targets,
             noon,
             WallpaperTime::Auto,
-            |_| true,
             |_| Err("disk busy".into()),
         );
         assert_eq!(
-            resolve_wallpaper_timer(&first, true),
+            resolve_wallpaper_timer(&first, true, true),
             Some(WALLPAPER_RETRY_MS)
         );
         let retry = advance_wallpaper_with(
@@ -8182,20 +7936,25 @@ mod tests {
         );
         assert_eq!(manager.active_ownership(targets), [true]);
 
-        // A control that opened late also brings back what an earlier session left behind.
+        // A control that opened late also brings back what an earlier session left behind, as soon
+        // as Windows names the picture that is up.
         startup.wallpaper = false;
         startup.wallpaper_before = Previous::default();
         startup.wallpaper_before.push("mon-a", "");
         manager.retry_sync = true;
-        let late = advance_wallpaper_with(
-            &mut manager,
-            &mut startup,
-            targets,
-            noon,
-            WallpaperTime::Auto,
-            |_| Ok(()),
-        );
-        assert_eq!(late, Ok(None));
+        let winter = manager.backend().wp("dev-a");
+        for (named, retry) in [(None, Some(WALLPAPER_RETRY_MS)), (winter, None)] {
+            manager.backend().desktop.borrow_mut()[0].wallpaper = named;
+            let late = advance_wallpaper_with(
+                &mut manager,
+                &mut startup,
+                targets,
+                noon,
+                WallpaperTime::Auto,
+                |_| Ok(()),
+            );
+            assert_eq!(late, Ok(retry));
+        }
         assert_eq!(startup.wallpaper_before, Previous::default());
         assert_eq!(manager.active_ownership(targets), [false]);
         manager
@@ -8211,7 +7970,6 @@ mod tests {
             std::slice::from_ref(&target),
             noon,
             WallpaperTime::Night,
-            |_| true,
             |_| Ok(()),
         )
         .unwrap();
@@ -8219,7 +7977,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-3.jpg")
         );
@@ -8231,7 +7989,6 @@ mod tests {
             std::slice::from_ref(&target),
             late_night,
             WallpaperTime::Day,
-            |_| true,
             |_| Ok(()),
         )
         .unwrap();
@@ -8239,7 +7996,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-1.jpg")
         );
@@ -8258,7 +8015,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-3.jpg")
         );
@@ -8270,7 +8027,6 @@ mod tests {
             std::slice::from_ref(&target),
             noon,
             WallpaperTime::Auto,
-            |_| true,
             |_| Ok(()),
         )
         .unwrap();
@@ -8278,7 +8034,7 @@ mod tests {
         assert!(
             manager
                 .backend()
-                .wallpaper_of("dev-a")
+                .wp("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-1.jpg")
         );
@@ -8289,19 +8045,15 @@ mod tests {
         settings
             .wallpaper_before
             .remember("mon-b", "original-b", false);
-        let day = manager.backend().wallpaper_of("dev-a");
-        manager.backend().desktop.borrow_mut().push(DesktopMonitor {
-            id: "dev-b".into(),
-            rect: Some(b.frame),
-            wallpaper: None,
-        });
+        let day = manager.backend().wp("dev-a");
+        let unread = desk("dev-b", Some(b.frame), None);
+        manager.backend().desktop.borrow_mut().push(unread);
         let timer = sync_wallpaper_with(
             &mut manager,
             &mut settings,
             both,
             noon,
             WallpaperTime::Night,
-            |_| true,
             |_| Ok(()),
         );
         assert_eq!(timer, Ok(Some(WALLPAPER_RETRY_MS)));
@@ -8315,13 +8067,7 @@ mod tests {
             |_| Ok(()),
         );
         assert_eq!(retry, Ok(None));
-        assert!(
-            manager
-                .backend()
-                .wallpaper_of("dev-b")
-                .unwrap()
-                .ends_with("-3.jpg")
-        );
+        assert!(manager.backend().wp("dev-b").unwrap().ends_with("-3.jpg"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

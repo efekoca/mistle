@@ -1,7 +1,9 @@
 //! Win32/COM `IDesktopWallpaper` implementation (apartment-threaded caller).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use effects_core::wallpaper::schedule::TimeOfDay;
 use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
@@ -86,9 +88,13 @@ fn encode_wide_z(text: &str) -> Result<Vec<u16>, String> {
     Ok(text.encode_utf16().chain([0]).collect())
 }
 
+/// Windows takes about half a second to put a picture up. A solid colour asked for sooner loses.
+const SETTLE: Duration = Duration::from_secs(1);
+
 pub struct DesktopWallpaperBackend {
     // Field order matters: `desktop` must drop before `_com` calls `CoUninitialize`.
     desktop: RefCell<IDesktopWallpaper>,
+    last_change: Cell<Option<Instant>>,
     _com: ComApartment,
 }
 
@@ -104,6 +110,7 @@ impl DesktopWallpaperBackend {
         let desktop = Self::create_proxy()?;
         Ok(Self {
             desktop: RefCell::new(desktop),
+            last_change: Cell::new(None),
             _com: com,
         })
     }
@@ -190,11 +197,22 @@ impl Backend for DesktopWallpaperBackend {
         };
         let id_wide = encode_wide_z(monitor_id)?;
         let path_wide = encode_wide_z(&cleaned)?;
+        self.last_change.set(Some(Instant::now()));
         // SAFETY: Both pointers are NUL-terminated UTF-16 buffers valid for the call.
         self.call_with_reconnect(|desktop| unsafe {
             desktop.SetWallpaper(PCWSTR(id_wide.as_ptr()), PCWSTR(path_wide.as_ptr()))
         })
         .map_err(|e| format!("IDesktopWallpaper::SetWallpaper failed: {e}"))
+    }
+
+    fn show_no_picture(&self) -> Result<(), String> {
+        let last = self.last_change.get().map(|at| at.elapsed());
+        if let Some(rest) = last.and_then(|since| SETTLE.checked_sub(since)) {
+            thread::sleep(rest);
+        }
+        // SAFETY: `desktop` is valid on the owning STA thread.
+        self.call_with_reconnect(|desktop| unsafe { desktop.Enable(false) })
+            .map_err(|e| format!("IDesktopWallpaper::Enable failed: {e}"))
     }
 
     fn position(&self) -> Result<u32, String> {
