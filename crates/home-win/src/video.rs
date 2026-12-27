@@ -1,6 +1,7 @@
 //! Media Foundation H.264 `.mp4` postcard exporter with pure parameter validation and
 //! RGBA-to-bottom-up-BGRA conversion tested on all hosts.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::bridge::decode_base64_bounded;
@@ -173,7 +174,7 @@ pub fn rgba_to_bgra_bottom_up(
     Ok(())
 }
 
-/// Builds a sibling temporary `.mp4` path beside `target` so a cancelled or failed encode never
+/// Builds a free sibling `.mp4` path beside `target` so a cancelled or failed encode never
 /// overwrites an existing file and `MFCreateSinkWriterFromURL` selects the MP4 container.
 pub fn temp_mp4_path(target: &Path, job_id: u64) -> PathBuf {
     let parent = target
@@ -185,10 +186,14 @@ pub fn temp_mp4_path(target: &Path, job_id: u64) -> PathBuf {
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("Postcard");
-    parent.join(format!(
-        ".{stem}.mistle-{}-{job_id}.mp4",
-        std::process::id()
-    ))
+    let name = format!(".{stem}.mistle-{}-{job_id}", std::process::id());
+    let mut temp = parent.join(format!("{name}.mp4"));
+    let mut n = 0;
+    while fs::symlink_metadata(&temp).is_ok() {
+        temp = parent.join(format!("{name}-{n}.mp4"));
+        n += 1;
+    }
+    temp
 }
 
 /// Events emitted by the MP4 exporter back to the UI thread.
@@ -1110,6 +1115,14 @@ mod tests {
                 .to_string_lossy()
                 .contains("Postcard.mistle-")
         );
+
+        let dir = std::env::temp_dir().join(format!("mistle-clip-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let taken = temp_mp4_path(&dir.join("Postcard.mp4"), 42);
+        fs::write(&taken, b"not ours").unwrap();
+        let free = temp_mp4_path(&dir.join("Postcard.mp4"), 42);
+        fs::remove_dir_all(dir).unwrap();
+        assert_ne!(free, taken);
         assert_eq!(pack_u64_pair(2560, 1440), (2560u64 << 32) | 1440);
         assert_eq!(
             Mp4ExportParams::validate(2560, 1440, 30, 180)

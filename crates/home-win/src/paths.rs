@@ -1,9 +1,8 @@
 //! MSIX-safe paths, tour state persistence, asset discovery, and wallpaper preview indexing.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use effects_core::wallpaper::schedule::{Schedule, TimeOfDay};
 use effects_core::wallpaper::{self, Variant};
@@ -16,8 +15,6 @@ const DEV_ANCESTOR_DEPTH: usize = 6;
 /// 16:9 target covering 2560×1440 postcard rendering and gallery previews cleanly.
 const PREVIEW_TARGET_WIDTH: u32 = 2560;
 const PREVIEW_TARGET_HEIGHT: u32 = 1440;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Writable WebView2 user-data folder under `%LOCALAPPDATA%\Mistle\HomeWebView2` (never inside
 /// read-only `WindowsApps`).
@@ -128,38 +125,12 @@ pub fn should_show_tour(tour_arg: bool, completed: bool) -> bool {
     tour_arg || !completed
 }
 
-/// Writes `bytes` to a sibling temp file in `path`'s parent directory, flushes it, and atomically
-/// replaces `path`. Cleans up the temp file on failure.
+/// Creates the folder of `path` if needed and replaces the file in one step.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let stem = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("mistle");
-    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = parent.join(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
-    let write_res = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    if let Err(err) = fs::rename(&temp, path) {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    Ok(())
+    effects_core::replace_file(path, bytes)
 }
 
 /// Bundled or development directories resolved relative to the Home executable.
@@ -419,7 +390,11 @@ fn package_version() -> Option<(u16, u16, u16, u16)> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
     fn temp_dir(tag: &str) -> PathBuf {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -430,6 +405,22 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn saving_a_postcard_leaves_the_files_beside_it_alone() {
+        let dir = temp_dir("sibling");
+        let (card, other) = (
+            dir.join("Trip/Postcard.png"),
+            dir.join("Trip/Postcard.partial"),
+        );
+        atomic_write(&card, b"first").unwrap();
+        fs::write(&other, b"not ours").unwrap();
+        atomic_write(&card, b"second").unwrap();
+        assert_eq!(fs::read(&card).unwrap(), b"second");
+        assert_eq!(fs::read(&other).unwrap(), b"not ours");
+        assert_eq!(fs::read_dir(dir.join("Trip")).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
