@@ -68,6 +68,8 @@ pub(super) struct Nap {
     pub(super) inside: bool,
     /// She is on her way to sleep in it.
     pub(super) sleepy: bool,
+    /// When a nap that a busy user makes last is over the next time.
+    ends: Ms,
     /// Let go of now, she comes down in it.
     over: bool,
     pub(super) leap: f64,
@@ -200,6 +202,25 @@ impl CatSchedule {
             && self.to_spot().is_some()
             && self.way_out().is_some()
             && self.rng.draw([0, 2]) == 0
+    }
+
+    /// Until the nap of a cat beside a busy user is over. Only the box can get her up then.
+    pub(super) fn nap_left(&self) -> Ms {
+        if self.nap.inside || self.nap.x.is_none() {
+            return Ms::MAX;
+        }
+        let first = self.clock.until(self.clock.duration);
+        first.max(self.nap.ends.saturating_sub(self.now))
+    }
+
+    /// Beside a busy user one nap follows another, and she gets up only for one in the box.
+    pub(super) fn nap_again(&mut self) {
+        if self.prefers_box() {
+            self.nap.sleepy = true;
+            self.enter(WakeUp);
+        } else {
+            self.nap.ends = self.now + self.rest_duration(self.timing.sleep_to_wake);
+        }
     }
 
     /// On to the box from a standstill.

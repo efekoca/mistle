@@ -753,7 +753,8 @@ impl CatSchedule {
 
     fn state_delay(&self) -> Ms {
         match (self.state, self.stage) {
-            (Sleep, Stage::Hold) if self.blocked() => Ms::MAX,
+            (Sleep, Stage::Hold) if self.passed() => Ms::MAX,
+            (Sleep, Stage::Hold) if self.working => self.nap_left(),
             (Sit | Loaf, Stage::Hold) if self.visiting || self.plow => Ms::MAX,
             (SitFront, Stage::Hold) if self.plow && self.plow_reacted => Ms::MAX,
             (Stand, _) if self.stand_from == Rub && self.plow && !self.plow_reacted => Ms::MAX,
@@ -905,6 +906,8 @@ impl CatSchedule {
                 | Sit
                 | Loaf
                 | Shake
+                | WakeUp
+                | Yawn
         );
         if state == Carried {
             self.nap.inside = false;
@@ -1144,6 +1147,7 @@ impl CatSchedule {
             }
             (Loaf, _) => self.enter(LieDown),
             (LieDown, _) => self.enter(Sleep),
+            (Sleep, _) if self.working => self.nap_again(),
             (Sleep, _) => self.enter(WakeUp),
             (WakeUp, _) => {
                 self.enter(Sit);
@@ -1154,7 +1158,7 @@ impl CatSchedule {
                 }
             }
             (Yawn, _) => {
-                let rise = !self.blocked() && self.choose(SitToStand);
+                let rise = !self.blocked() && (self.nap.sleepy || self.choose(SitToStand));
                 self.enter(match rise {
                     true if self.can_leave_box() => HopOut,
                     true if !self.nap.inside => SitToStand,
