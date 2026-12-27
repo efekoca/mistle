@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use effects_core::Settings;
-use effects_core::wallpaper::change::{self, Display, Plan};
+use effects_core::wallpaper::change::{self, Display, Plan, Shown};
 use effects_core::wallpaper::{self, Variant};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -52,7 +52,7 @@ impl Pending {
         plan: Plan,
         old: &Settings,
         restoring: bool,
-        current: impl Fn(usize) -> Option<String>,
+        current: impl Fn(usize) -> Option<Shown>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
         mut set: impl FnMut(usize, &str, Option<&str>) -> Result<String, String>,
     ) -> Result<(), String> {
@@ -256,7 +256,12 @@ impl Library {
         let restoring = !next.wallpaper;
         let plan = self.plan(&screens, next, old.wallpaper, valid_picture)?;
         let workspace = NSWorkspace::sharedWorkspace();
-        let current = |index: usize| self.address(&workspace, &screens[index]);
+        let current = |index: usize| {
+            Some(Shown {
+                url: self.address(&workspace, &screens[index])?,
+                mark: Some(mark_in(behind(&workspace, &screens[index]))),
+            })
+        };
         let set = |index: usize, address: &str, original: Option<&str>| {
             let (url, placement) = split(address);
             let url =
@@ -487,7 +492,12 @@ mod tests {
             plan,
             &disk.clone(),
             scene.is_none(),
-            |i| Some(screens[i].picture()),
+            |i| {
+                Some(Shown {
+                    url: screens[i].picture(),
+                    mark: Some(mark_in(screens[i].behind.get())),
+                })
+            },
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -731,7 +741,10 @@ mod tests {
                 plan,
                 &old,
                 false,
-                |i| screens[i].current.clone(),
+                |i| {
+                    let url = screens[i].current.clone()?;
+                    Some(Shown { url, mark: None })
+                },
                 |s| {
                     disk = s.clone();
                     Ok(())
@@ -791,7 +804,10 @@ mod tests {
                 plan,
                 &old,
                 true,
-                |i| screens[i].current.clone(),
+                |i| {
+                    let url = screens[i].current.clone()?;
+                    Some(Shown { url, mark: None })
+                },
                 |s| {
                     assert_eq!(s, &next);
                     Ok(())

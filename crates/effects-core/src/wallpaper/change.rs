@@ -13,13 +13,29 @@ pub struct Display {
     pub target: Option<String>,
 }
 
+/// What a display shows at a moment.
+#[derive(Clone)]
+pub struct Shown {
+    pub url: String,
+    pub mark: Option<u8>,
+}
+
 struct Change {
     display: usize,
     key: String,
     from: String,
     was_ours: bool,
+    mark: Option<u8>,
     to: String,
     original: String,
+}
+
+impl Change {
+    /// Whether `now` is the picture `url` of this Space. One of `ours` can stand for another photo
+    /// in the next Space.
+    fn is(&self, now: &Shown, url: &str, ours: bool) -> bool {
+        now.url == url && (!ours || now.mark == self.mark || now.mark == Some(mark(&self.original)))
+    }
 }
 
 pub struct Plan {
@@ -28,6 +44,7 @@ pub struct Plan {
 }
 
 const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.";
+const CHANGED: &str = "The desktop changed. Please try again.";
 const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
 pub const DIFFERENT: &str =
     "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
@@ -100,6 +117,7 @@ impl Plan {
                     key: d.key.clone(),
                     from: current.to_owned(),
                     was_ours: d.ours,
+                    mark: d.mark,
                     to,
                     original,
                 });
@@ -114,7 +132,7 @@ impl Plan {
     pub fn execute(
         self,
         old: &Settings,
-        current: impl Fn(usize) -> Option<String>,
+        current: impl Fn(usize) -> Option<Shown>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
         mut set: impl FnMut(usize, &str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -130,8 +148,9 @@ impl Plan {
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
                 // A Space switch can invalidate the snapshot between display writes.
-                if current(change.display).as_ref() != Some(&change.from) {
-                    return Err(DIFFERENT.into());
+                let still = |now: Shown| change.is(&now, &change.from, change.was_ours);
+                if !current(change.display).is_some_and(still) {
+                    return Err(CHANGED.into());
                 }
                 let original = on.then_some(change.original.as_str());
                 set(change.display, &change.to, original)?;
@@ -149,8 +168,9 @@ impl Plan {
         let mut failed = Vec::new();
         for change in self.changes[..applied].iter().rev() {
             // The getter may still report the old picture while the write is in flight.
-            let expected =
-                current(change.display).is_some_and(|url| url == change.from || url == change.to);
+            let expected = current(change.display).is_some_and(|now| {
+                change.is(&now, &change.from, change.was_ours) || change.is(&now, &change.to, on)
+            });
             let original = change.was_ours.then_some(change.original.as_str());
             if !expected || set(change.display, &change.from, original).is_err() {
                 failed.push(&change.key);
@@ -224,6 +244,18 @@ mod tests {
             ours: url.starts_with("winter"),
             mark: None,
             target: Some(format!("winter-{key}")),
+        }
+    }
+
+    impl From<String> for Shown {
+        fn from(url: String) -> Self {
+            Self { url, mark: None }
+        }
+    }
+
+    impl From<&str> for Shown {
+        fn from(url: &str) -> Self {
+            url.to_owned().into()
         }
     }
 
@@ -451,7 +483,7 @@ mod tests {
         let mut writes = 0;
         let result = plan.execute(
             &old,
-            |_| Some(current.borrow().clone()),
+            |_| Some(current.borrow().clone().into()),
             |s| {
                 writes += 1;
                 assert_eq!(s, &next);
@@ -538,7 +570,7 @@ mod tests {
         let mut disk = old.clone();
         let result = plan.execute(
             &old,
-            |i| Some(visible[i].borrow().clone()),
+            |i| Some(visible[i].borrow().clone().into()),
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -552,9 +584,54 @@ mod tests {
             },
         );
         assert_eq!(*visible[1].borrow(), "manual");
-        assert_eq!(result, Err(DIFFERENT.into()));
+        assert_eq!(result, Err(CHANGED.into()));
         assert_eq!(*visible[0].borrow(), "winter-a");
         assert_eq!(disk, old);
+    }
+
+    #[test]
+    fn a_space_switch_cannot_give_one_photo_the_place_of_another() {
+        // Both Spaces show the same file, each over a photo of its own.
+        let [lake, forest] = ["lake", "forest"].map(|photo| Shown {
+            url: "winter-a".into(),
+            mark: Some(mark(photo)),
+        });
+        assert_ne!(lake.mark, forest.mark);
+        let mut old = enabled();
+        old.wallpaper_before.push("a", "lake");
+        old.wallpaper_before.push("a", "forest");
+        let mut next = old.clone();
+        next.wallpaper = false;
+        let displays = || {
+            let mut first = screen("a", &lake.url);
+            first.mark = lake.mark;
+            [first, screen("b", "winter-b")]
+        };
+        old.wallpaper_before.push("b", "second");
+        next.wallpaper_before.push("b", "second");
+        let wrote = RefCell::new(Vec::new());
+        let restore = |switched_after: usize| {
+            wrote.borrow_mut().clear();
+            let plan = Plan::prepare(next.clone(), true, &displays(), |_| true).unwrap();
+            plan.execute(
+                &old,
+                |i| match (i, wrote.borrow().len() < switched_after) {
+                    (0, true) => Some(lake.clone()),
+                    (0, false) => Some(forest.clone()),
+                    _ => Some("winter-b".into()),
+                },
+                |_| Ok(()),
+                |i, url, _| {
+                    wrote.borrow_mut().push((i, url.to_owned()));
+                    (i == 0).then_some(()).ok_or("rejected".into())
+                },
+            )
+        };
+        assert_eq!(restore(0), Err(CHANGED.into()));
+        assert!(wrote.borrow().is_empty());
+        // Neither does taking back a change that failed later.
+        assert!(restore(1).unwrap_err().starts_with("rejected"));
+        assert_eq!(*wrote.borrow(), [(0, "lake".into()), (1, "second".into())]);
     }
 
     #[test]
@@ -565,7 +642,7 @@ mod tests {
         let mut disk = Settings::default();
         let result = plan.execute(
             &Settings::default(),
-            |i| Some(visible[i].borrow().clone()),
+            |i| Some(visible[i].borrow().clone().into()),
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -675,7 +752,7 @@ mod tests {
         let mut disk = old.clone();
         plan.execute(
             &old,
-            |i| displays[i].current.clone(),
+            |i| displays[i].current.clone().map(Into::into),
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -770,13 +847,14 @@ mod tests {
     fn each_space_of_a_display_gets_its_own_picture_back_in_any_order() {
         let mut disk = Settings::default();
         let mut turn = |on, was_on, shown: Display| {
-            let (from, mut set) = (shown.current.clone(), None);
+            let (url, mark) = (shown.current.clone().unwrap(), shown.mark);
+            let (from, mut set) = (Shown { url, mark }, None);
             let (old, mut next) = (disk.clone(), disk.clone());
             next.wallpaper = on;
             let plan = Plan::prepare(next, was_on, &[shown], |_| true).unwrap();
             plan.execute(
                 &old,
-                |_| from.clone(),
+                |_| Some(from.clone()),
                 |s| {
                     disk = s.clone();
                     Ok(())
