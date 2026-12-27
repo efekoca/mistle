@@ -376,6 +376,8 @@ function renderApp() {
   // Capture focus & scroll state before replacing content
   const prevScrollEl = root.querySelector(".scroll-body");
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+  const held = prevScrollTop > 0 ? prevScrollEl.querySelector("[data-focus-id]:hover") : null;
+  const heldTop = held?.getBoundingClientRect().top;
   const activeEl = document.activeElement;
   const inApp = Boolean(activeEl && root.contains(activeEl));
   let focusTargetId = pendingFocusId;
@@ -620,8 +622,11 @@ function renderApp() {
   root.appendChild(chrome);
   root.appendChild(scrollBody);
 
-  const tabChanged = store.activeTab !== lastRenderedTab;
-  scrollBody.scrollTop = tabChanged || pendingScrollTop ? 0 : prevScrollTop;
+  const toTop = pendingScrollTop || store.activeTab !== lastRenderedTab;
+  scrollBody.scrollTop = toTop ? 0 : prevScrollTop;
+  // What the pointer is on stays under it when something above comes or goes.
+  const heldNow = held && !toTop ? findByFocusId(scrollBody, held.dataset.focusId) : null;
+  if (heldNow) scrollBody.scrollTop += heldNow.getBoundingClientRect().top - heldTop;
   pendingScrollTop = false;
   const targetSelector = pendingScrollSelector;
   pendingScrollSelector = null;
@@ -757,6 +762,10 @@ function renderConnectionScreen() {
   );
 }
 
+function findByFocusId(root, focusId) {
+  return root.querySelector(`[data-focus-id="${CSS.escape(focusId)}"]`);
+}
+
 function restoreFocus(
   root,
   focusId,
@@ -767,7 +776,7 @@ function restoreFocus(
 ) {
   if (getActiveDialog()) return;
   if (focusId) {
-    const el = root.querySelector(`[data-focus-id="${CSS.escape(focusId)}"]`);
+    const el = findByFocusId(root, focusId);
     if (el && !el.disabled) {
       el.focus({ preventScroll: true });
       if (

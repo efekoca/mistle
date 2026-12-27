@@ -459,6 +459,33 @@ test("a reset tree is confirmed only once the agent has saved it", (t) => {
   assert.ok(!app.textContent.includes("Position reset."));
 });
 
+test("a control stays under the pointer when a line above it comes and goes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = () => [...app].find((el) => el.className === "scroll-body");
+  const hasLine = () => app.textContent.includes("Position reset.");
+  const top = () => 900 + (hasLine() ? 23 : 0) - page().scrollTop;
+  t.mock.method(FakeNode.prototype, "querySelector", function (selector) {
+    if (selector === ".scroll-body") return page();
+    if (selector === "[data-focus-id]:hover") return button("obj-layer:moving", this);
+    return button(selector.match(/^\[data-focus-id="(.+)"\]$/)?.[1], this);
+  });
+  FakeNode.prototype.getBoundingClientRect = () => ({ top: top() });
+  t.after(() => { delete FakeNode.prototype.getBoundingClientRect; });
+
+  state({ objects_error: null, applied: null });
+  button("tab:objects").listeners.click();
+  tick();
+  for (const scrolled of [600, 0]) {
+    page().scrollTop = scrolled;
+    state({ objects_error: null, applied: { type: "reset_tree_positions" } });
+    tick();
+    assert.deepEqual([hasLine(), page().scrollTop], [true, scrolled && 623]);
+    t.mock.timers.tick(2500);
+    tick();
+    assert.deepEqual([hasLine(), page().scrollTop], [false, scrolled]);
+  }
+});
+
 test("gifts changed in the tour count only once the agent has saved them", () => {
   host({ type: "host_info", start_tour: true });
   state({ recipe_trial: null, applied: null });
