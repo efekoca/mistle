@@ -1,38 +1,47 @@
 //! Wakes a message loop for a queue, once for all that waits in it.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-const IDLE: u8 = 0;
-const ASKED: u8 = 1;
-const POSTED: u8 = 2;
+const IDLE: u64 = 0;
+/// Added to a request once its message is out.
+const POSTED: u64 = 1;
 
 /// A full message queue can refuse the wake while Home is busy. Until its message is out the loop
 /// has to look at the queue by itself.
 #[derive(Default)]
-pub struct Wake(AtomicU8);
+pub struct Wake {
+    /// An even number for each, so that a message that is out never speaks for a later request.
+    requests: AtomicU64,
+    last: AtomicU64,
+}
 
 impl Wake {
     /// Called after adding to the queue. `post` says whether the message went out.
     pub fn request(&self, post: impl FnOnce() -> bool) {
-        if self.0.load(Ordering::Acquire) == POSTED {
+        if self.last.load(Ordering::Acquire) & POSTED != 0 {
             return;
         }
-        self.0.store(ASKED, Ordering::Release);
+        let asked = self.requests.fetch_add(2, Ordering::Relaxed) + 2;
+        self.last.store(asked, Ordering::Release);
         if post() {
-            let _ = self
-                .0
-                .compare_exchange(ASKED, POSTED, Ordering::AcqRel, Ordering::Acquire);
+            let _ = self.last.compare_exchange(
+                asked,
+                asked | POSTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
         }
     }
 
     /// Called before reading the queue.
     pub fn clear(&self) {
-        self.0.swap(IDLE, Ordering::AcqRel);
+        self.last.swap(IDLE, Ordering::AcqRel);
     }
 
     /// Whether something waits that no message is sure to come for.
     pub fn needs_a_look(&self) -> bool {
-        self.0.load(Ordering::Acquire) == ASKED
+        let last = self.last.load(Ordering::Acquire);
+        last != IDLE && last & POSTED == 0
     }
 }
 
@@ -86,6 +95,17 @@ mod tests {
             true
         });
         assert!(posted);
+    }
+
+    #[test]
+    fn a_message_never_speaks_for_a_later_refused_request() {
+        let wake = Wake::default();
+        wake.request(|| {
+            wake.clear();
+            wake.request(|| false);
+            true
+        });
+        assert!(wake.needs_a_look());
     }
 
     #[test]
