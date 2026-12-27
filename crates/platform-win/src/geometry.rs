@@ -1032,6 +1032,11 @@ impl Coalescer {
     }
 
     #[cfg(any(windows, test))]
+    pub(crate) fn retry_enumeration(&mut self, at: f64) {
+        self.recheck_at.get_or_insert(at + 1.);
+    }
+
+    #[cfg(any(windows, test))]
     pub(crate) fn events_lost(&mut self, at: f64) {
         // A discarded event could have ended a drag or started a minimise transition.
         self.end_drag();
@@ -2081,6 +2086,20 @@ pub(crate) mod tests {
         assert_eq!(coalescer.tick(deadline), Action::EnumerateAll);
         assert_eq!(coalescer.next_deadline(), None);
         assert_eq!(coalescer.tick(deadline + 1.0), Action::None);
+    }
+
+    #[test]
+    fn a_failed_enumeration_retries_even_on_a_quiet_desktop() {
+        let mut c = Coalescer::new();
+        c.note_full_enumeration(1.);
+        c.retry_enumeration(1.);
+        assert_eq!(c.next_deadline(), Some(2.));
+        assert_eq!(c.tick(1.5), Action::None);
+        assert_eq!(c.tick(2.), Action::EnumerateAll);
+        assert_eq!(c.next_deadline(), None);
+        c.retry_enumeration(2.);
+        c.reset();
+        assert_eq!(c.next_deadline(), None);
     }
 
     #[test]

@@ -236,8 +236,7 @@ impl Tracker {
         self.paused.load(Acquire)
     }
 
-    /// True when the tracker is actively listening and has published at least one full snapshot
-    /// since the latest `start` or `resume`.
+    /// True when the tracker is active and its latest full pass in this session succeeded.
     pub fn has_fresh_snapshot(&self) -> bool {
         !self.paused.load(Acquire)
             && self.published_epoch.load(Acquire) == self.target_epoch.load(Acquire)
@@ -569,6 +568,8 @@ fn enumerate_all(state: &mut LoopState, at: f64) -> bool {
     };
     // SAFETY: `ctx` lives for the synchronous duration of `EnumWindows`.
     if let Err(err) = unsafe { EnumWindows(Some(collect_window), LPARAM(&raw mut ctx as isize)) } {
+        state.published_epoch.store(0, Release);
+        state.coalescer.retry_enumeration(at);
         eprintln!("EnumWindows failed: {err}");
         return false;
     }

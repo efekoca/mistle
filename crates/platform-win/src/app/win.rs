@@ -2002,6 +2002,7 @@ fn poll_hesper_surprise() {
             && app.store.settings.hesper_auto()
             && app.event_available()
             && app.current_event == Event::Idle
+            && app.tracker.has_fresh_snapshot()
             && let Some(preferred) = app.desktop.poll_hesper_ready(
                 Duration::from_secs_f64(stats::since_start()),
                 local_calendar_now(),
