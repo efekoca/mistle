@@ -145,28 +145,32 @@ fn report_error() {
 
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    WRITES.exec_async(|| {
-        let pending = DESKTOP.lock().unwrap().desks.take_write();
-        let Some(snapshot) = pending else { return };
-        let result = write_objects(snapshot);
-        let mut desktop = DESKTOP.lock().unwrap();
-        if desktop.error.as_ref() != result.as_ref().err() {
-            desktop.error = result.as_ref().err().cloned();
-            DispatchQueue::main().exec_async(report_error);
-        }
-        if let Err(message) = result {
-            desktop.desks.write_failed();
-            eprintln!("{message}");
-        }
-    });
+    WRITES.exec_async(write);
 }
 
-/// Waits for every queued write.
-pub(crate) fn flush() {
-    if DESKTOP.lock().unwrap().desks.has_unsaved_changes() {
-        save();
+fn write() {
+    let pending = DESKTOP.lock().unwrap().desks.take_write();
+    let Some(snapshot) = pending else { return };
+    let result = write_objects(snapshot);
+    let mut desktop = DESKTOP.lock().unwrap();
+    if desktop.error.as_ref() != result.as_ref().err() {
+        desktop.error = result.as_ref().err().cloned();
+        DispatchQueue::main().exec_async(report_error);
     }
-    WRITES.exec_sync(|| {});
+    if let Err(message) = result {
+        desktop.desks.write_failed();
+        eprintln!("{message}");
+    }
+}
+
+/// Waits for the queued writes, then saves what they left: the last release, or an edit whose
+/// write failed.
+pub(crate) fn flush() {
+    WRITES.exec_sync(|| {
+        if DESKTOP.lock().unwrap().desks.has_unsaved_changes() {
+            write();
+        }
+    });
 }
 
 // Prepare and commit under DESKTOP, but release it during disk I/O so the render thread never
@@ -753,6 +757,30 @@ mod tests {
             std::fs::read(dir.join("objects.corrupt-0")).unwrap(),
             b"broken"
         );
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn quitting_retries_a_write_that_fails_while_it_waits() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-retry-{}", std::process::id()));
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |desk, _, _, _| {
+            desk.add(300.);
+            assert!(desk.step_on_desktop(1. / 30., None, &[]));
+        });
+        let (writing, started) = std::sync::mpsc::channel();
+        WRITES.exec_async(move || {
+            DESKTOP.lock().unwrap().desks.take_write().unwrap();
+            writing.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            DESKTOP.lock().unwrap().desks.write_failed();
+        });
+        started.recv().unwrap();
+        flush();
+        let saved = Objects::load(&dir.join("objects.json"));
+        assert_eq!(saved.screens["A"][0].x, 300.);
         load(None);
         std::fs::remove_dir_all(dir).unwrap();
     }

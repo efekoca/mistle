@@ -226,10 +226,7 @@ struct HesperState {
     schedule: Option<hesper_schedule::Schedule>,
 }
 
-enum WriteJob {
-    Run(Box<dyn FnOnce() + Send>),
-    Flush(mpsc::Sender<()>),
-}
+type WriteJob = Box<dyn FnOnce() + Send>;
 
 struct WriterHandle {
     tx: mpsc::Sender<WriteJob>,
@@ -241,6 +238,40 @@ struct StoreInner {
     memory: Mutex<MemoryState>,
     hesper: Mutex<HesperState>,
     on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+impl StoreInner {
+    fn save(&self) {
+        let pending = self.desktop.lock().unwrap().desks.take_write();
+        let Some(snapshot) = pending else { return };
+        let result = write_objects(snapshot);
+        let changed = {
+            let mut state = self.desktop.lock().unwrap();
+            let next_error = result.as_ref().err();
+            if next_error.is_some() {
+                state.desks.write_failed();
+            }
+            if state.objects_error.as_ref() != next_error {
+                state.objects_error = next_error.cloned();
+                true
+            } else {
+                false
+            }
+        };
+        if let Err(message) = result {
+            eprintln!("{message}");
+        }
+        if changed {
+            (self.on_change)();
+        }
+    }
+
+    /// The last release, or an edit whose write failed.
+    fn save_pending(&self) {
+        if self.desktop.lock().unwrap().desks.has_unsaved_changes() {
+            self.save();
+        }
+    }
 }
 
 /// Owned desktop objects, memory card, and Hesper schedule store backed by a serial writer thread.
@@ -357,12 +388,7 @@ impl DesktopStore {
             .name("mistle-objects".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    match job {
-                        WriteJob::Run(run) => run(),
-                        WriteJob::Flush(done) => {
-                            let _ = done.send(());
-                        }
-                    }
+                    job();
                 }
             })
             .expect("spawn mistle-objects thread");
@@ -379,7 +405,7 @@ impl DesktopStore {
             return false;
         };
         let inner = Arc::clone(&self.inner);
-        tx.send(WriteJob::Run(Box::new(move || f(&inner)))).is_ok()
+        tx.send(Box::new(move || f(&inner))).is_ok()
     }
 
     fn run_sync<T: Send + 'static>(
@@ -389,10 +415,10 @@ impl DesktopStore {
         let tx = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone())?;
         let inner = Arc::clone(&self.inner);
         let (reply_tx, reply_rx) = mpsc::channel();
-        tx.send(WriteJob::Run(Box::new(move || {
+        tx.send(Box::new(move || {
             let value = f(&inner);
             let _ = reply_tx.send(value);
-        })))
+        }))
         .ok()?;
         reply_rx.recv().ok()
     }
@@ -571,62 +597,20 @@ impl DesktopStore {
 
     /// Queues an asynchronous save of every display's desktop objects on `"mistle-objects"`.
     pub fn save_async(&self) {
-        self.send_async(|inner| {
-            let pending = inner.desktop.lock().unwrap().desks.take_write();
-            let Some(snapshot) = pending else { return };
-            let result = write_objects(snapshot);
-            let changed = {
-                let mut state = inner.desktop.lock().unwrap();
-                let next_error = result.as_ref().err();
-                if next_error.is_some() {
-                    state.desks.write_failed();
-                }
-                if state.objects_error.as_ref() != next_error {
-                    state.objects_error = next_error.cloned();
-                    true
-                } else {
-                    false
-                }
-            };
-            if let Err(message) = result {
-                eprintln!("{message}");
-            }
-            if changed {
-                (inner.on_change)();
-            }
-        });
+        self.send_async(StoreInner::save);
     }
 
-    fn save_pending(&self) {
-        if self
-            .inner
-            .desktop
-            .lock()
-            .unwrap()
-            .desks
-            .has_unsaved_changes()
-        {
-            self.save_async();
-        }
-    }
-
-    /// Saves the last release and waits for queued writes before answering a sign-out request.
+    /// Waits for the queued writes and saves what they left, before answering a sign-out request.
     pub fn flush(&self) {
-        self.save_pending();
-        let Some(tx) = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone()) else {
-            return;
-        };
-        let (done_tx, done_rx) = mpsc::channel();
-        if tx.send(WriteJob::Flush(done_tx)).is_ok() {
-            let _ = done_rx.recv();
-        }
+        self.run_sync(StoreInner::save_pending);
     }
 
     /// Drains queued writes, stops the `"mistle-objects"` thread, and joins it.
     pub fn shutdown(&self) {
-        self.save_pending();
         let handle = self.writer.lock().unwrap().take();
         if let Some(WriterHandle { tx, thread }) = handle {
+            let inner = Arc::clone(&self.inner);
+            let _ = tx.send(Box::new(move || inner.save_pending()));
             drop(tx);
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
@@ -1203,6 +1187,34 @@ mod tests {
         std::fs::remove_dir(&partial).unwrap();
         store.shutdown();
         assert_eq!(Objects::load(&path).screens["A"][0].x, 300.);
+    }
+
+    #[test]
+    fn quitting_retries_a_write_that_fails_while_it_waits() {
+        for sign_out in [true, false] {
+            let dir = TempDir::new("retry-late");
+            let store =
+                DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+            store.desk("A", [800., 500.], |desk, _, _, _| {
+                desk.add(300.);
+                assert!(desk.step_on_desktop(1. / 30., None, &[]));
+            });
+            let (writing, started) = mpsc::channel();
+            store.send_async(move |inner| {
+                inner.desktop.lock().unwrap().desks.take_write().unwrap();
+                writing.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                inner.desktop.lock().unwrap().desks.write_failed();
+            });
+            started.recv().unwrap();
+            if sign_out {
+                store.flush();
+            } else {
+                store.shutdown();
+            }
+            let saved = Objects::load(&dir.path().join("objects.json"));
+            assert_eq!(saved.screens["A"][0].x, 300.);
+        }
     }
 
     #[test]
