@@ -3,10 +3,10 @@
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dispatch2::{DispatchQueue, DispatchRetained};
+use dispatch2::DispatchQueue;
 use effects_core::hesper_schedule::{self, Activity, Calendar, Schedule, Visits};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Presentation};
@@ -155,14 +155,16 @@ pub(super) fn started() {
     };
     let visits = runtime.schedule.lock().unwrap().started(now(), calendar);
     if let Some(path) = runtime.path.clone() {
-        static WRITES: LazyLock<DispatchRetained<DispatchQueue>> =
-            LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.visits", None));
-        WRITES.exec_async(move || {
-            if let Err(e) = visits.save(&path) {
-                eprintln!("Cannot save Hesper's visit count: {e}");
-            }
-        });
+        save_visits(path, visits);
     }
+}
+
+fn save_visits(path: PathBuf, visits: Visits) {
+    crate::hit::WRITES.exec_async(move || {
+        if let Err(e) = visits.save(&path) {
+            eprintln!("Cannot save Hesper's visit count: {e}");
+        }
+    });
 }
 
 pub(super) struct Opportunity {
@@ -235,6 +237,17 @@ pub(crate) fn poll(read_at: Instant, idle: impl FnOnce() -> Option<Duration>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quitting_waits_for_the_visit_count() {
+        let _profile = crate::hit::PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-visit-{}", std::process::id()));
+        let path = dir.join("visits.json");
+        save_visits(path.clone(), Visits::default());
+        crate::hit::flush();
+        assert!(path.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn idle_time_is_read_once_a_second_and_counted_on_in_between() {
