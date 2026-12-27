@@ -38,7 +38,7 @@ use crate::displays::{self, KeyedMonitor, ResolvedMonitors};
 use crate::geometry::{DisplayLayout, Monitor, Taskbar, taskbar_surface};
 use crate::login::{Login, ProtocolStatus};
 use crate::objects;
-use crate::overlay;
+use crate::overlay::{self, RetryBackoff};
 use crate::scene::tree;
 use crate::stats::{self, since_start};
 use crate::system::{self, SystemState};
@@ -1033,6 +1033,16 @@ fn after_wallpaper_sync(next: Option<NextChange>, retry: bool) -> Option<u32> {
         .min()
 }
 
+/// From 2 s up to a minute between the tries to open the wallpaper control.
+const WALLPAPER_OPENING: RetryBackoff = RetryBackoff::new(2_000_000_000, 60_000_000_000);
+const WALLPAPER_OPEN_TRIES: u32 = 8;
+
+/// The wait before the next try. After three minutes only a command or a new Explorer asks.
+fn wallpaper_open_delay_ms(opening: &mut RetryBackoff) -> Option<u32> {
+    let delay = opening.record_failure(0) / 1_000_000;
+    (opening.failures() < WALLPAPER_OPEN_TRIES).then(|| clamp_timer_ms(delay.into()))
+}
+
 fn resolve_wallpaper_timer(
     result: &Result<Option<u32>, String>,
     wallpaper_on: bool,
@@ -1139,10 +1149,7 @@ fn advance_wallpaper_with<B: wallpaper::Backend>(
     mode: WallpaperTime,
     persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
-    if !settings.wallpaper || targets.is_empty() {
-        return Ok(None);
-    }
-    // A failed sync may still need to capture originals before any monitor is ours.
+    // A sync that failed, or never ran, may still need to capture or bring back originals.
     if manager.retry_sync {
         return sync_wallpaper_with(
             manager,
@@ -1153,6 +1160,9 @@ fn advance_wallpaper_with<B: wallpaper::Backend>(
             wallpaper::is_restorable_file,
             persist,
         );
+    }
+    if !settings.wallpaper || targets.is_empty() {
+        return Ok(None);
     }
     let next_due = manager.advance_due_for_mode(
         settings.scene(),
@@ -6896,6 +6906,13 @@ mod tests {
         );
         assert_eq!(resolve_wallpaper_timer(&Ok(None), true), None);
         assert_eq!(resolve_wallpaper_timer(&Ok(None), false), None);
+
+        let mut opening = WALLPAPER_OPENING;
+        let waits: Vec<_> = (0..9)
+            .map(|_| wallpaper_open_delay_ms(&mut opening).map(|ms| ms / 1_000))
+            .collect();
+        assert_eq!(waits[..7], [2, 4, 8, 16, 32, 60, 60].map(Some));
+        assert_eq!(waits[7..], [None, None]);
         assert_eq!(
             resolve_wallpaper_timer(&Err("COM transient error".into()), true),
             Some(WALLPAPER_RETRY_MS)
@@ -7964,7 +7981,26 @@ mod tests {
             Some(r"C:\orig-a.jpg")
         );
         assert_eq!(manager.active_ownership(targets), [true]);
-        restore_wallpaper_on_quit_with(&mut manager, &mut startup, targets, |_| true, |_| Ok(()))
+
+        // A control that opened late also brings back what an earlier session left behind.
+        startup.wallpaper = false;
+        startup.wallpaper_before = Previous::default();
+        startup.wallpaper_before.push("mon-a", "");
+        manager.retry_sync = true;
+        let late = advance_wallpaper_with(
+            &mut manager,
+            &mut startup,
+            targets,
+            noon,
+            WallpaperTime::Auto,
+            |_| Ok(()),
+        );
+        assert_eq!(late, Ok(None));
+        assert_eq!(startup.wallpaper_before, Previous::default());
+        assert_eq!(manager.active_ownership(targets), [false]);
+        manager
+            .backend()
+            .set_wallpaper("dev-a", r"C:\orig-a.jpg")
             .unwrap();
 
         // Enable wallpaper under Night mode at 12:30 -> selects `-3.jpg` and returns Ok(None).

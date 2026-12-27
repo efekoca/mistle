@@ -57,16 +57,17 @@ use super::{
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
-    advance_wallpaper_with, align_wallpaper_ownership, apply_wallpaper_command_with,
-    build_motion_state, build_panel_model, classify_foreground_game, copy_wallpaper_fields,
-    covered_motion_monitors, effective_taskbars, evaluate_pause, format_power_setup,
-    format_screen_setup, format_snow_setup, is_framed_maximised, is_wallpaper_setting_change,
-    merge_wallpaper_ownership, pair_wallpaper_ownership, plan_break_timer, plan_console_attach,
-    plan_layout_change, plan_monitor_specs, recipe_scene_command, recovery_delay_ms,
-    recovery_pause_decision, resolve_home_exe_current, resolve_tray_make_screen,
-    resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
-    sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
-    taskbar_wait, unix_ms_to_filetime_ticks, update_resolved_monitors, window_corner_radius,
+    WALLPAPER_OPENING, advance_wallpaper_with, align_wallpaper_ownership,
+    apply_wallpaper_command_with, build_motion_state, build_panel_model, classify_foreground_game,
+    copy_wallpaper_fields, covered_motion_monitors, effective_taskbars, evaluate_pause,
+    format_power_setup, format_screen_setup, format_snow_setup, is_framed_maximised,
+    is_wallpaper_setting_change, merge_wallpaper_ownership, pair_wallpaper_ownership,
+    plan_break_timer, plan_console_attach, plan_layout_change, plan_monitor_specs,
+    recipe_scene_command, recovery_delay_ms, recovery_pause_decision, resolve_home_exe_current,
+    resolve_tray_make_screen, resolve_wallpaper_timer, restore_wallpaper_on_exit_with,
+    sync_tracking_counters, sync_wallpaper_with, system_time_to_unix_ms,
+    system_transition_rechecks_break, take_tray_sync, taskbar_wait, unix_ms_to_filetime_ticks,
+    update_resolved_monitors, wallpaper_open_delay_ms, window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
@@ -74,7 +75,7 @@ use crate::geometry::{DisplayLayout, is_candidate_ignored};
 use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
-use crate::overlay::OverlayWindow;
+use crate::overlay::{OverlayWindow, RetryBackoff};
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
 use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
@@ -358,6 +359,7 @@ struct App {
     wallpaper_library: Option<Library>,
     wallpaper_owned: Vec<(String, bool)>,
     wallpaper_in_flight: bool,
+    wallpaper_opening: RetryBackoff,
     wallpaper_scenes: Vec<String>,
     ambient: Option<ambient::Controller>,
     last_motion: Option<ambient::MotionState>,
@@ -1473,6 +1475,38 @@ fn try_with_app<R>(f: impl FnOnce(&mut App) -> R) -> BorrowApp<R> {
     outcome
 }
 
+/// Whether the wallpaper control is open. Explorer may not answer yet when Mistle starts with
+/// Windows.
+fn open_wallpaper() -> bool {
+    let missing = APP.with(|cell| {
+        let mut slot = cell.try_borrow_mut().ok()?;
+        let app = slot.as_mut()?;
+        let missing = app.store.is_saving() && app.wallpaper.is_none() && !app.wallpaper_in_flight;
+        app.wallpaper_in_flight |= missing;
+        Some(missing)
+    });
+    if missing != Some(true) {
+        return false;
+    }
+    let manager = open_wallpaper_manager();
+    let opened = manager.is_some();
+    let _ = try_with_app(|app| {
+        app.wallpaper_in_flight = false;
+        let next = if let Some(mut manager) = manager {
+            manager.retry_sync = true;
+            app.wallpaper_scenes = manager.library().scenes().to_vec();
+            app.wallpaper_library = Some(manager.library().clone());
+            app.wallpaper = Some(manager);
+            app.wallpaper_watch = watch_wallpaper(UiWindow::new(app.control_hwnd));
+            Some(USER_TIMER_MIN)
+        } else {
+            wallpaper_open_delay_ms(&mut app.wallpaper_opening)
+        };
+        app.set_timer(TIMER_WALLPAPER_CHANGE, next);
+    });
+    opened
+}
+
 fn open_wallpaper_manager() -> Option<WinManager> {
     let Some(folder) = Library::default_folder() else {
         eprintln!("Wallpaper library folder unavailable.");
@@ -1536,7 +1570,10 @@ fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
 }
 
 fn checkout_wallpaper() -> WallpaperCheckout {
-    checkout_wallpaper_inner(false)
+    match checkout_wallpaper_inner(false) {
+        WallpaperCheckout::Unavailable if open_wallpaper() => checkout_wallpaper_inner(false),
+        checkout => checkout,
+    }
 }
 
 fn query_job_ownership(job: &WallpaperJob) -> Vec<(String, bool)> {
@@ -1629,16 +1666,13 @@ fn sync_wallpaper() {
 }
 
 fn advance_wallpaper_due() {
-    let mut job = match checkout_wallpaper() {
+    let mut job = match checkout_wallpaper_inner(false) {
         WallpaperCheckout::Ready(job) => job,
         WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
             defer(|d| d.advance_wallpaper = true);
             return;
         }
-        WallpaperCheckout::Unavailable => {
-            let _ = try_with_app(|app| app.set_timer(TIMER_WALLPAPER_CHANGE, None));
-            return;
-        }
+        WallpaperCheckout::Unavailable => return sync_wallpaper(),
     };
     let result = advance_wallpaper_with(
         &mut job.manager,
@@ -2084,11 +2118,15 @@ fn handle_time_change() {
 fn handle_explorer_restarted() {
     match try_with_app(|app| {
         app.notify_explorer_restarted();
-        app.store.path.clone()
+        (app.store.path.clone(), app.wallpaper.is_some())
     }) {
-        BorrowApp::Ran(settings) => {
+        BorrowApp::Ran((settings, wallpaper_open)) => {
             TASKBAR_HOOK.set(EventHook::taskbar());
-            refresh_wallpaper_ownership();
+            if wallpaper_open {
+                refresh_wallpaper_ownership();
+            } else {
+                sync_wallpaper();
+            }
             // The new one shows the taskbar and the icons, and cannot bring the windows back.
             if hide::active() {
                 show_else();
@@ -2712,6 +2750,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             wallpaper_library: None,
             wallpaper_owned: Vec::new(),
             wallpaper_in_flight: false,
+            wallpaper_opening: WALLPAPER_OPENING,
             wallpaper_scenes: Vec::new(),
             ambient,
             last_motion: None,
@@ -2730,7 +2769,7 @@ fn run_inner(options: Options) -> Result<(), String> {
     FOREGROUND_HOOK.set(EventHook::foreground());
     TASKBAR_HOOK.set(EventHook::taskbar());
 
-    let wallpaper = saving.then(open_wallpaper_manager).flatten();
+    let wallpaper_open = open_wallpaper();
     // Poll notification state fresh after COM/shell startup and schedule a short follow-up poll
     // so transient MSIX/Start Menu dismissal settles cleanly.
     with_tls(&WATCHER, Watcher::poll_notification_and_schedule_followup);
@@ -2747,16 +2786,12 @@ fn run_inner(options: Options) -> Result<(), String> {
         // Re-read foreground after installing `FOREGROUND_HOOK` so any switch during startup is
         // never missed.
         app.refresh_foreground_local();
-        if let Some(manager) = wallpaper {
-            app.wallpaper_scenes = manager.library().scenes().to_vec();
-            app.wallpaper_library = Some(manager.library().clone());
-            app.wallpaper = Some(manager);
-            app.wallpaper_watch = watch_wallpaper(ui_window);
-        }
         app.sync_pause_and_tracking();
         app.request_login(None);
     });
-    sync_wallpaper();
+    if wallpaper_open {
+        sync_wallpaper();
+    }
     // Skip tray creation in `--measure` mode so it never collides with a running agent's GUID.
     if saving
         && let BorrowApp::Ran(Some((status, user_paused))) = try_with_app(App::take_tray_update)
