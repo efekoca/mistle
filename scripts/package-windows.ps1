@@ -152,7 +152,7 @@ function Get-ValidatedWallpapers {
     $scheduleCount = 0
 
     foreach ($jsonFile in $jsonFiles) {
-        if ($jsonFile.Name -cnotmatch '^(.+)-(\d+)x(\d+)\.json$') {
+        if ($jsonFile.Name -cnotmatch '^(.+)-([0-9]+)x([0-9]+)\.json\z') {
             continue
         }
         $scene = $Matches[1]
@@ -166,7 +166,11 @@ function Get-ValidatedWallpapers {
         }
 
         try {
-            $schedule = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json -NoEnumerate
+            # Mistle takes plain UTF-8 only. Get-Content would read other encodings too.
+            $bytes = [System.IO.File]::ReadAllBytes($jsonFile.FullName)
+            if ($bytes[0] -eq 0xEF) { throw "It starts with a byte order mark." }
+            $text = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+            $schedule = $text | ConvertFrom-Json -NoEnumerate
         }
         catch {
             throw "Failed to parse wallpaper schedule '$($jsonFile.FullName)': $_"
@@ -208,7 +212,7 @@ function Get-ValidatedWallpapers {
             if ([string]::IsNullOrEmpty($fileName) -or ($fileName -eq ".") -or ($fileName -eq "..") -or ($fileName -match '[\\/:\p{Cc}]')) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has invalid frame filename '$fileName'."
             }
-            if ($fromTime -cnotmatch '^(\d{2}):(\d{2})(?::(\d{2}))?$') {
+            if ($fromTime -cnotmatch '^([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?\z') {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has invalid time '$fromTime' (expected HH:MM or HH:MM:SS)."
             }
             $hour = [int]$Matches[1]

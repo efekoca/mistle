@@ -60,6 +60,13 @@ for width in '"1"' '[1]'; do
 done
 schedule '{"frames":[{"File":"day.jpg","from":"06:00"}]}'
 refuses "missing 'file' or 'from'"
+schedule '{"frames":[{"file":"day.jpg","from":"06:00\n"}]}'
+refuses "invalid time"
+json="$tmp/target/windows-wallpapers/fjord-1x1.json"
+{ printf '\377\376'; printf '%s' "$good" | iconv -f UTF-8 -t UTF-16LE; } > "$json"
+refuses "Failed to parse"
+{ printf '\357\273\277'; printf '%s' "$good"; } > "$json"
+refuses "Failed to parse"
 schedule "$good"
 
 version 1.2.3
