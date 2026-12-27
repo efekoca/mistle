@@ -430,6 +430,13 @@ test("a reset tree is confirmed only once the agent has saved it", (t) => {
   t.mock.timers.tick(2500);
   tick();
   assert.ok(!app.textContent.includes("Position reset."));
+
+  state({ ...shown, applied: { type: "reset_tree_positions" } });
+  button("tree-reset-pos").listeners.click();
+  host({ type: "agent_message", message: { type: "error", message: "Couldn’t save desktop positions." } });
+  tick();
+  assert.ok(app.textContent.includes("Couldn’t save desktop positions."));
+  assert.ok(!app.textContent.includes("Position reset."));
 });
 
 test("gifts changed in the tour count only once the agent has saved them", () => {

@@ -228,6 +228,7 @@ function sendAgentCommand(command) {
   if (command?.type !== "preview_recipe") {
     store.uiState.pendingRecipeTryUntil = 0;
   }
+  if (command?.type === "reset_tree_positions") hideTreeReset();
   if (store.uiState.tourPreviewing && command) {
     if (command.type === "set_paused" && command.paused) {
       endTourPreviewIfNeeded();
@@ -300,9 +301,14 @@ function openTourTreeEditor() {
   );
 }
 
+function hideTreeReset() {
+  clearTimeout(store.uiState.treePositionResetTimer);
+  store.uiState.treePositionReset = false;
+}
+
 function confirmTreeReset() {
   const { uiState } = store;
-  clearTimeout(uiState.treePositionResetTimer);
+  hideTreeReset();
   uiState.treePositionReset = true;
   announceStatus("Position reset.");
   uiState.treePositionResetTimer = setTimeout(() => {
@@ -827,11 +833,7 @@ onHostMessage((msg) => {
           store.uiState.recipeCopiedTimer = null;
         }
         store.uiState.recipeCopied = false;
-        if (store.uiState.treePositionResetTimer != null) {
-          clearTimeout(store.uiState.treePositionResetTimer);
-          store.uiState.treePositionResetTimer = null;
-        }
-        store.uiState.treePositionReset = false;
+        hideTreeReset();
         store.uiState.treeSizeDraft = null;
         store.uiState.windowSnowDraft = null;
         store.uiState.catNameDraft = null;
