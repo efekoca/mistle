@@ -203,7 +203,7 @@ impl Burst {
                     .filter(|_| support.is_some() || self.push > 0.);
                 let heap = base.map(|slot| self.heap(bed, slot));
                 for chunk in &mut self.chunks {
-                    if let Some((slot, area)) = chunk.advance(bed) {
+                    if let Some((slot, area)) = chunk.advance(bed, self.surface) {
                         match heap.as_ref().filter(|_| base == Some(slot)) {
                             Some(h) => {
                                 let x = h.x + self.carry * 0.11;
@@ -437,8 +437,10 @@ impl Burst {
 }
 
 impl Chunk {
-    fn advance(&mut self, bed: &Bed) -> Option<(usize, f64)> {
-        let blade = bed.blade([self.x, self.y], 0.6 * self.radii[0]);
+    fn advance(&mut self, bed: &Bed, from: ShatterSurface) -> Option<(usize, f64)> {
+        let surface = self.contact.map_or(from, |(s, _)| s);
+        let (lies, at) = (self.contact.is_some(), [self.x, self.y]);
+        let blade = bed.blade(surface, lies, at, 0.6 * self.radii[0]);
         if let Some([_, speed]) = blade {
             self.vx = self.vx.max(speed);
         }

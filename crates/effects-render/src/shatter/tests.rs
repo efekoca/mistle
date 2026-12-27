@@ -1035,6 +1035,46 @@ fn a_pass_that_falls_from_the_dock_to_the_floor_has_one_undo() {
 }
 
 #[test]
+fn the_plow_passes_below_what_breaks_on_a_window() {
+    let mut snow = Snow::new(1200., 800., DENSITIES[0].1, 30.);
+    let window = Window {
+        id: 77,
+        frame: Rect::new(220., 300., 360., 140.),
+        seen: 0.,
+    };
+    snow.step(&[window], &[]);
+    snow.set_plow(Some([400., 410.]), false);
+    let mut params = *snow.step(&[window], &[]);
+    let mut pushes = |surface, lies, y: f64, top: f32| {
+        params.surface[1].y = top;
+        let bed = Bed {
+            coat_bed: None,
+            params: &params,
+            frame: 0,
+            owners: &snow.owners,
+            clean: false,
+        };
+        bed.blade(surface, lies, [405., y], 6.).is_some()
+    };
+    let ledge = ShatterSurface::Window(77);
+    // A snowman in the lane is taken along up to its head, and what fell there from the window.
+    for (surface, lies, y, pushed) in [
+        (ShatterSurface::Floor, true, 800., true),
+        (ShatterSurface::Floor, false, 600., true),
+        (ledge, false, 790., true),
+        (ledge, false, 700., false),
+        (ledge, false, 300., false),
+        (ledge, true, 300., false),
+    ] {
+        assert_eq!(pushes(surface, lies, y, 300.), pushed, "{surface:?} {y}");
+    }
+    assert!(
+        !pushes(ledge, true, 780., 780.),
+        "a ledge lower than the blade"
+    );
+}
+
+#[test]
 fn the_plow_pushes_a_broken_snowman_on_and_leaves_nothing_behind() {
     use effects_core::plow::Plow;
     const SIZE: [f64; 2] = [1200., 500.];

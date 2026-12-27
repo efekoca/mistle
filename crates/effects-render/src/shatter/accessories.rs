@@ -360,7 +360,7 @@ impl Accessory {
         self.time += STEP;
         self.vx *= 1. - drag * STEP;
         self.vy += (GRAVITY - self.vy * drag) * STEP;
-        if let Some([x, speed]) = bed.blade([self.x, self.y], 0.) {
+        if let Some([x, speed]) = bed.blade(self.surface, false, [self.x, self.y], 0.) {
             self.x = x;
             self.vx = self.vx.max(speed);
         }
