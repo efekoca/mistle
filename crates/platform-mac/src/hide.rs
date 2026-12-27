@@ -91,40 +91,60 @@ impl Curtain {
     }
 }
 
-/// A hidden app. Once it has quit, another one can get its number.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct App {
-    pid: i32,
-    started: Option<u64>,
-}
+/// Another app. Once it has quit, a new one can get its number, but never this handle.
+#[derive(Clone, Debug, PartialEq)]
+struct App(Retained<NSRunningApplication>);
 
 impl App {
-    fn new(pid: i32) -> Self {
-        let started = games::started(pid);
-        Self { pid, started }
+    fn with_pid(pid: i32) -> Option<Self> {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid).map(Self)
+    }
+
+    fn pid(&self) -> i32 {
+        self.0.processIdentifier()
     }
 
     fn still_runs(&self) -> bool {
-        *self == Self::new(self.pid)
+        !self.0.isTerminated()
     }
 
-    fn show(&self) {
-        if self.still_runs() {
-            set_hidden(&self.pid, false);
+    /// Whether it has a place in the Dock and a menu bar of its own.
+    fn is_ordinary(&self) -> bool {
+        self.still_runs() && self.0.activationPolicy() == Policy::Regular
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        let Self(app) = self;
+        if hidden {
+            app.hide();
+        } else {
+            app.unhide();
+        }
+        // macOS leaves menu bar apps alone, but with Accessibility they hide their panels themselves.
+        let system = || {
+            app.bundleURL()
+                .and_then(|url| url.path())
+                .is_none_or(|path| path.hasPrefix(ns_string!("/System/")))
+        };
+        if ax::on() && self.still_runs() && app.activationPolicy() == Policy::Accessory && !system()
+        {
+            ax::set_hidden(self.pid(), hidden);
         }
     }
 
     /// How it is noted for after a crash, unless macOS doesn't tell which one it is.
     fn note(&self) -> Option<String> {
-        Some(format!("{} {}", self.pid, self.started?))
+        let started = games::started(self.pid()).filter(|_| self.still_runs())?;
+        Some(format!("{} {started}", self.pid()))
     }
 
+    /// The app of a note, if its number is still its own.
     fn noted(note: &str) -> Option<Self> {
         let (pid, started) = note.split_once(' ')?;
-        Some(Self {
-            pid: pid.parse().ok()?,
-            started: Some(started.parse().ok()?),
-        })
+        let pid = pid.parse().ok()?;
+        (games::started(pid)? == started.parse::<u64>().ok()?)
+            .then(|| Self::with_pid(pid))
+            .flatten()
     }
 }
 
@@ -132,7 +152,7 @@ struct Away {
     /// The apps hidden, front to back; `None` until Mistle is in front.
     apps: Option<Vec<App>>,
     /// The app in use before.
-    front: Option<i32>,
+    front: Option<App>,
     curtains: Vec<Retained<Curtain>>,
     bar: menu::Bar,
     /// When the bar was last asked for.
@@ -165,9 +185,9 @@ fn once(ready: fn() -> bool, since: Instant, then: impl FnOnce() + Send + 'stati
     }
 }
 
-fn in_front() -> Option<i32> {
-    let front = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-    Some(front.processIdentifier()).filter(|&pid| pid != std::process::id() as i32)
+fn in_front() -> Option<App> {
+    let front = App(NSWorkspace::sharedWorkspace().frontmostApplication()?);
+    (front.pid() != std::process::id() as i32).then_some(front)
 }
 
 pub(crate) fn active() -> bool {
@@ -182,7 +202,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         && app.isActive()
         && let Some(front) = NSWorkspace::sharedWorkspace().menuBarOwningApplication()
     {
-        hand_over(&app, &front.processIdentifier());
+        hand_over(&app, &App(front));
     }
     begin(Instant::now());
 }
@@ -308,13 +328,14 @@ fn follow_space() {
 
 /// Hides the apps with windows on show and `more`.
 fn hide_apps(more: Vec<App>) {
-    let shown = windows::owners().concat().into_iter().map(App::new);
+    let shown = windows::owners().concat();
+    let shown = shown.into_iter().filter_map(App::with_pid);
     let found: Vec<_> = shown.chain(more).collect();
     let apps = AWAY.with_borrow_mut(|away| {
         let apps = away.as_mut()?.apps.as_mut()?;
         for app in &found {
             if !apps.contains(app) {
-                apps.push(*app);
+                apps.push(app.clone());
             }
         }
         Some(apps.clone())
@@ -322,7 +343,7 @@ fn hide_apps(more: Vec<App>) {
     let Some(apps) = apps else { return };
     note(&apps);
     for app in &found {
-        set_hidden(&app.pid, true);
+        app.set_hidden(true);
     }
 }
 
@@ -402,15 +423,14 @@ pub(crate) fn end() {
     let front = if taken {
         in_front()
     } else {
-        let still_runs = |pid: &i32| running(pid).is_some();
         away.front
-            .filter(still_runs)
-            .or_else(|| left.first().map(|app| app.pid))
+            .filter(App::still_runs)
+            .or_else(|| left.first().cloned())
     };
     app.setPresentationOptions(Options::Default);
     show_items();
     dock::hide(mtm, false);
-    let coming = front.filter(|&pid| left.iter().any(|app| app.pid == pid));
+    let coming = front.clone().filter(|front| left.contains(front));
     LEFT.set(left);
     // While the menu bar is on its way back, macOS may give the front to another display's app.
     let can_leave = || {
@@ -429,24 +449,22 @@ pub(crate) fn end() {
         {
             hand_over(&NSApplication::sharedApplication(mtm), front);
         }
-        bring_back(coming.map(|pid| (pid, Instant::now())), front, taken);
+        bring_back(coming.map(|app| (app, Instant::now())), front, taken);
     });
 }
 
 /// Shows the app `front`, and lets it take the front from us.
-fn hand_over(app: &NSApplication, front: &i32) {
-    set_hidden(front, false);
-    if app.isActive()
-        && let Some(front) = running(front)
-    {
-        app.yieldActivationToApplication(&front);
-        front.activateWithOptions(NSApplicationActivationOptions::empty());
+fn hand_over(app: &NSApplication, front: &App) {
+    front.set_hidden(false);
+    if app.isActive() && front.still_runs() {
+        app.yieldActivationToApplication(&front.0);
+        (front.0).activateWithOptions(NSApplicationActivationOptions::empty());
     }
 }
 
 /// Shows the apps in `LEFT` one after the other, `coming` being on its way. `taken` tells whether
 /// the app `front` took the front, rather than being given it.
-fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: bool) {
+fn bring_back(mut coming: Option<(App, Instant)>, front: Option<App>, taken: bool) {
     // Started again: the rest stays hidden.
     if active() {
         return;
@@ -457,10 +475,11 @@ fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: boo
         app.setActivationPolicy(Policy::Accessory);
     }
     let [windows, panels] = windows::owners();
-    let shown = |pid| windows.contains(&pid) || panels.contains(&pid);
-    if coming.is_none_or(|(pid, since)| shown(pid) || since.elapsed() > PATIENCE) {
+    let shown = |app: &App| windows.contains(&app.pid()) || panels.contains(&app.pid());
+    let came = |(app, since): &(App, Instant)| shown(app) || since.elapsed() > PATIENCE;
+    if coming.as_ref().is_none_or(came) {
         let mut left = LEFT.take();
-        left.retain(|app| coming.is_none_or(|(came, _)| came != app.pid));
+        left.retain(|app| coming.as_ref().is_none_or(|(came, _)| came != app));
         if left.is_empty() {
             note(&[]);
             match front.filter(lost_front) {
@@ -470,17 +489,17 @@ fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: boo
             }
             return;
         }
-        let app = left[next(left.len(), windows.is_empty())];
+        let app = left[next(left.len(), windows.is_empty())].clone();
         LEFT.set(left);
-        app.show();
-        coming = Some((app.pid, Instant::now()));
+        app.set_hidden(false);
+        coming = Some((app, Instant::now()));
     }
     after(STEP, move || bring_back(coming, front, taken));
 }
 
-/// Whether macOS gave the front to another display's app instead of `pid`.
-fn lost_front(pid: &i32) -> bool {
-    front_per_display() && ordinary(pid) && in_front().is_some_and(|front| front != *pid)
+/// Whether macOS gave the front to another display's app instead of `app`.
+fn lost_front(app: &App) -> bool {
+    front_per_display() && app.is_ordinary() && in_front().is_some_and(|front| front != *app)
 }
 
 /// Whether macOS remembers an app in front for each display, as it does since version 27.
@@ -489,8 +508,8 @@ fn front_per_display() -> bool {
     macos.majorVersion >= 27 && NSScreen::screens(main_thread()).len() > 1
 }
 
-/// Takes the front for a moment and gives it to the app `pid`.
-fn pass(pid: i32, then: impl FnOnce() + Send + 'static) {
+/// Takes the front for a moment and gives it to `front`.
+fn pass(front: App, then: impl FnOnce() + Send + 'static) {
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(Policy::Regular);
@@ -506,7 +525,7 @@ fn pass(pid: i32, then: impl FnOnce() + Send + 'static) {
     once(owns_menu_bar, Instant::now(), move || {
         let mtm = main_thread();
         curtain.get(mtm).orderOut(None);
-        hand_over(&NSApplication::sharedApplication(mtm), &pid);
+        hand_over(&NSApplication::sharedApplication(mtm), &front);
         after(PATIENCE, then);
     });
 }
@@ -514,7 +533,7 @@ fn pass(pid: i32, then: impl FnOnce() + Send + 'static) {
 /// macOS 27 often leaves the menu bar hidden behind an app that took the front while it was still
 /// launching. The bar follows the next ordinary app in front, so once `ready` has launched and the
 /// bar isn't back by itself, Mistle goes there for a moment.
-fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
+fn return_bar(since: Instant, ready: Option<App>, tries: u32) {
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
     let done = !bar_missing(&app) || app.isActive();
@@ -522,17 +541,16 @@ fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
         step_down();
         return;
     }
-    let ready_to_use = |pid: &i32| running(pid).is_some_and(|app| app.isFinishedLaunching());
-    let front = in_front().filter(ready_to_use);
-    let Some(pid) = front.filter(|_| front == ready) else {
+    let front = in_front().filter(|app| app.still_runs() && app.0.isFinishedLaunching());
+    let Some(front) = front.clone().filter(|_| front == ready) else {
         after(PATIENCE, move || return_bar(since, front, tries));
         return;
     };
-    if !ordinary(&pid) {
+    if !front.is_ordinary() {
         step_down();
         return;
     }
-    pass(pid, move || return_bar(since, None, tries + 1));
+    pass(front, move || return_bar(since, None, tries + 1));
 }
 
 /// Whether the menu bar is away although nobody hides it: neither the user's settings, nor the app
@@ -579,7 +597,7 @@ pub(crate) fn finish() {
         left = apps;
     }
     for app in left.iter().rev() {
-        app.show();
+        app.set_hidden(false);
     }
     // A measurement run can quit alongside the agent that owns the recovery list.
     if NOTED.get() || !left.is_empty() {
@@ -597,8 +615,7 @@ pub(crate) fn repair() {
     NOTED.set(true);
     let apps = apps
         .iter()
-        .filter_map(|app| App::noted(&app.downcast_ref::<NSString>()?.to_string()))
-        .filter(App::still_runs);
+        .filter_map(|app| App::noted(&app.downcast_ref::<NSString>()?.to_string()));
     LEFT.set(apps.collect());
     bring_back(None, None, false);
 }
@@ -621,33 +638,6 @@ fn note(apps: &[App]) {
     }
     // The process may be about to exit.
     own.synchronize();
-}
-
-fn set_hidden(pid: &i32, hidden: bool) {
-    let Some(app) = running(pid) else { return };
-    if hidden {
-        app.hide();
-    } else {
-        app.unhide();
-    }
-    // macOS leaves menu bar apps alone, but with Accessibility they hide their panels themselves.
-    let system = || {
-        app.bundleURL()
-            .and_then(|url| url.path())
-            .is_none_or(|path| path.hasPrefix(ns_string!("/System/")))
-    };
-    if ax::on() && app.activationPolicy() == Policy::Accessory && !system() {
-        ax::set_hidden(*pid, hidden);
-    }
-}
-
-/// Whether `pid` still runs and has a place in the Dock and a menu bar of its own.
-fn ordinary(pid: &i32) -> bool {
-    running(pid).is_some_and(|app| app.activationPolicy() == Policy::Regular)
-}
-
-fn running(pid: &i32) -> Option<Retained<NSRunningApplication>> {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
 }
 
 /// What we changed in WindowManager's settings, kept until it is back, in case we crash.
@@ -741,21 +731,17 @@ mod tests {
 
     #[test]
     fn a_number_that_another_app_has_by_now_shows_nothing() {
-        let own = App::new(std::process::id() as i32);
-        assert_eq!(App::noted(&own.note().unwrap()), Some(own));
-        assert!(own.still_runs());
-        let gone = App {
-            started: own.started.map(|at| at - 1),
-            ..own
-        };
-        assert!(!gone.still_runs());
-        let unknown = App {
-            started: None,
-            ..own
-        };
-        assert_eq!(unknown.note(), None);
-        for unreadable in ["", "501", "x 1", "501 y"] {
-            assert_eq!(App::noted(unreadable), None);
+        let finder = ns_string!("com.apple.finder");
+        let finder = NSRunningApplication::runningApplicationsWithBundleIdentifier(finder);
+        let finder = App(finder.firstObject().expect("Finder runs"));
+        assert_eq!(App::with_pid(finder.pid()), Some(finder.clone()));
+        let note = finder.note().unwrap();
+        assert_eq!(App::noted(&note), Some(finder.clone()));
+
+        let started = games::started(finder.pid()).unwrap();
+        let earlier = format!("{} {}", finder.pid(), started - 1);
+        for note in [&earlier, "", "501", "x 1", "501 y", "-1 5"] {
+            assert_eq!(App::noted(note), None);
         }
     }
 
