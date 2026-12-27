@@ -165,7 +165,7 @@ mod tests {
         let mut last = f32::MIN;
         for i in 0.. {
             assert!(i < 90 * fps);
-            visit.welcome(cat(&visit, i as f64 * dt), &[]);
+            visit.welcome(cat(&visit, i as f64 * dt), &[], dock);
             let frame = visit.step(dt, SIZE, dock, reduced);
             // The star path outlasts Hesper.
             let Some(frame) = frame else {
@@ -296,10 +296,10 @@ mod tests {
             frame: Rect::new(611., 230., 8., 70.),
             seen: 0.,
         };
-        visit.welcome(cat(&visit, 720., true), &[window]);
+        visit.welcome(cat(&visit, 720., true), &[window], None);
         visit.step(0.1, SIZE, None, false);
         assert_eq!(visit.0.as_ref().unwrap().stop, 500. - GAP);
-        visit.welcome(cat(&visit, 720., true), &[]);
+        visit.welcome(cat(&visit, 720., true), &[], None);
         visit.step(0.1, SIZE, None, false);
         assert_eq!(visit.0.as_ref().unwrap().stop, 720. - GAP);
     }
@@ -312,7 +312,7 @@ mod tests {
             let (mut last, mut met, mut stroked) = (f32::MIN, 0, 0);
             loop {
                 let dock = if met > after { narrow } else { DOCK };
-                visit.welcome(cat(&visit, 930., true), &[]);
+                visit.welcome(cat(&visit, 930., true), &[], dock);
                 let Some(frame) = visit.step(1. / 60., SIZE, dock, false) else {
                     break;
                 };
@@ -333,7 +333,7 @@ mod tests {
         let mut visit = plan(DOCK, Some(seat)).start();
         let mut gates = [0f32; 2];
         while visit.running() {
-            visit.welcome(cat(&visit, seat, true), &[]);
+            visit.welcome(cat(&visit, seat, true), &[], DOCK);
             visit.step(1. / 60., SIZE, DOCK, false);
             let gate = visit.stage().map_or(0., |s| s.gates[0]);
             gates[0] = gates[0].max(gate);
@@ -345,6 +345,31 @@ mod tests {
             }
         }
         assert_eq!(gates, [1., 0.]);
+    }
+
+    #[test]
+    fn hesper_does_not_go_behind_a_dock_at_the_side_to_meet_the_cat() {
+        let dock = Some(Rect::new(0., 30., 75., 560.));
+        let clear = Plan::new([1000., 600.], dock, &[], None, Arrival::Invited).unwrap();
+        let stop = clear.stop;
+        let beside = |seat: f64| CatPlace {
+            space: Rect::new(seat - 48., 548., 96., 52.),
+            seat: Some(seat),
+        };
+        let plan = clear.meet(beside(130.), &[], dock);
+        assert!(plan.destination != Destination::Cat && plan.stop == stop);
+        let first = 75. + BACK + GAP;
+        for (seat, met) in [(first - 1., false), (first + 1., true)] {
+            let plan = Plan::new([1000., 600.], dock, &[], None, Arrival::Invited).unwrap();
+            let plan = plan.meet(beside(seat), &[], dock);
+            assert_eq!(plan.destination == Destination::Cat, met, "{seat}");
+            // Nor does the cat draw Hesper there on the way.
+            let visit = plan.start();
+            visit.welcome(cat(&visit, seat, true), &[], dock);
+            assert!(!met || visit.0.as_ref().unwrap().host.get().is_some());
+            visit.welcome(cat(&visit, 130., true), &[], dock);
+            assert!(visit.0.as_ref().unwrap().host.get().is_none());
+        }
     }
 
     #[test]

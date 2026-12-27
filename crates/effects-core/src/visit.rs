@@ -130,13 +130,14 @@ impl Lane {
         stop - BACK >= self.left && stop + GAP <= self.right
     }
 
-    fn room_for_cat(&self, stop: f64, windows: &[Window]) -> bool {
+    fn room_for_cat(&self, stop: f64, windows: &[Window], dock: Option<Rect>) -> bool {
         let space = Rect {
             x: stop - BACK,
             width: BACK + GAP,
             ..self.band()
         };
-        self.meets(stop) && !windows.iter().any(|w| w.frame.intersects(&space))
+        let mut hidden = windows.iter().map(|w| w.frame).chain(dock);
+        self.meets(stop) && !hidden.any(|r| r.intersects(&space))
     }
 
     fn clear(&self, windows: &[Window]) -> bool {
@@ -426,7 +427,7 @@ impl Plan {
     pub fn meet(mut self, cat: CatPlace, windows: &[Window], dock: Option<Rect>) -> Self {
         let level = (cat.space.y + cat.space.height - self.lane.y).abs() < 1.;
         let stop = cat.seat.map(|x| x - GAP);
-        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, windows)) {
+        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, windows, dock)) {
             (self.stop, self.destination) = (stop, Destination::Cat);
             return self;
         }
@@ -561,10 +562,11 @@ impl Visit {
     }
 
     /// The cat that Hesper has come for, for the next step.
-    pub fn welcome(&self, cat: Option<Host>, windows: &[Window]) {
+    pub fn welcome(&self, cat: Option<Host>, windows: &[Window], dock: Option<Rect>) {
         if let Some(t) = &self.0 {
+            let lane = t.track.lane;
             t.host
-                .set(cat.filter(|c| t.track.lane.room_for_cat(c.seat - GAP, windows)));
+                .set(cat.filter(|c| lane.room_for_cat(c.seat - GAP, windows, dock)));
         }
     }
 

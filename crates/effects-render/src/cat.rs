@@ -902,7 +902,7 @@ impl Cat {
             .passing
             .events(lane, boxed, cat_x, visit, plow, &mut events);
         if self.passing.visit {
-            visit.welcome(self.host(snow, visit), view.windows);
+            visit.welcome(self.host(snow, visit), view.windows, view.dock);
         }
         let now_snowing = snow.falling() > 0;
         let was_snowing = self.snowing.replace(now_snowing);
