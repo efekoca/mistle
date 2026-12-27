@@ -295,7 +295,7 @@ fn same_folder_of_other_version(a: &str, b: &str) -> bool {
     packaged(a).is_some_and(|package| packaged(b) == Some(package))
 }
 
-/// Windows can name its own copy of a picture whose file is gone.
+/// Windows rewrites its own copy of a picture with every change, so nobody picks that file.
 fn is_windows_copy(wallpaper_path: &str) -> bool {
     let path = norm_win_path(wallpaper_path);
     path.contains(r"\themes\transcoded") || path.contains(r"\themes\cachedfiles\")
@@ -914,6 +914,18 @@ impl<B: Backend> Manager<B> {
             previous,
             |prev, commit| if commit { Ok(()) } else { persist(prev) },
         )
+    }
+
+    /// Whether every picture that ours would cover can be put up again. Windows goes on showing one
+    /// whose file is gone, until another takes its place.
+    pub fn can_bring_back(
+        &self,
+        monitors: &[MonitorTarget],
+        is_restorable: impl Fn(&str) -> bool,
+    ) -> Result<bool, String> {
+        let m = self.query_matches(monitors)?;
+        let mut shown = (m.pairs.iter()).filter_map(|&(_, di)| m.desktop[di].wallpaper.as_deref());
+        Ok(shown.all(|path| is_our_wallpaper(path, &m.folder) || is_restorable(path)))
     }
 
     /// The final settings write must succeed while the old pictures can still be rolled back.

@@ -1299,6 +1299,7 @@ fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)
 }
 
+const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.";
 const NOT_RESTORED: &str =
     "Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.";
 
@@ -1336,6 +1337,9 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
             && !manager.active_ownership(targets).contains(&true)
         {
             return Err(DIFFERENT.into());
+        }
+        if !settings.wallpaper && !manager.can_bring_back(targets, &is_restorable)? {
+            return Err(NO_ORIGINAL.into());
         }
         let scene = next.scene().to_owned();
         let mut previous = settings.wallpaper_before.clone();
@@ -5976,6 +5980,24 @@ mod tests {
         );
         assert_eq!(refused, Err(NOT_RESTORED.into()));
         assert!(!off.wallpaper && off.wallpaper_before == settings.wallpaper_before);
+
+        // A picture whose file is already gone would be lost under ours, so it does not go on.
+        let (gone, writes) = (r"C:\gone.jpg", manager.backend().writes.borrow().len());
+        let shown = manager.backend().desktop.borrow().clone();
+        manager.backend().desktop.borrow_mut()[1].wallpaper = Some(gone.into());
+        let refused = apply_wallpaper_command_with(
+            &mut manager,
+            &mut off,
+            &Command::SetWallpaper { on: true },
+            &[target_a.clone(), target_b.clone()],
+            evening,
+            WallpaperTime::Auto,
+            |path| path != gone,
+            |_| panic!("saved"),
+        );
+        assert_eq!(refused, Err(NO_ORIGINAL.into()));
+        assert!(!off.wallpaper && manager.backend().writes.borrow().len() == writes);
+        *manager.backend().desktop.borrow_mut() = shown;
 
         // 7. Quit while monitor B is unplugged restores A, keeps `settings.wallpaper == true`, and
         // retains B in `wallpaper_before` on disk.
