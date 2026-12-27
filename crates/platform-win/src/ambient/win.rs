@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use effects_core::retry::RetryBackoff;
 use effects_core::wallpaper::skein::{self, Sky, Strip, Watch};
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND,
@@ -75,7 +76,7 @@ use crate::geometry::PixelRect;
 use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    BeginAction, LatencyGate, PresentOutcome, RetryBackoff, classify_overlay_device_loss,
+    BeginAction, LatencyGate, PresentOutcome, classify_overlay_device_loss,
     classify_present_hresult, resolve_overlay_device_loss,
 };
 use crate::scene::aurora::MotionRenderer;

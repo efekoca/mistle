@@ -23,11 +23,11 @@ fn still_cozy_box_on_the_floor_is_seamless_and_releases_its_texture() {
     for scale in [1, 2, 3] {
         let canvas = Canvas::sized(scale, 160, 80);
         let blank = canvas.pixels();
-        assert!(canvas.scene.cozy_box_gpu.borrow().is_none());
+        assert!(canvas.scene.cozy_box_gpu.borrow().get().is_none());
         canvas.scene.set_cozy_box(Some([80., 80.]), false, false);
         let pixels = canvas.pixels();
         assert!(canvas.scene.tree_gpu.get().is_none());
-        assert!(canvas.scene.cozy_box_gpu.borrow().is_some());
+        assert!(canvas.scene.cozy_box_gpu.borrow().get().is_some());
         for y in 56 * scale..71 * scale {
             for x in 41 * scale..119 * scale {
                 let a = pixels[(y * 160 * scale + x) * 4 + 3];
@@ -46,7 +46,7 @@ fn still_cozy_box_on_the_floor_is_seamless_and_releases_its_texture() {
             }
         }
         canvas.scene.set_cozy_box(None, false, false);
-        assert!(canvas.scene.cozy_box_gpu.borrow().is_none());
+        assert!(canvas.scene.cozy_box_gpu.borrow().get().is_none());
         assert!(blank == canvas.pixels());
     }
 }

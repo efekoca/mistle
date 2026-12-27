@@ -15,6 +15,7 @@ mod persistence;
 pub mod plow;
 pub mod power;
 pub mod recipe;
+pub mod retry;
 pub mod rig;
 pub mod screens;
 pub mod star_path;

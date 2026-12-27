@@ -27,10 +27,14 @@ impl Scene {
         stage: Stage,
         front: bool,
     ) {
-        let gpu = self.stage_gpu.get_or_init(|| Resources {
-            pipeline: render_pipeline(&self.library, "path_vs", "path_fs"),
-            atlas: atlas_texture(&self.library, WIDTH, HEIGHT, ATLAS),
-        });
+        let Some(gpu) = self.stage_gpu.get_or(|| {
+            Some(Resources {
+                pipeline: render_pipeline(&self.library, "path_vs", "path_fs")?,
+                atlas: atlas_texture(&self.library, WIDTH, HEIGHT, ATLAS)?,
+            })
+        }) else {
+            return;
+        };
         let [elapsed, duration] = stage.flight.unwrap_or([-1., 0.]);
         let uniforms = [
             [stage.clip[0], stage.clip[1], stage.ground, f32::from(front)],

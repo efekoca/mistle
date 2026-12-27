@@ -25,7 +25,7 @@ fn linear(device: &ProtocolObject<dyn MTLDevice>, desc: &MTLTextureDescriptor) -
     if !aligned || !device.supportsFamily(MTLGPUFamily::Apple1) {
         return None;
     }
-    let buffer = shared_buffer(device, stride * desc.height(), "cat pose");
+    let buffer = shared_buffer(device, stride * desc.height())?;
     desc.setUsage(MTLTextureUsage::ShaderRead);
     desc.setStorageMode(MTLStorageMode::Shared);
     buffer.newTextureWithDescriptor_offset_bytesPerRow(desc, 0, stride)
@@ -37,7 +37,7 @@ impl Textures {
         library: &ProtocolObject<dyn MTLLibrary>,
         index: usize,
         pixels: &[u8],
-    ) -> &Texture {
+    ) -> Option<&Texture> {
         for slot in self.slots.iter_mut().flatten() {
             if slot.reader.as_ref().is_some_and(completed) {
                 slot.reader = None;
@@ -61,19 +61,20 @@ impl Textures {
                     next
                 });
             let [width, height] = FrameSet::SIZE;
-            let slot = self.slots[self.current].get_or_insert_with(|| {
+            if self.slots[self.current].is_none() {
                 let desc = unsafe {
                     MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                         FORMAT, width, height, false,
                     )
                 };
-                Slot {
+                self.slots[self.current] = Some(Slot {
                     texture: linear(&library.device(), &desc)
-                        .unwrap_or_else(|| allocate_atlas(library, &desc)),
+                        .or_else(|| allocate_atlas(library, &desc))?,
                     frame: index,
                     reader: None,
-                }
-            });
+                });
+            }
+            let slot = self.slots[self.current].as_mut()?;
             slot.frame = index;
             let rows = pixels.len() / (width * 4);
             assert!(rows <= height);
@@ -85,7 +86,7 @@ impl Textures {
                         .cast::<u8>()
                         .copy_from_nonoverlapping(NonNull::from(pixels).cast(), pixels.len());
                 }
-                return &self.slots[self.current].as_ref().unwrap().texture;
+                return self.slots[self.current].as_ref().map(|s| &s.texture);
             }
             let region = MTLRegion {
                 origin: MTLOrigin { x: 0, y: 0, z: 0 },
@@ -105,10 +106,12 @@ impl Textures {
                     );
             }
         }
-        &self.slots[self.current].as_ref().unwrap().texture
+        self.slots[self.current].as_ref().map(|s| &s.texture)
     }
 
     pub(super) fn submitted(&mut self, commands: &Commands) {
-        self.slots[self.current].as_mut().unwrap().reader = Some(commands.clone());
+        if let Some(slot) = &mut self.slots[self.current] {
+            slot.reader = Some(commands.clone());
+        }
     }
 }

@@ -15,6 +15,8 @@ mod surface;
 #[cfg(windows)]
 mod window;
 
+use effects_core::retry::RetryBackoff;
+
 use crate::gpu::{DeviceLoss, classify_device_loss, device_loss_from_reason};
 
 /// Triple-buffered flip-discard swap chain: one buffer on screen, one DWM may still be reading
@@ -208,88 +210,8 @@ pub const fn evaluate_frame_gate(active: bool, gate_open: bool) -> GateDecision 
     }
 }
 
-/// Initial backoff after a transient non-device-loss `Scene::new` failure (1 s).
-pub const SCENE_RETRY_INITIAL_NS: u64 = 1_000_000_000;
-/// Maximum backoff for repeated `Scene::new` failures (30 s).
-pub const SCENE_RETRY_MAX_NS: u64 = 30_000_000_000;
-
-/// Exponential backoff schedule for retrying transient per-monitor `Scene::new` failures.
-///
-/// Timestamps are monotonic nanoseconds matching `Clock::now_ns`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryBackoff {
-    initial_ns: u64,
-    max_ns: u64,
-    failures: u32,
-    next_retry_ns: Option<u64>,
-}
-
-impl RetryBackoff {
-    pub const fn new(initial_ns: u64, max_ns: u64) -> Self {
-        Self {
-            initial_ns,
-            max_ns,
-            failures: 0,
-            next_retry_ns: None,
-        }
-    }
-
-    pub const fn scene_default() -> Self {
-        Self::new(SCENE_RETRY_INITIAL_NS, SCENE_RETRY_MAX_NS)
-    }
-
-    pub const fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    pub const fn next_retry_ns(&self) -> Option<u64> {
-        self.next_retry_ns
-    }
-
-    /// Backoff delay (ns) for `failure_index` (`0` = first failure): `initial * 2^index`, capped
-    /// at `max_ns`.
-    pub const fn delay_for(&self, failure_index: u32) -> u64 {
-        let shift = if failure_index < 63 {
-            failure_index
-        } else {
-            63
-        };
-        let delay = self.initial_ns.saturating_mul(1u64 << shift);
-        if delay > self.max_ns {
-            self.max_ns
-        } else {
-            delay
-        }
-    }
-
-    /// Whether an attempt is due at monotonic `now_ns` (always `true` before the first failure).
-    pub const fn is_due(&self, now_ns: u64) -> bool {
-        match self.next_retry_ns {
-            None => true,
-            Some(deadline) => now_ns >= deadline,
-        }
-    }
-
-    /// Records a failed attempt at `now_ns`, schedules the next retry, and returns the delay (ns).
-    pub fn record_failure(&mut self, now_ns: u64) -> u64 {
-        let delay = self.delay_for(self.failures);
-        self.failures = self.failures.saturating_add(1);
-        self.next_retry_ns = Some(now_ns.saturating_add(delay));
-        delay
-    }
-
-    /// Clears accumulated failures after a successful attempt.
-    pub fn reset(&mut self) {
-        self.failures = 0;
-        self.next_retry_ns = None;
-    }
-}
-
-impl Default for RetryBackoff {
-    fn default() -> Self {
-        Self::scene_default()
-    }
-}
+/// After a transient non-device-loss `Scene::new` failure: one second, then up to thirty.
+pub const SCENE_RETRY: RetryBackoff = RetryBackoff::new(1_000_000_000, 30_000_000_000);
 
 /// Per-monitor readiness snapshot used by [`plan_render_wait`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -869,43 +791,6 @@ mod tests {
     }
 
     #[test]
-    fn scene_retry_backoff_doubles_caps_resets_and_saturates() {
-        let mut backoff = RetryBackoff::scene_default();
-        assert_eq!(backoff.failures(), 0);
-        assert_eq!(backoff.next_retry_ns(), None);
-        assert!(backoff.is_due(0));
-
-        // 1 s, 2 s, 4 s, 8 s, 16 s, 30 s (capped), 30 s...
-        let expected_secs = [1, 2, 4, 8, 16, 30, 30, 30];
-        let mut now = 10_000_000_000_u64;
-        for (i, &secs) in expected_secs.iter().enumerate() {
-            let expected_ns = secs * 1_000_000_000;
-            assert_eq!(backoff.delay_for(i as u32), expected_ns);
-            assert_eq!(backoff.record_failure(now), expected_ns);
-            assert_eq!(backoff.failures(), (i + 1) as u32);
-            let deadline = now + expected_ns;
-            assert_eq!(backoff.next_retry_ns(), Some(deadline));
-            assert!(!backoff.is_due(deadline - 1));
-            assert!(backoff.is_due(deadline));
-            now = deadline;
-        }
-
-        // Huge failure count and near-u64::MAX timestamps never overflow.
-        assert_eq!(backoff.delay_for(u32::MAX), SCENE_RETRY_MAX_NS);
-        let mut near_max = RetryBackoff::scene_default();
-        near_max.record_failure(u64::MAX - 5);
-        assert_eq!(near_max.next_retry_ns(), Some(u64::MAX));
-        assert!(near_max.is_due(u64::MAX));
-
-        // Reset returns to immediate retry and 1 s initial delay.
-        backoff.reset();
-        assert_eq!(backoff.failures(), 0);
-        assert_eq!(backoff.next_retry_ns(), None);
-        assert!(backoff.is_due(0));
-        assert_eq!(backoff.record_failure(500), SCENE_RETRY_INITIAL_NS);
-    }
-
-    #[test]
     fn render_wait_sleeps_until_scene_retry_deadline_instead_of_frame_rate() {
         let now = 5_000_000_000_u64;
         let idle = MonitorWaitState {
@@ -989,7 +874,7 @@ mod tests {
         assert_eq!(wait_ns_to_timeout_ms(1), 1);
         assert_eq!(wait_ns_to_timeout_ms(1_000_000), 1);
         assert_eq!(wait_ns_to_timeout_ms(1_000_001), 2);
-        assert_eq!(wait_ns_to_timeout_ms(SCENE_RETRY_MAX_NS), 30_000);
+        assert_eq!(wait_ns_to_timeout_ms(30_000_000_000), 30_000);
         assert_eq!(wait_ns_to_timeout_ms(u64::MAX), u32::MAX - 1);
     }
 

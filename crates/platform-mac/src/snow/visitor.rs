@@ -47,16 +47,16 @@ pub(super) struct Resources {
 }
 
 impl Resources {
-    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
-        Self {
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        Some(Self {
             pipeline: render_pipeline_with_source(
                 library,
                 "visitor_vs",
                 "visitor_fs",
                 MTLBlendFactor::BlendAlpha,
-            ),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
-        }
+            )?,
+            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS)?,
+        })
     }
 }
 
@@ -147,9 +147,9 @@ impl Scene {
         let parts = pose
             .paint()
             .map(|part| Sprite::new(part, &TILES, anchor, scale, clip, feather));
-        let gpu = self
-            .visitor_gpu
-            .get_or_init(|| Resources::new(&self.library));
+        let Some(gpu) = self.visitor_gpu.get_or(|| Resources::new(&self.library)) else {
+            return;
+        };
         enc.setRenderPipelineState(&gpu.pipeline);
         // Keep overlapping joints opaque to each other as the whole figure fades.
         enc.setBlendColorRed_green_blue_alpha(0., 0., 0., opacity);

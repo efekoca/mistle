@@ -43,10 +43,8 @@ fn completed(c: &Commands) -> bool {
     )
 }
 
-fn shared_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize, label: &str) -> Buffer {
-    device
-        .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
-        .expect(label)
+fn shared_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize) -> Option<Buffer> {
+    device.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
 }
 
 pub(super) struct Resident {
@@ -119,19 +117,23 @@ impl Scene {
         step: impl FnOnce(&mut Cat),
     ) {
         let mut resident = self.cat.borrow_mut();
-        let r = resident.get_or_insert_with(|| {
-            let device = self.library.device();
+        if resident.is_none() {
+            let rows = size_of::<[[u32; COLS]; 2]>();
+            let Some(bed) = shared_buffer(&self.library.device(), rows) else {
+                return;
+            };
             let mut cat = create();
             cat.enable_window_perches();
-            Box::new(Resident {
+            *resident = Some(Box::new(Resident {
                 cat,
                 loader: Loader::default(),
                 textures: texture::Textures::default(),
-                bed: shared_buffer(&device, size_of::<[[u32; COLS]; 2]>(), "cat snow rows"),
+                bed,
                 writer: None,
                 snow_frame: 0,
-            })
-        });
+            }));
+        }
+        let Some(r) = resident.as_mut() else { return };
         if r.loader.update(&mut r.cat, coat, &CAPTURES) == Load::Installed {
             r.textures = texture::Textures::default();
         }
@@ -235,17 +237,20 @@ impl Scene {
             enc.setVertexBytes_length_atIndex(uniforms, size, 18);
             enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
         }
-        let pipeline = self
-            .cat_pipeline
-            .get_or_init(|| render_pipeline(&self.library, "cat_vs", "cat_fs"));
-        let texture = r.textures.texture(&self.library, index, pixels);
+        let pipeline = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
+        let Some(cat) = self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs")) else {
+            return false;
+        };
+        let Some(texture) = r.textures.texture(&self.library, index, pixels) else {
+            return false;
+        };
         // Metal copies the small quads into this command buffer. No
         // geometry owned by an earlier submission can be modified here.
         let ball = drawing.ball_layer().map(|(i, _)| i);
         assert!(matches!(vertices.len(), 8 | CAT_MAX_VERTICES));
         let mut quad = [Vertex::default(); CAT_MAX_VERTICES];
         quad[..vertices.len()].copy_from_slice(vertices);
-        enc.setRenderPipelineState(pipeline);
+        enc.setRenderPipelineState(cat);
         unsafe {
             enc.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of_val(&quad), 19);
             enc.setFragmentTexture_atIndex(Some(texture), 0);
@@ -255,18 +260,17 @@ impl Scene {
                 // The ball passes leave this one out, so that the rig's
                 // near-side paws can cover it.
                 assert_eq!(vertices.len(), CAT_MAX_VERTICES);
-                enc.setRenderPipelineState(
-                    self.cat_ball
-                        .get_or_init(|| render_pipeline(&self.library, "ball_vs", "cat_ball_fs")),
-                );
-                enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    1,
-                    i,
-                );
-                enc.setRenderPipelineState(pipeline);
+                if let Some(held) = self.cat_ball.get_or(|| pipeline("ball_vs", "cat_ball_fs")) {
+                    enc.setRenderPipelineState(held);
+                    enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                        MTLPrimitiveType::TriangleStrip,
+                        0,
+                        4,
+                        1,
+                        i,
+                    );
+                    enc.setRenderPipelineState(cat);
+                }
                 enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 8, 4);
             }
         }

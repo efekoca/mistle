@@ -13,6 +13,7 @@ use effects_core::hesper_schedule::{self, Activity, Calendar};
 use effects_core::ipc::server::{Client, Event as ServerEvent, MAX_QUEUED, Server};
 use effects_core::ipc::{Command, Message, Snowballs, State};
 use effects_core::panel::{Action, Event, Panel, State as PanelState, Status};
+use effects_core::retry::RetryBackoff;
 use effects_core::{Rect, Settings};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, FILETIME, GetLastError, HANDLE, HWND,
@@ -75,7 +76,7 @@ use crate::geometry::{DisplayLayout, is_candidate_ignored};
 use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
-use crate::overlay::{OverlayWindow, RetryBackoff};
+use crate::overlay::OverlayWindow;
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
 use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;

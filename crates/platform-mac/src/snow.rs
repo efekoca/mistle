@@ -1,6 +1,6 @@
 //! Draws `effects_render`'s snow scene with Metal, from the library built by build.rs.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering::Relaxed;
@@ -21,6 +21,7 @@ use objc2_metal::{
     MTLRenderPipelineState, MTLResourceOptions, MTLSize, MTLStoreAction,
 };
 
+use crate::lazy::Lazy;
 use crate::overlay::{FORMAT, Texture};
 use crate::stats::COUNTERS;
 
@@ -59,31 +60,31 @@ pub(crate) struct Scene {
     crystals: Texture,
     balls: Render,
     stage: Cell<Option<effects_core::star_path::Stage>>,
-    stage_gpu: OnceCell<star_path::Resources>,
+    stage_gpu: Lazy<star_path::Resources>,
     plow: Cell<Option<effects_core::plow::Pose>>,
-    plow_gpu: OnceCell<plow::Resources>,
+    plow_gpu: Lazy<plow::Resources>,
     cat: RefCell<Option<Box<cat::Resident>>>,
     #[cfg(test)]
     cat_quad: RefCell<Option<cat::Quad>>,
-    cat_pipeline: OnceCell<Render>,
-    cat_ball: OnceCell<Render>,
+    cat_pipeline: Lazy<Render>,
+    cat_ball: Lazy<Render>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
-    visitor_gpu: OnceCell<visitor::Resources>,
-    press_boot: OnceCell<Compute>,
-    press_paw: OnceCell<Compute>,
-    gather: OnceCell<Compute>,
-    granular: OnceCell<granular::Solver>,
+    visitor_gpu: Lazy<visitor::Resources>,
+    press_boot: Lazy<Compute>,
+    press_paw: Lazy<Compute>,
+    gather: Lazy<Compute>,
+    granular: Lazy<granular::Solver>,
     snowmen: Cell<[u32; 2]>,
-    snowman_gpu: OnceCell<snowman::Resources>,
+    snowman_gpu: Lazy<snowman::Resources>,
     shatter: RefCell<shatter::FrameData>,
-    shatter_gpu: OnceCell<shatter::Resources>,
+    shatter_gpu: Lazy<shatter::Resources>,
     pending_shatter_deposits: Cell<Option<Box<effects_render::shatter::ShatterDeposits>>>,
     cozy_box: Cell<Option<atlas::CozyBox>>,
-    cozy_box_gpu: RefCell<Option<tree::BoxResources>>,
+    cozy_box_gpu: RefCell<Lazy<tree::BoxResources>>,
     tree: Cell<Option<tree::Frame>>,
     tree_gifts: Cell<effects_core::tree::TreeGifts>,
-    tree_gpu: OnceCell<tree::Resources>,
+    tree_gpu: Lazy<tree::Resources>,
     aurora: Render,
     cozy: Render,
     water_detail: Render,
@@ -113,82 +114,80 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
+    #[cfg(test)]
     pub fn new(device: &ProtocolObject<dyn MTLDevice>) -> Self {
+        Self::try_new(device).expect("Metal resources")
+    }
+
+    /// None while Metal refuses one of the resources.
+    pub fn try_new(device: &ProtocolObject<dyn MTLDevice>) -> Option<Self> {
         let library = device
             .newLibraryWithData_error(&DispatchData::from_static_bytes(LIBRARY))
-            .expect("Metal library");
-        let compute = |name: &str| {
-            device
-                .newComputePipelineStateWithFunction_error(&function(&library, name))
-                .expect(name)
-        };
+            .inspect_err(|err| eprintln!("Metal library: {err}"))
+            .ok()?;
+        let compute = |name| compute_pipeline(&library, name);
         let render = |vertex, fragment| render_pipeline(&library, vertex, fragment);
-        let buffer = |len: usize| {
-            device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate)
-                .expect("buffer")
-        };
-        let bed = || buffer(BED_SIZE * size_of::<u32>());
-        Self {
-            init: Cell::new(Some(compute("init"))),
-            update: compute("update"),
-            relax: compute("relax"),
-            accumulation: render("snow_vs", "snow_fs"),
-            flakes: render("flake_vs", "flake_fs"),
-            crystals: crystal_atlas(&library),
-            balls: render("ball_vs", "ball_fs"),
+        let private =
+            |len| device.newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate);
+        let shared =
+            |len| device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared);
+        let bed = || private(BED_SIZE * size_of::<u32>());
+        Some(Self {
+            init: Cell::new(Some(compute("init")?)),
+            update: compute("update")?,
+            relax: compute("relax")?,
+            accumulation: render("snow_vs", "snow_fs")?,
+            flakes: render("flake_vs", "flake_fs")?,
+            crystals: crystal_atlas(&library)?,
+            balls: render("ball_vs", "ball_fs")?,
             stage: Cell::default(),
-            stage_gpu: OnceCell::new(),
+            stage_gpu: Lazy::default(),
             plow: Cell::default(),
-            plow_gpu: OnceCell::new(),
+            plow_gpu: Lazy::default(),
             cat: RefCell::default(),
             #[cfg(test)]
             cat_quad: RefCell::default(),
-            cat_pipeline: OnceCell::new(),
-            cat_ball: OnceCell::new(),
+            cat_pipeline: Lazy::default(),
+            cat_ball: Lazy::default(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
-            visitor_gpu: OnceCell::new(),
-            press_boot: OnceCell::new(),
-            press_paw: OnceCell::new(),
-            gather: OnceCell::new(),
-            granular: OnceCell::new(),
+            visitor_gpu: Lazy::default(),
+            press_boot: Lazy::default(),
+            press_paw: Lazy::default(),
+            gather: Lazy::default(),
+            granular: Lazy::default(),
             snowmen: Cell::default(),
-            snowman_gpu: OnceCell::new(),
+            snowman_gpu: Lazy::default(),
             shatter: RefCell::default(),
-            shatter_gpu: OnceCell::new(),
+            shatter_gpu: Lazy::default(),
             pending_shatter_deposits: Cell::default(),
             cozy_box: Cell::default(),
             cozy_box_gpu: RefCell::default(),
             tree: Cell::default(),
             tree_gifts: Cell::default(),
-            tree_gpu: OnceCell::new(),
-            aurora: render("aurora_vs", "aurora_fs"),
-            cozy: render("cozy_vs", "cozy_fs"),
-            water_detail: render("water_detail_vs", "water_detail_fs"),
-            snow_detail: render("snow_detail_vs", "snow_detail_fs"),
-            air: render("air_vs", "air_fs"),
-            skein: render("skein_vs", "skein_fs"),
-            library,
-            particles: buffer((MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES),
-            scooped: device
-                .newBufferWithLength_options(4, MTLResourceOptions::StorageModeShared)
-                .expect("buffer"),
+            tree_gpu: Lazy::default(),
+            aurora: render("aurora_vs", "aurora_fs")?,
+            cozy: render("cozy_vs", "cozy_fs")?,
+            water_detail: render("water_detail_vs", "water_detail_fs")?,
+            snow_detail: render("snow_detail_vs", "snow_detail_fs")?,
+            air: render("air_vs", "air_fs")?,
+            skein: render("skein_vs", "skein_fs")?,
+            particles: private((MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES)?,
+            scooped: shared(4)?,
             scooped_read: Cell::new(0),
             scoop_writer: Cell::default(),
-            peaks: device
-                .newBufferWithLength_options(PEAK_BYTES, MTLResourceOptions::StorageModeShared)
-                .expect("buffer"),
+            peaks: shared(PEAK_BYTES)?,
             peak_writer: Cell::default(),
             heap_generation: Cell::new(0),
-            heights: [bed(), bed()],
-            tracks: buffer(SLOTS * COLS * size_of::<u32>()),
+            heights: [bed()?, bed()?],
+            tracks: private(SLOTS * COLS * size_of::<u32>())?,
             current: Cell::new(0),
             #[cfg(test)]
             submissions: Cell::default(),
             pending: Cell::default(),
             last: RefCell::default(),
-        }
+            library,
+        })
     }
 
     #[cfg(test)]
@@ -474,8 +473,10 @@ impl Scene {
             )
         };
         // Loose snow laps over the stationary bed where the cutting edge meets it.
-        if params.plow_slot < SLOTS as u32 {
-            self.granular().draw(&enc);
+        if params.plow_slot < SLOTS as u32
+            && let Some(solver) = self.granular()
+        {
+            solver.draw(&enc);
         }
         self.draw_tree(&enc);
         let cozy_box = self.cozy_box.get();
@@ -509,14 +510,14 @@ impl Scene {
         };
         let grasp = self.cat_grasp().map_or(0, |i| 1 << i);
         draw_balls(!(params.held_balls | grasp));
-        if let Some(chunks) = &shatter.chunks {
-            self.shatter_gpu().draw_clumps(&enc, chunks);
+        let shards = (!shatter.is_empty()).then(|| self.shatter_gpu()).flatten();
+        if let (Some(gpu), Some(chunks)) = (shards, &shatter.chunks) {
+            gpu.draw_clumps(&enc, chunks);
         }
-        if let Some(accessories) = &shatter.accessories
+        if let (Some(gpu), Some(accessories)) = (shards, &shatter.accessories)
             && let Some(snowman_gpu) = acc_atlas
         {
-            self.shatter_gpu()
-                .draw_accessories(&enc, accessories, snowman_gpu.atlas());
+            gpu.draw_accessories(&enc, accessories, snowman_gpu.atlas());
         }
         self.draw_visitor_behind(&enc, &self.heights[1 - current], params);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
@@ -524,11 +525,11 @@ impl Scene {
             drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
         }
         draw_balls(params.held_balls & !grasp);
-        if let Some(clumps) = &shatter.clumps {
-            self.shatter_gpu().draw_clumps(&enc, clumps);
+        if let (Some(gpu), Some(clumps)) = (shards, &shatter.clumps) {
+            gpu.draw_clumps(&enc, clumps);
         }
-        if let Some(powder) = &shatter.powder {
-            self.shatter_gpu().draw_powder(&enc, powder);
+        if let (Some(gpu), Some(powder)) = (shards, &shatter.powder) {
+            gpu.draw_powder(&enc, powder);
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
         self.draw_visitor(&enc, &self.heights[1 - current], params);
@@ -647,13 +648,10 @@ impl Scene {
             dispatch(&enc, &self.update, particles);
         }
         dispatch(&enc, &self.relax, SLOTS * COLS);
-        let contact = |pipeline: &OnceCell<Compute>, name| {
-            let pipeline = pipeline.get_or_init(|| {
-                self.library
-                    .device()
-                    .newComputePipelineStateWithFunction_error(&function(&self.library, name))
-                    .expect("snow contact")
-            });
+        let contact = |pipeline: &Lazy<Compute>, name| {
+            let Some(pipeline) = pipeline.get_or(|| compute_pipeline(&self.library, name)) else {
+                return;
+            };
             let one = MTLSize {
                 width: 1,
                 height: 1,
@@ -673,11 +671,14 @@ impl Scene {
         }
         if let Some(deposits) = shatter_deposits
             && deposits.count > 0
+            && let Some(gpu) = self.shatter_gpu()
         {
-            self.shatter_gpu().deposit(&enc, deposits);
+            gpu.deposit(&enc, deposits);
         }
-        if params.plow_slot < SLOTS as u32 {
-            self.granular().advance(&enc);
+        if params.plow_slot < SLOTS as u32
+            && let Some(solver) = self.granular()
+        {
+            solver.advance(&enc);
         }
         enc.endEncoding();
         Some(commands)
@@ -723,7 +724,7 @@ fn atlas_texture(
     width: usize,
     height: usize,
     compressed: &[u8],
-) -> Texture {
+) -> Option<Texture> {
     atlas_levels(library, width, height, compressed, 1)
 }
 
@@ -733,7 +734,7 @@ fn atlas_levels(
     height: usize,
     compressed: &[u8],
     levels: usize,
-) -> Texture {
+) -> Option<Texture> {
     use objc2_metal::MTLTextureDescriptor;
     let desc = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -741,9 +742,9 @@ fn atlas_levels(
         )
     };
     unsafe { desc.setMipmapLevelCount(levels) };
-    let atlas = allocate_atlas(library, &desc);
+    let atlas = allocate_atlas(library, &desc)?;
     upload_atlas(&atlas, width, height, compressed);
-    atlas
+    Some(atlas)
 }
 
 fn upload_atlas(atlas: &Texture, width: usize, height: usize, compressed: &[u8]) {
@@ -770,7 +771,7 @@ fn upload_atlas(atlas: &Texture, width: usize, height: usize, compressed: &[u8])
 fn allocate_atlas(
     library: &ProtocolObject<dyn MTLLibrary>,
     desc: &objc2_metal::MTLTextureDescriptor,
-) -> Texture {
+) -> Option<Texture> {
     use objc2_metal::{MTLGPUFamily, MTLStorageMode, MTLTextureUsage};
     let device = library.device();
     desc.setUsage(MTLTextureUsage::ShaderRead);
@@ -779,10 +780,10 @@ fn allocate_atlas(
     } else {
         MTLStorageMode::Managed
     });
-    device.newTextureWithDescriptor(desc).expect("sprite atlas")
+    device.newTextureWithDescriptor(desc)
 }
 
-fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
+fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Texture> {
     use effects_render::flake_atlas::{COUNT, SIDE};
     use objc2_metal::{
         MTLOrigin, MTLPixelFormat, MTLRegion, MTLTexture, MTLTextureDescriptor, MTLTextureType,
@@ -801,7 +802,7 @@ fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
     };
     desc.setTextureType(MTLTextureType::Type2DArray);
     unsafe { desc.setArrayLength(COUNT) };
-    let atlas = allocate_atlas(library, &desc);
+    let atlas = allocate_atlas(library, &desc)?;
     let region = MTLRegion {
         origin: MTLOrigin { x: 0, y: 0, z: 0 },
         size: MTLSize {
@@ -823,14 +824,22 @@ fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
             );
         }
     }
-    atlas
+    Some(atlas)
+}
+
+fn compute_pipeline(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Option<Compute> {
+    library
+        .device()
+        .newComputePipelineStateWithFunction_error(&function(library, name))
+        .inspect_err(|err| eprintln!("{name}: {err}"))
+        .ok()
 }
 
 fn render_pipeline(
     library: &ProtocolObject<dyn MTLLibrary>,
     vertex: &str,
     fragment: &str,
-) -> Render {
+) -> Option<Render> {
     render_pipeline_with_source(library, vertex, fragment, MTLBlendFactor::One)
 }
 
@@ -839,7 +848,7 @@ fn render_pipeline_with_source(
     vertex: &str,
     fragment: &str,
     source: MTLBlendFactor,
-) -> Render {
+) -> Option<Render> {
     let desc = MTLRenderPipelineDescriptor::new();
     desc.setVertexFunction(Some(&function(library, vertex)));
     desc.setFragmentFunction(Some(&function(library, fragment)));
@@ -853,7 +862,8 @@ fn render_pipeline_with_source(
     library
         .device()
         .newRenderPipelineStateWithDescriptor_error(&desc)
-        .expect(fragment)
+        .inspect_err(|err| eprintln!("{fragment}: {err}"))
+        .ok()
 }
 
 fn transparent_pass(

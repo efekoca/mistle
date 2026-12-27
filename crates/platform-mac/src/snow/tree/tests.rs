@@ -685,13 +685,10 @@ fn default_gifts_match_the_original_metal_frame() {
         let original = Canvas::sized(density, 224, 360);
         let current = Canvas::sized(density, 224, 360);
         let library = &original.scene.library;
-        let gpu = original.scene.tree_gpu.get_or_init(|| Resources {
-            pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            cache: RefCell::new(Cache {
-                atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
-                batch: None,
-            }),
-        });
+        let gpu = original.scene.tree_gpu.get_or(|| Resources::new(library));
+        let gpu = gpu.unwrap();
+        let art = || atlas_texture(library, WIDTH, HEIGHT, ATLAS);
+        gpu.cache.borrow().atlas.get_or(art).unwrap();
         for scale in [0.6, 1., 1.5] {
             // Recreate the original base and fixed gift sprite independently of the new layout.
             original.scene.set_tree(UNTRIMMED, base, scale, 0., true);

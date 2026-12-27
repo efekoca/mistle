@@ -52,19 +52,15 @@ impl Scene {
         *self.shatter.borrow_mut() = FrameData::from_frame(frame);
     }
 
-    pub(super) fn shatter_gpu(&self) -> &Resources {
-        self.shatter_gpu.get_or_init(|| Resources {
-            deposit: self
-                .library
-                .device()
-                .newComputePipelineStateWithFunction_error(&function(
-                    &self.library,
-                    "deposit_shatter",
-                ))
-                .expect("deposit_shatter"),
-            clumps: render_pipeline(&self.library, "shatter_clump_vs", "shatter_clump_fs"),
-            powder: render_pipeline(&self.library, "shatter_powder_vs", "shatter_powder_fs"),
-            accessories: render_pipeline(&self.library, "shatter_acc_vs", "shatter_acc_fs"),
+    pub(super) fn shatter_gpu(&self) -> Option<&Resources> {
+        let render = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
+        self.shatter_gpu.get_or(|| {
+            Some(Resources {
+                deposit: compute_pipeline(&self.library, "deposit_shatter")?,
+                clumps: render("shatter_clump_vs", "shatter_clump_fs")?,
+                powder: render("shatter_powder_vs", "shatter_powder_fs")?,
+                accessories: render("shatter_acc_vs", "shatter_acc_fs")?,
+            })
         })
     }
 }

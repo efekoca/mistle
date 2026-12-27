@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
@@ -18,6 +18,8 @@ use objc2_io_surface::{
 };
 use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTexture, MTLTextureDescriptor, MTLTextureUsage};
 use objc2_quartz_core::{CALayer, CATransaction};
+
+use crate::lazy::Lazy;
 
 pub(crate) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Surface = (CFRetained<IOSurfaceRef>, Texture);
@@ -86,7 +88,9 @@ pub(crate) fn lay(panel: &NSPanel, level: CGWindowLevelKey, offset: i32) {
 /// A plain layer whose contents swap between IOSurfaces.
 pub(crate) struct Target {
     pub layer: Retained<CALayer>,
-    surfaces: Vec<Surface>,
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    size: CGSize,
+    surfaces: Lazy<Vec<Surface>>,
     front: Cell<usize>,
     #[cfg(test)]
     pub acquisitions: Cell<usize>,
@@ -95,20 +99,28 @@ pub(crate) struct Target {
 impl Target {
     /// `size` in pixels.
     pub fn new(device: &ProtocolObject<dyn MTLDevice>, size: CGSize, scale: f64) -> Self {
-        let surfaces = Self::allocate(device, size).unwrap_or_else(|| {
-            eprintln!("Could not allocate overlay surfaces. Skipping this layer.");
-            Vec::new()
-        });
         let layer = CALayer::new();
         layer.setOpaque(false);
         layer.setContentsScale(scale);
-        Self {
+        let target = Self {
             layer,
-            surfaces,
+            device: device.retain(),
+            size,
+            surfaces: Lazy::default(),
             front: Cell::new(0),
             #[cfg(test)]
             acquisitions: Cell::default(),
+        };
+        if target.surfaces().is_empty() {
+            eprintln!("Could not allocate overlay surfaces. Trying again in a moment.");
         }
+        target
+    }
+
+    fn surfaces(&self) -> &[Surface] {
+        self.surfaces
+            .get_or(|| Self::allocate(&self.device, self.size))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn allocate(device: &ProtocolObject<dyn MTLDevice>, size: CGSize) -> Option<Vec<Surface>> {
@@ -136,7 +148,7 @@ impl Target {
     }
 
     pub fn available(&self) -> bool {
-        !self.surfaces.is_empty()
+        self.surfaces.get().is_some()
     }
 
     #[cfg(test)]
@@ -150,12 +162,12 @@ impl Target {
     /// A cancelled frame must leave the compositor on the previous surface.
     pub fn present_if(&self, draw: impl FnOnce(&Texture) -> bool) -> bool {
         let front = self.front.get();
-        let Some(back) =
-            (0..self.surfaces.len()).find(|&i| i != front && !self.surfaces[i].0.is_in_use())
+        let surfaces = self.surfaces();
+        let Some(back) = (0..surfaces.len()).find(|&i| i != front && !surfaces[i].0.is_in_use())
         else {
             return false;
         };
-        let (surface, texture) = &self.surfaces[back];
+        let (surface, texture) = &surfaces[back];
         #[cfg(test)]
         self.acquisitions.set(self.acquisitions.get() + 1);
         if !draw(texture) {
@@ -195,7 +207,7 @@ impl Target {
     }
 
     fn read_front(&self, row: impl FnMut(&[u8])) {
-        let Some((surface, _)) = self.surfaces.get(self.front.get()) else {
+        let Some((surface, _)) = self.surfaces().get(self.front.get()) else {
             return;
         };
         unsafe {
@@ -283,6 +295,18 @@ mod tests {
         let target = Target::new(&device, CGSize::new(0., 32.), 1.);
         assert!(!target.present(|_| panic!("drew an invalid surface")));
         target.read_front(|_| panic!("read an invalid surface"));
+    }
+
+    #[test]
+    fn a_layer_asks_for_its_refused_surfaces_when_it_next_draws() {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice().unwrap();
+        let mut target = Target::new(&device, CGSize::new(0., 32.), 1.);
+        assert!(!target.available());
+        target.size.width = 16.;
+        assert!(!target.present(|_| {}), "asked again at once");
+        target.surfaces = Lazy::default();
+        assert!(target.present(|_| {}));
+        assert!(target.available());
     }
 
     #[test]

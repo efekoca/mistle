@@ -18,16 +18,16 @@ pub(super) struct Resources {
 }
 
 impl Resources {
-    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
-        Self {
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        Some(Self {
             pipeline: render_pipeline_with_source(
                 library,
                 "plow_vs",
                 "plow_fs",
                 MTLBlendFactor::BlendAlpha,
-            ),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
-        }
+            )?,
+            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS)?,
+        })
     }
 }
 
@@ -93,7 +93,9 @@ impl Scene {
         if pose.opacity <= 0. || left >= right || x + 104. <= left || x - 60. >= right {
             return;
         }
-        let gpu = self.plow_gpu.get_or_init(|| Resources::new(&self.library));
+        let Some(gpu) = self.plow_gpu.get_or(|| Resources::new(&self.library)) else {
+            return;
+        };
         let parts = sprites(pose);
         enc.setRenderPipelineState(&gpu.pipeline);
         // Scale the source but retain its full occlusion

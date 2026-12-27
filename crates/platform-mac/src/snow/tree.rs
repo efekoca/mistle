@@ -38,20 +38,18 @@ pub(super) struct Resources {
     cache: RefCell<Cache>,
 }
 
+#[derive(Default)]
 struct Cache {
-    atlas: Texture,
+    atlas: Lazy<Texture>,
     batch: Option<Batch>,
 }
 
 impl Resources {
-    fn new(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Self {
-        Self {
-            pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            cache: RefCell::new(Cache {
-                atlas: tree_texture(library, gifts),
-                batch: None,
-            }),
-        }
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        Some(Self {
+            pipeline: render_pipeline(library, "tree_vs", "tree_fs")?,
+            cache: RefCell::default(),
+        })
     }
 }
 
@@ -59,9 +57,9 @@ fn separate_boxes(gifts: TreeGifts) -> bool {
     gifts.enabled && !gifts.is_empty() && gifts != TreeGifts::default()
 }
 
-fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Texture {
+fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Option<Texture> {
     use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture};
-    let texture = atlas_texture(library, WIDTH, HEIGHT, ATLAS);
+    let texture = atlas_texture(library, WIDTH, HEIGHT, ATLAS)?;
     if separate_boxes(gifts) {
         // Reuse the original strip, keeping the atlas dimensions and filtering identical.
         // Skip the two transparent points above and below the boxes.
@@ -88,7 +86,7 @@ fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> T
             );
         }
     }
-    texture
+    Some(texture)
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +118,17 @@ const CAPACITY: usize = 3 + MAX_GIFTS + 2 * BULBS + 2 * SLOTS.len();
 pub(super) struct BoxResources {
     pipeline: Render,
     atlas: Texture,
+}
+
+impl BoxResources {
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        let [w, h] = atlas::COZY_BOX_SIZE;
+        let data = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
+        Some(Self {
+            pipeline: render_pipeline(library, "tree_vs", "cozy_box_fs")?,
+            atlas: atlas_texture(library, w, h, data)?,
+        })
+    }
 }
 
 impl Layout {
@@ -198,7 +207,7 @@ impl Scene {
             cache.batch = None;
             // A previous frame can still be sampling the old texture.
             if separate_boxes(old) != separate_boxes(gifts) {
-                cache.atlas = tree_texture(&self.library, gifts);
+                cache.atlas = Lazy::default();
             }
         }
     }
@@ -229,14 +238,18 @@ impl Scene {
         let Some(frame) = self.tree.get() else {
             return;
         };
-        let gpu = self
-            .tree_gpu
-            .get_or_init(|| Resources::new(&self.library, self.tree_gifts.get()));
+        let Some(gpu) = self.tree_gpu.get_or(|| Resources::new(&self.library)) else {
+            return;
+        };
+        let gifts = self.tree_gifts.get();
         let mut cache = gpu.cache.borrow_mut();
         let Cache { atlas, batch } = &mut *cache;
+        let Some(atlas) = atlas.get_or(|| tree_texture(&self.library, gifts)) else {
+            return;
+        };
         let batch = match batch {
             Some(batch) if batch.layout == frame.layout => batch,
-            slot => slot.insert(frame.layout.build(self.tree_gifts.get())),
+            slot => slot.insert(frame.layout.build(gifts)),
         };
         let Layout { tree, reduced, .. } = batch.layout;
         let sprites = &mut batch.sprites[batch.lights.clone()];
@@ -248,7 +261,7 @@ impl Scene {
 
     pub fn set_cozy_box(&self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
         if base.is_none() && self.cozy_box.get().is_some() {
-            self.cozy_box_gpu.borrow_mut().take();
+            self.cozy_box_gpu.take();
         }
         self.cozy_box
             .set(base.map(|at| atlas::CozyBox::new(at, inside, foreground)));
@@ -260,15 +273,10 @@ impl Scene {
         frame: atlas::CozyBox,
         after_cat: bool,
     ) {
-        let mut slot = self.cozy_box_gpu.borrow_mut();
-        let gpu = slot.get_or_insert_with(|| {
-            let [w, h] = atlas::COZY_BOX_SIZE;
-            let data = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
-            BoxResources {
-                pipeline: render_pipeline(&self.library, "tree_vs", "cozy_box_fs"),
-                atlas: atlas_texture(&self.library, w, h, data),
-            }
-        });
+        let slot = self.cozy_box_gpu.borrow();
+        let Some(gpu) = slot.get_or(|| BoxResources::new(&self.library)) else {
+            return;
+        };
         let layers = frame.layers(after_cat);
         let mut sprites = [Sprite::default(); CAPACITY];
         sprites[..layers.len()].copy_from_slice(layers);

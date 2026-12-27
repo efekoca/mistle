@@ -1255,7 +1255,7 @@ mod tests {
     #[test]
     fn gpu_retry_backoff_holds_hardware_only_for_about_15_seconds_before_warp() {
         use crate::gpu::{DriverPreference, recovery_driver_preference};
-        use crate::overlay::RetryBackoff;
+        use effects_core::retry::RetryBackoff;
 
         let mut backoff = RetryBackoff::new(GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS);
         // Simulate `handle_device_loss` recording the initial failure, then failed rebuild attempts.

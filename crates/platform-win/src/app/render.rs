@@ -16,6 +16,7 @@ use effects_core::ipc::server::Client;
 use effects_core::objects::PlacementError;
 use effects_core::panel::Event;
 use effects_core::plow::Plow;
+use effects_core::retry::RetryBackoff;
 use effects_core::screens::Snapshot;
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::Weather;
@@ -51,7 +52,7 @@ use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
     self, Clock, DeviceLossSignal, GateDecision, MonitorWaitState, PresentStatus, RenderWait,
-    RetryBackoff, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome, evaluate_frame_gate,
+    SCENE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome, evaluate_frame_gate,
     plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
 use crate::scene::{PileCopy, Scene, cat::KeptResident, plow};
@@ -1201,7 +1202,7 @@ impl RenderState {
                 taskbar: item.taskbar,
                 surface,
                 scene: None,
-                scene_retry: RetryBackoff::scene_default(),
+                scene_retry: SCENE_RETRY,
                 snow,
                 plow: Plow::with_scale(plow::SCALE),
                 visit: Visit::default(),

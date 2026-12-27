@@ -12,6 +12,7 @@ mod hide;
 mod hit;
 mod ipc;
 mod launch;
+mod lazy;
 mod login;
 mod menu;
 mod overlay;
@@ -30,12 +31,14 @@ mod windows;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Rect, Settings, WINDS};
 use effects_render::Snow;
@@ -232,8 +235,11 @@ pub fn run(options: Options) {
             "estimated (no Accessibility)"
         }
     ));
-    let initial = arrangement(mtm);
-    let overlays = build(mtm, &rig, &[]);
+    let mut initial = arrangement(mtm);
+    let overlays = build(mtm, &rig, &[]).unwrap_or_else(|| {
+        initial.clear();
+        Overlays::default()
+    });
     let _docks = dock::follow(mtm, overlays.docks);
     render::spawn(
         overlays.links,
@@ -310,6 +316,7 @@ impl Rig {
 }
 
 /// Every screen's overlay, in the order of `NSScreen::screens`.
+#[derive(Default)]
 struct Overlays {
     areas: Vec<Area>,
     work_areas: Vec<Rect>,
@@ -452,8 +459,16 @@ fn phases(mtm: MainThreadMarker) -> Vec<f64> {
 }
 
 /// Builds an overlay, paused until the first poll, for every screen not in `kept`, which says
-/// which old screen each one is unchanged from.
-fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
+/// which old screen each one is unchanged from. None while Metal refuses a scene.
+fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Overlays> {
+    let screens = NSScreen::screens(mtm);
+    let old = |index: usize| kept.get(index).copied().flatten();
+    // Before the first panel, which would otherwise stay behind.
+    let mut scenes = (0..screens.len())
+        .filter(|&index| old(index).is_none())
+        .map(|_| snow::Scene::try_new(&rig.device))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
     let fps = control::FPS.load(Relaxed) as f32;
     let power_scale = f32::from_bits(render::POWER_SCALE.load(Relaxed));
     let weather = render::weather(CACurrentMediaTime());
@@ -462,13 +477,10 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     let mut docks = Vec::new();
     let mut paused = Vec::new();
     let mut links = Vec::new();
-    for (index, ((screen, area), work_area)) in NSScreen::screens(mtm)
-        .iter()
-        .zip(&areas)
-        .zip(&work_areas)
-        .enumerate()
+    for (index, ((screen, area), work_area)) in
+        screens.iter().zip(&areas).zip(&work_areas).enumerate()
     {
-        if let Some(old) = kept.get(index).copied().flatten() {
+        if let Some(old) = old(index) {
             docks.push(Slot::Kept(old));
             paused.push(Slot::Kept(old));
             links.push(Slot::Kept(old));
@@ -493,7 +505,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         snow.set_wind(weather.wind);
         snow.set_flakes(settings.flake_mode(), settings.flake_size());
         snow.set_power_scale(power_scale);
-        let scene = snow::Scene::new(&rig.device);
+        let scene = scenes.next()?;
         scene.set_tree_gifts(settings.tree_gifts());
         let refresh = screen.maximumFramesPerSecond();
         let phase = commit_phase(refresh);
@@ -551,47 +563,75 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         )));
         links.push(Slot::New((link, ticker)));
     }
-    Overlays {
+    Some(Overlays {
         areas,
         work_areas,
         docks,
         paused,
         links,
+    })
+}
+
+struct Screens {
+    rig: Rig,
+    current: RefCell<Arrangement>,
+    number: Cell<u64>,
+}
+
+impl Screens {
+    /// Builds overlays anew when a screen is added, removed, moved, resized or rescaled: for the
+    /// screens that changed, whose piles start over. Unchanged screens keep their overlays and
+    /// piles. Other changes, such as the menu bar's, only refresh the screens' areas.
+    fn refresh(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let now = arrangement(mtm);
+        let number = self.number.get();
+        if *self.current.borrow() == now {
+            let (areas, work_areas) = areas(mtm);
+            windows::set_areas(number, areas);
+            render::set_work_areas(work_areas);
+            render::set_phases(phases(mtm));
+            return;
+        }
+        let kept = unchanged(&self.current.borrow(), &now);
+        let Some(overlays) = build(mtm, &self.rig, &kept) else {
+            eprintln!("Could not prepare the snow. Trying again in a moment.");
+            let screens = MainThreadBound::new(self.clone(), mtm);
+            let when = DispatchTime::try_from(Duration::from_secs(2)).expect("short delay");
+            let _ = DispatchQueue::main().after(when, move || {
+                let mtm = MainThreadMarker::new().expect("main queue");
+                screens.get(mtm).refresh(mtm);
+            });
+            return;
+        };
+        let number = number + 1;
+        self.number.set(number);
+        self.current.replace(now);
+        let frames = overlays.areas.iter().map(|a| a.frame).collect();
+        windows::set_areas(number, overlays.areas);
+        dock::replace(mtm, overlays.docks);
+        pause::replace(number, overlays.paused);
+        render::replace(overlays.links, frames, overlays.work_areas);
+        render::set_phases(phases(mtm));
+        control::screens_changed(mtm);
     }
 }
 
-/// Builds overlays anew when a screen is added, removed, moved, resized or rescaled: for the
-/// screens that changed, whose piles start over. Unchanged screens keep their overlays and piles.
-/// Other changes, such as the menu bar's, only refresh the screens' areas. Keep the observer
-/// alive.
+/// Keep the observer alive.
 fn follow_screens(
     mtm: MainThreadMarker,
     rig: Rig,
     initial: Arrangement,
 ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
-    let current = RefCell::new(initial);
-    let number = Cell::new(0);
-    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
-        let now = arrangement(mtm);
-        if *current.borrow() == now {
-            let (areas, work_areas) = areas(mtm);
-            windows::set_areas(number.get(), areas);
-            render::set_work_areas(work_areas);
-            render::set_phases(phases(mtm));
-            return;
-        }
-        let kept = unchanged(&current.borrow(), &now);
-        current.replace(now);
-        number.set(number.get() + 1);
-        let overlays = build(mtm, &rig, &kept);
-        let frames = overlays.areas.iter().map(|a| a.frame).collect();
-        windows::set_areas(number.get(), overlays.areas);
-        dock::replace(mtm, overlays.docks);
-        pause::replace(number.get(), overlays.paused);
-        render::replace(overlays.links, frames, overlays.work_areas);
-        render::set_phases(phases(mtm));
-        control::screens_changed(mtm);
+    let screens = Rc::new(Screens {
+        rig,
+        current: RefCell::new(initial),
+        number: Cell::new(0),
     });
+    if screens.current.borrow().is_empty() {
+        // Metal refused the snow at launch.
+        screens.refresh(mtm);
+    }
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| screens.refresh(mtm));
     unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(NSApplicationDidChangeScreenParametersNotification),

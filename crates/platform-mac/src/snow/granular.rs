@@ -13,36 +13,24 @@ pub(super) struct Solver {
 }
 
 impl Scene {
-    pub(super) fn granular(&self) -> &Solver {
-        self.granular.get_or_init(|| {
+    pub(super) fn granular(&self) -> Option<&Solver> {
+        self.granular.get_or(|| {
             let device = self.library.device();
-            Solver {
-                state: device
-                    .newBufferWithLength_options(
-                        STATE_BYTES,
-                        MTLResourceOptions::StorageModePrivate,
-                    )
-                    .expect("plowed snow"),
-                density: device
-                    .newBufferWithLength_options(
-                        256 * 128 * size_of::<u32>(),
-                        MTLResourceOptions::StorageModePrivate,
-                    )
-                    .expect("local snow density"),
-                solve: device
-                    .newComputePipelineStateWithFunction_error(&function(
-                        &self.library,
-                        "plow_step",
-                    ))
-                    .expect("snow contacts"),
-                snow: render_pipeline(&self.library, "plow_snow_vs", "plow_snow_fs"),
-            }
+            let buffer = |len| {
+                device.newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate)
+            };
+            Some(Solver {
+                state: buffer(STATE_BYTES)?,
+                density: buffer(256 * 128 * size_of::<u32>())?,
+                solve: compute_pipeline(&self.library, "plow_step")?,
+                snow: render_pipeline(&self.library, "plow_snow_vs", "plow_snow_fs")?,
+            })
         })
     }
 
     #[cfg(test)]
     pub(crate) fn plow_state(&self) -> Buffer {
-        self.granular().state.clone()
+        self.granular().unwrap().state.clone()
     }
 }
 
