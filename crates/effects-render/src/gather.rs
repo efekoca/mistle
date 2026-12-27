@@ -27,6 +27,11 @@ fn in_dock(d: Rect, pt: [f64; 2]) -> bool {
     pt[0] >= d.x && pt[0] < d.x + d.width && pt[1] >= d.y && pt[1] <= d.y + d.height
 }
 
+/// The row under the floor is the first of a display below.
+pub(super) fn above_floor(p: &Params, pt: [f64; 2]) -> bool {
+    pt[1] < f64::from(p.screen[1])
+}
+
 fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_dock: bool) -> bool {
     if slot == DOCK && !stable_dock {
         return false;
@@ -38,6 +43,7 @@ fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_doc
     let right = left + f64::from(surf.width);
     (left..right).contains(&pt[0])
         && (base - height..=base).contains(&pt[1])
+        && above_floor(p, pt)
         && !(slot == 0 && dock.is_some_and(|d| in_dock(d, pt)))
 }
 
@@ -673,6 +679,16 @@ mod tests {
             assert!(
                 scooped_area(total - 1) < SNOWBALL_AREA && scooped_area(total) >= SNOWBALL_AREA
             );
+        }
+    }
+
+    #[test]
+    fn a_stroke_along_the_first_row_of_a_display_below_takes_no_snow() {
+        for (y, slot) in [(499., 0), (500., SLOTS as u32)] {
+            let (mut snow, mut desk) = setup();
+            sample(&mut snow, &mut desk, 0.1, 120., y, Some(0));
+            let p = sample(&mut snow, &mut desk, 0.2, 140., y, Some(0));
+            assert_eq!((p.gather_slot, p.sweep_mask), (slot, 0), "y {y}");
         }
     }
 
