@@ -1,11 +1,13 @@
 use super::placement::{Motion, free_x, saved_positions};
 use super::{BTreeMap, Desk, Desks, Hold, Window, shelf};
-use crate::{ObjectLayer, Rect};
+use crate::{ObjectLayer, Rect, cat::REACH};
 
 const HALF: f64 = 46.0;
 const HEIGHT: f64 = 35.5;
 /// How far from its middle the cat leaps in from on the left and lands again on the right.
 pub(crate) const LEAP: [f64; 2] = [112., 98.];
+/// With room to stop and turn there as well.
+const ROOM: [f64; 2] = [LEAP[0] + REACH + 18., LEAP[1] + REACH];
 
 #[derive(Default)]
 pub(super) struct Placement {
@@ -144,12 +146,10 @@ impl Desk {
                 .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
         };
         let clear = |windows: &[Window]| {
-            let ideal = find(LEAP, windows);
-            if ideal.is_some_and(|x| x >= self.width * 0.5) {
-                return ideal;
-            }
-            let fits = find([HALF; 2], windows);
-            fits.filter(|&x| x >= self.width * 0.5).or(ideal).or(fits)
+            let spots = [ROOM, LEAP, [HALF; 2]].map(|room| find(room, windows));
+            let mut spots = spots.into_iter().flatten().peekable();
+            let first = spots.peek().copied();
+            spots.find(|&x| x >= self.width * 0.5).or(first)
         };
         clear(windows)
             .or_else(|| clear(&[]))

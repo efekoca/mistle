@@ -13,6 +13,7 @@ mod shove;
 #[cfg(test)]
 mod tests;
 mod timing;
+mod walk;
 
 use crate::visit::{ENTRANCE, MEETING};
 use State::*;
@@ -332,6 +333,7 @@ pub struct CatSchedule {
     stand_from: State,
     fall_ms: Ms,
     walk_until: Ms,
+    last_step: Option<f64>,
     /// Where a cat walking in from beyond the screen edge is headed.
     arrival: Option<f64>,
     pet_until: Ms,
@@ -402,6 +404,7 @@ impl CatSchedule {
             stand_from: Sit,
             fall_ms: 0,
             walk_until: 0,
+            last_step: None,
             arrival: None,
             pet_until: 0,
             gathering: 0.,
@@ -689,6 +692,7 @@ impl CatSchedule {
             return elapsed * SLIDE_MS as f64 / self.clock.duration as f64;
         }
         match self.state {
+            Hop | Vault => return self.flight_time(),
             Dash => return self.bound_at().0,
             Leap => return self.leap_phase(),
             Alight => return self.jump_phase(),
@@ -723,7 +727,9 @@ impl CatSchedule {
             _ => return None,
         };
         let mut marker = *markers.get(self.marker)?;
-        if self.state == Land {
+        if self.state == Vault {
+            marker.0 = [self.clock.duration - self.recovery(); 2];
+        } else if self.state == Land {
             marker.0[0] = self.fall_ms + (marker.0[0] - clip.markers[0].0[0]);
         } else if self.state == Alight {
             marker.0 = marker.0.map(|ms| self.jump_ms(ms));
@@ -863,7 +869,10 @@ impl CatSchedule {
         if self.attached {
             self.fire(Cue::BallRelease);
         }
-        if matches!(self.state, Start | Walk | Stop | Dash | Shy | Hop | HopOut) {
+        if matches!(
+            self.state,
+            Start | Walk | Stop | Dash | Shy | Hop | HopOut | Vault
+        ) {
             self.move_by(self.walk_offset());
         } else if self.state == Pounce && state == Land {
             let cut = self.timing.clip(Pounce).markers.last().unwrap().0[0] as f64;
@@ -878,6 +887,7 @@ impl CatSchedule {
             };
             self.move_by(target - self.x);
         }
+        self.last_step = None;
         self.leave_rub(state);
         if state == Carried
             || !matches!(state, Stand | Start | Walk | Stop)
@@ -908,6 +918,7 @@ impl CatSchedule {
                 | Turn
                 | Peer
                 | Hop
+                | Vault
                 | Settle
                 | Sit
                 | Loaf
@@ -915,6 +926,12 @@ impl CatSchedule {
                 | WakeUp
                 | Yawn
         );
+        if !self.nap.sleepy || state == Settle || state == Hop && !self.at_edge() {
+            self.nap.trip = None;
+        }
+        if state != Vault {
+            self.nap.after_landing = None;
+        }
         if state == Carried {
             self.nap.inside = false;
         }
@@ -922,7 +939,7 @@ impl CatSchedule {
             _ if state == Alarm => rouse,
             _ if !matches!(state, Petted | Carried) => 0.,
             SitToStand | Stand | StandToSit | Stretch | Start | Walk | Stop | Turn | SitFront
-            | Hug | Shove | Shy | Peer | Settle | Rub => 1.,
+            | Hug | Shove | Shy | Peer | Settle | Rub | Vault => 1.,
             // Most of the way is over by half time, then a stroke needs less and less.
             _ => (self.rising_until.saturating_sub(self.now) as f64 * 2. / RISE_MS as f64).min(1.),
         };
@@ -961,6 +978,7 @@ impl CatSchedule {
             Leap => self.clock.reset(self.leap_ms(clip.duration[0])),
             Climb => self.clock.reset(self.climb_ms()),
             Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
+            Vault => self.clock.reset(self.flight_ms()),
             Hop => self.leap_into_box(),
             HopOut => self.leap_out_of_box(),
             _ => {}
@@ -981,6 +999,7 @@ impl CatSchedule {
             Start | Walk | Stop => self.timing.gait_distance(self.state, phase),
             Dash => self.bound_at().1,
             Shy => self.hop_distance(),
+            Vault => return self.vault_offset(),
             Hop | HopOut => self.leap_distance(),
             _ => return 0.,
         };
@@ -1040,13 +1059,18 @@ impl CatSchedule {
             a = f64::NEG_INFINITY;
         }
         let to = self.x + self.facing.sign() * self.way(distance);
+        (entering && to >= self.x || self.clear_path(to))
+            && !self.nap.inside
+            && fits([a, b], to, margin)
+    }
+
+    fn clear_path(&self, to: f64) -> bool {
         let [left, right] = self.limits;
-        let clear = if to < self.x {
+        if to < self.x {
             to - NOSE >= left
         } else {
-            entering || to + NOSE <= right
-        };
-        clear && !self.nap.inside && fits([a, b], to, margin)
+            to + NOSE <= right
+        }
     }
 
     /// Whether visitors pass along her ground.
@@ -1111,6 +1135,7 @@ impl CatSchedule {
         let further = match self.state {
             _ if self.nap.inside => return None,
             Carried | Dangle | Startled | Pounce | Shy | Hop | HopOut => return None,
+            Vault if self.marker == 0 => return None,
             Alarm | Spin | Dash | Leap | Climb | Alight => return None,
             Start => 2. * self.timing.ramp_distance,
             Walk => self.timing.cycle_distance + self.timing.ramp_distance,
@@ -1187,6 +1212,8 @@ impl CatSchedule {
                 });
             }
             (SitToStand | Stretch | Stop | Land | Alight | Shy | Rub, _) => self.enter(Stand),
+            (Peer, _) if self.at_edge() => self.leap_off(),
+            (Vault, _) => self.enter(Stand),
             (Peer, _) if self.lost_box() => {
                 self.enter(Startled);
                 self.flinch_in_place = true;
@@ -1226,7 +1253,9 @@ impl CatSchedule {
                 }
                 _ => self.enter(StandToSit),
             },
-            (Start | Walk, _) if self.rub.goal.is_some() => self.rub_step(),
+            (Start | Walk, _) if self.walk_goal().is_some() => {
+                self.step_to(self.walk_goal().unwrap())
+            }
             (Start, _) => self.enter(Walk),
             (Walk, _) => {
                 if self
@@ -1354,6 +1383,7 @@ impl CatSchedule {
             Cue::SwapFacing => self.facing = self.facing.reverse(),
             Cue::BallAttach => self.attached = true,
             Cue::BallRelease => self.attached = false,
+            Cue::LandFore if self.state == Vault => self.touch_down(),
             // From here on the box can go its own way.
             Cue::LandFore if matches!(self.state, HopOut | Dash) => self.nap.inside = false,
             Cue::HugBranch => {
@@ -1417,6 +1447,9 @@ impl CatSchedule {
             }
         }
         self.turn_margin = input.surface.turn_margin;
+        if self.vault_airborne() {
+            return false;
+        }
         if self.misses_leap() {
             self.nap.inside = self.state != Hop;
             self.enter(Startled);
@@ -1479,7 +1512,7 @@ impl CatSchedule {
             Stage::Hold if self.state != Petted => self.plan_beats(),
             Stage::Hold => {}
             _ if self.fleeing()
-                || matches!(self.state, HopOut | Rub)
+                || matches!(self.state, Hop | HopOut | Rub | Vault)
                 || self.last_step_ms().is_some() => {}
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
@@ -1517,6 +1550,15 @@ impl CatSchedule {
     }
 
     fn respond(&mut self) {
+        if self.nap.trip.is_some()
+            && self.state != Hop
+            && (self.passed()
+                || self.reduced
+                || self.ball.is_some()
+                || self.snow && matches!(self.state, Start | Walk | Stop | Stand | Peer | Vault))
+        {
+            self.give_up_trip();
+        }
         self.check_rub();
         if self.lantern && matches!(self.state, SitFront | Sit | Loaf) && self.stage == Stage::Hold
         {
@@ -1528,7 +1570,7 @@ impl CatSchedule {
             && self.before_ball() <= self.walk_offset().abs()
         {
             self.enter(Stand);
-        } else if self.state == Walk && self.rub.goal.is_none() {
+        } else if self.state == Walk && self.rub.goal.is_none() && self.nap.trip.is_none() {
             self.stopping |= if self.chasing() {
                 self.within_leap(self.timing.ramp_distance)
             } else {

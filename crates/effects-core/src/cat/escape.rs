@@ -394,6 +394,7 @@ impl CatSchedule {
             || self.nap.inside && !self.nap.rests
             || x < a
             || refuge.drop.is_none() && !(a..=b).contains(&refuge.leap)
+            || self.vault_airborne()
             || !GROUNDED.contains(&self.state)
         {
             return None;

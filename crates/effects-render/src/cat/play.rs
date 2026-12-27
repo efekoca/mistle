@@ -31,7 +31,7 @@ pub(super) struct Contact {
     pub(super) socket: Option<[f32; 2]>,
     pub(super) insert: Option<usize>,
     ball: Option<usize>,
-    lift: f32,
+    pub(super) lift: f32,
 }
 
 impl Contact {
@@ -100,7 +100,8 @@ impl Cat {
         desk.release_grasp();
     }
 
-    /// Loose balls roll out of her way while she is on the ground. A run passes in front of them.
+    /// Loose balls roll out of her way while she is on the ground. A run passes in front of them,
+    /// and so does the way to the box: pushed ahead of her, they would stop her all the time.
     fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
         let grounded = self.perch.is_none()
             && !self.schedule.in_box()
@@ -118,6 +119,9 @@ impl Cat {
             return self.schedule.set_limits(FREE);
         }
         self.drawing.ground(&self.bed, snow);
+        if self.schedule.heads_for_box() {
+            return self.schedule.set_limits(FREE);
+        }
         let drawing = &self.drawing;
         let [head, hips] = drawing.contact.spine;
         let centers = [head, drawing.contact.chest, hips].map(|at| drawing.world(at));
@@ -280,6 +284,12 @@ impl Play<'_> {
         let p = snow.params();
         cat.tree = desk.tree_flank();
         cat.see_box(desk, true);
+        cat.schedule.look_for_box(
+            desk,
+            p.screen.map(f64::from),
+            ledge(snow),
+            cat.perch.is_none() && !visit.running() && !plow.running() && !snow.reduce_motion,
+        );
         // In front of the windows neither the objects nor the cat are ever behind one.
         let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {
@@ -346,8 +356,8 @@ impl Play<'_> {
                 _ => input.as_slice(),
             };
             // A catch belongs to the last displayed pose, even if the next tick crosses contact.
-            let caught =
-                cat.schedule.catching_fall() && matches!(signals.first(), Some(Event::PickedUp));
+            let caught = (cat.schedule.catching_fall() || cat.schedule.vault_airborne())
+                && matches!(signals.first(), Some(Event::PickedUp));
             let at = if caught { cursor } else { end };
             if caught {
                 cat.landing = None;

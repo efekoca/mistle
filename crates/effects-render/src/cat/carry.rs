@@ -231,7 +231,10 @@ impl Cat {
             || self.passing.guest
             || self.perch.is_some()
             || self.flight.is_some()
-            || matches!(self.state, State::Carried | State::Dangle | State::Land)
+            || matches!(
+                self.state,
+                State::Carried | State::Dangle | State::Land | State::Vault
+            )
             || self.pointer_near(snow)
             || self.may_greet(snow);
     }
@@ -284,7 +287,7 @@ impl Cat {
         let anchor = [u.anchor[0], u.anchor[1] - self.bed.cat_lift(u, snow)].map(f64::from);
         let outline = drawing.outline(anchor)?;
         let mut target = CatTarget::new(anchor, params.screen.map(f64::from), outline);
-        target.falling = self.state == State::Land;
+        target.falling = self.state == State::Land || self.schedule.vault_airborne();
         target.boxed = self.behind_box;
         if let Some(d) = snow.dock() {
             target.push_occluder(d);

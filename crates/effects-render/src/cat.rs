@@ -945,9 +945,13 @@ impl Cat {
             .iter()
             .any(|e| matches!(e, Event::Pressed | Event::PickedUp | Event::Dropped { .. }));
         let emptied = boxed && nest.is_none();
-        let mut leave = (lost || emptied).then_some(cat_x);
-        if held {
-            // The hand decides.
+        let changed = self.schedule.lost_crossing([width, bottom], d)
+            && !signals
+                .iter()
+                .any(|e| matches!(e, Event::PickedUp | Event::Dropped { .. }));
+        let mut leave = (lost || emptied || changed).then_some(cat_x);
+        if held || changed {
+            // The hand or a change of support decides.
         } else if self.flight.is_some()
             || matches!(
                 self.state,
@@ -977,7 +981,11 @@ impl Cat {
         if leave.is_some() {
             // Bake in the last visible lift. The old slot can be reassigned
             // or spilled before this frame is drawn.
-            from[1] -= self.bed.cat_lift(&self.drawing.uniforms, snow);
+            from[1] -= if changed {
+                self.drawing.contact.lift
+            } else {
+                self.bed.cat_lift(&self.drawing.uniforms, snow)
+            };
             prev_slot = SLOTS as u32;
             self.landing = None;
         }
@@ -987,7 +995,10 @@ impl Cat {
             Some(seat) => [seat; 2],
             None => [floor, d.map_or(floor, |d| d.y)],
         };
-        let distances = ground.map(|y| y - f64::from(from[1]));
+        let distances = ground.map(|y| {
+            let dy = y - f64::from(from[1]);
+            if changed { dy.abs() } else { dy }
+        });
         let leaping = matches!(self.state, State::Dash | State::Leap | State::Climb);
         if let Some(x) = leave {
             self.schedule.leave_edge(x, surface, distances);
@@ -1004,9 +1015,11 @@ impl Cat {
         let dive = self.flight.and_then(|flight| flight.diving(&frame));
         self.within_box = frame.boxed.map_or(0., |boxed| boxed.within);
         let drift = nest.map_or([0.; 2], |nest| nest.drift(self.within_box));
-        let target_y = match (dive, frame.boxed.zip(nest)) {
-            (_, Some((boxed, nest))) => nest.y(boxed.rise) + drift[1],
-            (Some(fall), _) => floor - fall.height,
+        let crossing = d.and_then(|d| frame.vault_height(floor - d.y));
+        let target_y = match (crossing, dive, frame.boxed.zip(self.nest)) {
+            (Some(height), _, _) => floor - height,
+            (_, _, Some((boxed, nest))) => nest.y(boxed.rise) + drift[1],
+            (_, Some(fall), _) => floor - fall.height,
             _ => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
         } as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
@@ -1113,7 +1126,7 @@ impl Cat {
         } else {
             PawSlot::Floor
         };
-        let flying = grip.is_some() || dive.is_some_and(|fall| fall.flying);
+        let flying = crossing.is_some() || grip.is_some() || dive.is_some_and(|fall| fall.flying);
         let grounded = !carried && self.landing.is_none() && !flying && frame.boxed.is_none();
         let support = grounded.then_some(slot);
         if support != self.footfall_support {
@@ -1128,6 +1141,18 @@ impl Cat {
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
+        if let Some(f) = frame.vault_progress() {
+            let u = &mut self.drawing.uniforms;
+            u.from_slot = u.slot;
+            u.slot = if frame.on_dock { 0 } else { DOCK as u32 };
+            u.land_t = f as f32;
+            [u.from_dock_x0, u.from_dock_width] = dock_surface(snow);
+        }
+        if frame.boxed.is_some_and(|boxed| boxed.descends) {
+            let u = &mut self.drawing.uniforms;
+            u.slot = DOCK as u32;
+            [u.from_dock_x0, u.from_dock_width] = self.dock_span;
+        }
         self.covered = self.drawing.sheltered(seen, &self.bed, snow);
         // Ball contact can split a frame into several steps at different times.
         let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;
@@ -1170,13 +1195,20 @@ impl Cat {
             };
             let u = &self.drawing.uniforms;
             // Metal already takes over a share of the bed lift during Land.
-            let remaining = if self.bed.fresh(snow, slot) {
-                self.bed.lift(u, snow, slot as u32) - self.bed.cat_lift(u, snow)
+            let lift = if self.bed.fresh(snow, slot) {
+                self.bed.lift(u, snow, slot as u32)
             } else {
                 0.
             };
-            self.drawing
-                .keep_paws_above(base as f32 - remaining.max(0.));
+            // A Dock or pile rising through the last pose must lift her over time.
+            if !self
+                .landing
+                .is_some_and(|l| l.support_lost && l.from[1] > base as f32 - lift)
+            {
+                let remaining = lift - self.bed.cat_lift(u, snow);
+                self.drawing
+                    .keep_paws_above(base as f32 - remaining.max(0.));
+            }
         }
         frame
     }

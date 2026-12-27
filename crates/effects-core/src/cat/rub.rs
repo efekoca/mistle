@@ -1,8 +1,6 @@
 //! A stroll that ends with a single cheek rub against a snowman.
 use super::*;
-
-// Half the distance between successive walking captures, plus rounding.
-const SLACK: f64 = 0.201;
+use walk::SLACK;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Snowman {
@@ -24,7 +22,7 @@ impl Snowman {
         self.radius + 31.
     }
 
-    fn spot(self, from: f64) -> f64 {
+    pub(super) fn spot(self, from: f64) -> f64 {
         self.x - (self.x - from).signum() * self.distance()
     }
 }
@@ -35,8 +33,6 @@ pub(super) struct Visit {
     pub(super) goal: Option<Snowman>,
     ready: Ms,
     return_from: f64,
-    /// Where the last step ends, in milliseconds of its original track.
-    last: Option<f64>,
     pub(super) look: bool,
     pub(super) alert_until: Ms,
 }
@@ -81,72 +77,13 @@ impl CatSchedule {
         true
     }
 
-    fn left_to_walk(&self) -> f64 {
-        (self.rub.goal.unwrap().spot(self.x) - self.x) * self.facing.sign()
-    }
-
     pub(super) fn approach_snowman(&mut self) {
-        let left = self.left_to_walk();
+        let left = (self.rub.goal.unwrap().spot(self.x) - self.x) * self.facing.sign();
         if left <= SLACK {
             self.enter(Rub);
-            return;
-        }
-        self.enter(Start);
-        if left < self.timing.ramp_distance {
-            self.brake(left);
-        }
-    }
-
-    /// Keep whole cycles and the captured stop where they fit. Otherwise slow the last
-    /// part of the stride and plant the paws from that phase, without scaling the stride.
-    pub(super) fn rub_step(&mut self) {
-        if self.rub.last.is_some() {
-            self.enter(Stand);
-            return;
-        }
-        if self.state == Start {
-            self.enter(Walk);
         } else {
-            self.move_by(self.walk_offset());
-            self.clock.elapsed = 0.;
+            self.start_walk(left);
         }
-        let left = self.left_to_walk();
-        if (left - self.timing.ramp_distance).abs() <= SLACK {
-            self.enter(Stop);
-        } else if left <= SLACK {
-            self.enter(Stand);
-        } else if left <= self.timing.cycle_distance {
-            self.brake(left);
-        }
-    }
-
-    fn brake(&mut self, left: f64) {
-        // Stop on a captured footfall. Otherwise the root snaps back from the nearest
-        // picture to the continuous position when the feet plant.
-        let (steps, duration) = if self.state == Start {
-            (40, START)
-        } else {
-            (80, WALK)
-        };
-        let error = |t| (self.timing.gait_distance(self.state, t) - left).abs();
-        let phase = (1..=steps)
-            .map(|i| f64::from(i) / f64::from(steps))
-            .min_by(|&a, &b| error(a).total_cmp(&error(b)))
-            .unwrap();
-        let ms = phase * duration[0] as f64;
-        self.rub.last = Some(ms);
-        self.clock.reset((ms + ms.min(140.)).ceil() as Ms);
-    }
-
-    pub(super) fn last_step_ms(&self) -> Option<f64> {
-        let end = self.rub.last?;
-        let slow = end.min(140.);
-        let left = self.clock.duration as f64 - self.clock.elapsed;
-        Some(if left > 2. * slow {
-            self.clock.elapsed
-        } else {
-            end - left.powi(2) / (4. * slow)
-        })
     }
 
     pub(super) fn check_rub(&mut self) {
@@ -203,7 +140,6 @@ impl CatSchedule {
             self.rub.look = next == Stand && self.stage == Stage::Clip && !self.blocked();
             self.rub.goal = None;
         }
-        self.rub.last = None;
         if !matches!(next, Stand | Start | Walk | Stop | Turn | Rub) {
             self.rub.goal = None;
         }

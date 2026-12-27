@@ -2,6 +2,15 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+Kiri finds the way to the Cozy Box.
+
+- Kiri goes to a Cozy Box beside the Dock. The cat leaps onto the Dock, walks along it and leaps down on the other side. When the box stands close to the end of the Dock, Kiri leaps straight into it. Before, the cat only went to a box on the same ground.
+- A box far away on the same ground is worth the walk too.
+- Snowballs and snowmen on the way to the box don't stop Kiri anymore.
+- When you turn the Cozy Box on for the first time, it stands where Kiri has room to get in and out.
+
 ## 1.1.1
 
 Small fixes for Kiri and Hesper.

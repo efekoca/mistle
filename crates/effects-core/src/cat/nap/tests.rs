@@ -13,10 +13,10 @@ const IDLE: Input = Input {
         stale: false,
     }),
 };
-const WORK: Input = Input { idle: None, ..IDLE };
+pub(super) const WORK: Input = Input { idle: None, ..IDLE };
 
 /// A cat with short rests that always gets up after a yawn, about to lie down at `x`.
-fn drowsy(seed: u64, x: f64, facing: Facing) -> CatSchedule {
+pub(super) fn drowsy(seed: u64, x: f64, facing: Facing) -> CatSchedule {
     let mut timing = CatTiming {
         sit_to_loaf: [1000; 2],
         loaf_to_lie_down: [1000; 2],
@@ -35,7 +35,13 @@ fn drowsy(seed: u64, x: f64, facing: Facing) -> CatSchedule {
 }
 
 /// Steps until she is in that state. Nothing on the way may move her faster than a leap does.
-fn until(cat: &mut CatSchedule, now: &mut Ms, step: Ms, input: Input, state: State) -> Vec<State> {
+pub(super) fn until(
+    cat: &mut CatSchedule,
+    now: &mut Ms,
+    step: Ms,
+    input: Input,
+    state: State,
+) -> Vec<State> {
     let mut seen = vec![cat.state];
     let mut last = {
         let f = cat.update(*now, input, &[]);

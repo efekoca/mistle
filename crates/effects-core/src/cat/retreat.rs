@@ -20,13 +20,18 @@ impl CatSchedule {
     }
 
     pub fn can_startle(&self, x: f64, dock: bool) -> bool {
-        let ahead = (x - self.x) * self.facing.sign();
+        let (at, ground) = match self.vault_landing() {
+            Some(on) => (on, !self.dock),
+            None => (self.x, self.dock),
+        };
+        let ahead = (x - at) * self.facing.sign();
         (self.state == Sit && self.stage == Stage::Hold
             || self.state == Rub
+            || matches!(self.state, Peer | Vault) && self.nap.trip.is_some()
             || self.rub.look
             || matches!(self.state, Stand | StandToSit) && self.now < self.rub.alert_until)
             && !self.nap.inside
-            && self.dock == dock
+            && ground == dock
             && ahead > 0.
             && ahead <= 90.
             && !self.passed()

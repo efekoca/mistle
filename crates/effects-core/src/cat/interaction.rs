@@ -122,12 +122,7 @@ impl CatSchedule {
                         self.beats.follow(height / ahead.max(NOSE));
                     }
                 }
-                Event::Shattered {
-                    x,
-                    dock,
-                    radius,
-                    ago,
-                } => burst = Some((x, dock, radius, ago)),
+                Event::Shattered { .. } => burst = Some(event),
                 Event::Pressed => {
                     self.interrupt_retreat();
                     self.cancel_play();
@@ -148,9 +143,9 @@ impl CatSchedule {
                 Event::PlowNear => plow_near = true,
                 Event::Flee(to) => refuge = Some(to),
                 Event::BallNear(b) => near = Some(b),
-                Event::BallContact { id, speed, rear } => {
+                Event::BallContact { id, speed, .. } => {
                     if speed >= self.timing.impact_speed && self.impact != Some(id) {
-                        hit = Some((id, rear));
+                        hit = Some(event);
                     }
                 }
                 Event::BallGone(id) => {
@@ -180,8 +175,19 @@ impl CatSchedule {
         if let Some(x) = drop {
             self.drop_at(x, surface);
         }
+        if self.vault_airborne() {
+            // A hit or a stroke may last only one frame. The plow and Hesper are
+            // checked again on the new ground.
+            self.nap.after_landing = hit
+                .or(self.nap.after_landing)
+                .or(pet.then_some(Event::Petted))
+                .or(burst);
+            return false;
+        }
         let fell = lowered && self.dock && self.fall();
-        if let Some((id, rear)) = hit.filter(|_| GROUNDED.contains(&self.state)) {
+        if let Some(Event::BallContact { id, rear, .. }) =
+            hit.filter(|_| GROUNDED.contains(&self.state))
+        {
             self.impact = Some(id);
             self.enter(Startled);
             (self.struck, self.rear, self.snow) = (true, rear, true);
@@ -205,7 +211,13 @@ impl CatSchedule {
             self.pet();
         } else if let Some(b) = near {
             self.notice(b);
-        } else if let Some((x, dock, radius, ago)) = burst {
+        } else if let Some(Event::Shattered {
+            x,
+            dock,
+            radius,
+            ago,
+        }) = burst
+        {
             self.burst(x, dock, radius, ago);
         }
         fell

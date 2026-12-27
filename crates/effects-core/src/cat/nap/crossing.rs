@@ -1,0 +1,374 @@
+//! The way to a box that is far off, beyond an end of the Dock or with little room beside it.
+use super::*;
+use crate::{
+    Rect,
+    objects::{Desk, support_moved},
+};
+
+/// The longest way, which takes her a minute and a half.
+const FAR: f64 = 2600.;
+/// How much closer to the box than usual she can leap in from, and how close to an end of the
+/// ground she can turn there. Her tail may hang over it.
+const NEARER: f64 = SLACK - 0.5;
+const CRAMPED: f64 = 34.;
+/// How high she passes over the Dock, and on her way from there into the box.
+const CLEARANCE: f64 = 12.;
+const CLEARANCE_IN: f64 = 20.;
+
+/// A leap over an end of the Dock.
+#[derive(Clone, Copy)]
+struct Bound {
+    off: f64,
+    on: f64,
+    span: [f64; 2],
+    /// There is no room for her between the Dock and the box, so she comes down in it.
+    into_box: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::cat) struct Trip {
+    screen: [f64; 2],
+    dock: Rect,
+    box_x: f64,
+    /// Where she leaps into the box from its own ground.
+    beside: f64,
+    next: Option<Bound>,
+    last: Option<Bound>,
+}
+
+fn surface(width: f64, dock: Rect) -> Surface {
+    Surface {
+        floor: [0., width],
+        dock: Some([dock.x, dock.x + dock.width]),
+        turn_margin: REACH,
+    }
+}
+
+/// How far she would fall in the time that a leap over a step of this height takes.
+fn arc(height: f64, clearance: f64) -> f64 {
+    (clearance.sqrt() + (height + clearance).sqrt()).powi(2)
+}
+
+fn seconds(arc: f64) -> f64 {
+    (2. * arc / PULL).sqrt()
+}
+
+impl Trip {
+    fn plan(screen: [f64; 2], dock: Option<Rect>, x: f64, [box_x, y]: [f64; 2]) -> Option<Self> {
+        let [width, floor] = screen;
+        let dock = dock.unwrap_or(Rect::new(0., floor, 0., 0.));
+        let height = floor - dock.y;
+        let [a, b] = [dock.x, dock.x + dock.width];
+        let surface = surface(width, dock);
+        let (from, above) = surface.span(x, REACH);
+        let (to, on_dock) = surface.span(box_x, REACH);
+        if (y - if on_dock { dock.y } else { floor }).abs() >= 0.5 || box_x + CLEAR + REACH > to[1]
+        {
+            return None;
+        }
+        let usual = box_x - LEAP[0];
+        let beside = usual.max(to[0] + REACH).min(usual + NEARER);
+        let mut trip = Self {
+            screen,
+            dock,
+            box_x,
+            beside,
+            next: None,
+            last: None,
+        };
+        if from == to && beside >= to[0] + CRAMPED {
+            return ((x - beside).abs() <= FAR).then_some(trip);
+        }
+        if dock.width < 2. * REACH || !(40. ..=100.).contains(&height) {
+            return None;
+        }
+        let lands = |span, on: f64| fits(span, on, REACH) && (on - box_x).abs() >= CLEAR;
+        let mut travel = 0.;
+        let mut at = x;
+        if !above {
+            let right = from[0] < a;
+            let (edge, sign) = if right { (a, 1.) } else { (b, -1.) };
+            // At tall Docks her nose reaches the corner before the forepaws clear it.
+            let back = 64. + 0.6 * (height - 80.).max(0.);
+            let off = edge - sign * back;
+            let on = edge + sign * 52.;
+            if !fits(from, off, REACH) || !lands([a, b], on) {
+                return None;
+            }
+            trip.next = Some(Bound {
+                off,
+                on,
+                span: [a, b],
+                into_box: false,
+            });
+            travel += (at - off).abs() + (off - on).abs();
+            at = on;
+        }
+        let mut into_box = false;
+        if !on_dock {
+            let right = to[0] >= b;
+            let (edge, sign) = if right { (b, 1.) } else { (a, -1.) };
+            // Her tail trails low on the way down. Give it a little more room at tall Docks.
+            let far = if height > 85. { 61. } else { 56. };
+            into_box = right && usual + NEARER < edge + far;
+            let on = if into_box {
+                box_x + SEAT[0]
+            } else if right && beside - edge <= 90. {
+                edge + (beside - edge).clamp(far, 73.)
+            } else {
+                edge + sign * far
+            };
+            // Up there only to get into a box that leaves no room beside it.
+            let off = if from == to { at } else { edge - sign * 40. };
+            if !into_box && !lands(to, on) || !fits([a, b], off, 40.) {
+                return None;
+            }
+            let down = Some(Bound {
+                off,
+                on,
+                span: to,
+                into_box,
+            });
+            if trip.next.is_some() {
+                trip.last = down;
+            } else {
+                trip.next = down;
+            }
+            travel += (at - off).abs() + (off - on).abs();
+            at = on;
+        }
+        if !into_box {
+            if !fits(to, beside, REACH) {
+                return None;
+            }
+            travel += (at - beside).abs();
+        }
+        (travel <= FAR).then_some(trip)
+    }
+
+    fn crosses(&self, screen: [f64; 2], dock: Option<Rect>) -> bool {
+        let same = |d: Rect| {
+            [d.x, d.width] == [self.dock.x, self.dock.width]
+                && !support_moved(true, d.y - self.dock.y)
+        };
+        screen == self.screen && dock.is_some_and(same)
+    }
+
+    pub(in crate::cat) fn spot(self) -> f64 {
+        self.next.map_or(self.beside, |bound| bound.off)
+    }
+
+    fn height(&self) -> f64 {
+        self.screen[1] - self.dock.y
+    }
+
+    /// Her next leap ends in the box.
+    fn ends_in_box(&self) -> bool {
+        self.next.is_some_and(|bound| bound.into_box)
+    }
+
+    fn arc(&self) -> f64 {
+        if self.ends_in_box() {
+            arc(self.height() - SEAT[1], CLEARANCE_IN)
+        } else {
+            arc(self.height(), CLEARANCE)
+        }
+    }
+
+    /// The leap over the rim from the end of the Dock.
+    pub(super) fn descent(&self) -> Descent {
+        Descent {
+            from: self.height(),
+            arc: self.arc(),
+        }
+    }
+}
+
+impl Frame<'_> {
+    /// The airborne part of a leap across a Dock end, on the clock of the inward hop.
+    pub fn vault_progress(&self) -> Option<f64> {
+        let f = IN.flown(self.local_ms);
+        (self.state == Vault && f > 0. && f < 1.).then_some(f)
+    }
+
+    /// The two takes share their poses in flight.
+    pub fn vault_pose(&self) -> (State, f64) {
+        let f = IN.flown(self.local_ms);
+        if f < 0.45 {
+            (Hop, self.local_ms)
+        } else {
+            let recovery = (self.local_ms - IN.air[1]).max(0.);
+            (
+                HopOut,
+                OUT.air[0] + (OUT.air[1] - OUT.air[0]) * f + recovery,
+            )
+        }
+    }
+
+    pub fn vault_height(&self, height: f64) -> Option<f64> {
+        let f = self.vault_progress()?;
+        let along = if self.on_dock { 1. - f } else { f };
+        Some(height * along + arc(height, CLEARANCE) * f * (1. - f))
+    }
+}
+
+impl CatSchedule {
+    /// Offers her a resting box, and looks after the way to it once she is on it.
+    pub fn look_for_box(&mut self, desk: &Desk, screen: [f64; 2], dock: Option<Rect>, free: bool) {
+        self.nap.offer = None;
+        let base = desk.resting_cozy_box();
+        let plan = || Trip::plan(screen, dock, self.x, base?);
+        if let Some(was) = self.nap.trip {
+            if self.state == Hop {
+                // Into the box she goes in any case, once her paws have left the Dock.
+                if IN.flown(self.local_ms()) == 0. && !was.crosses(screen, dock) {
+                    self.nap.inside = false;
+                    self.nap.sleepy = false;
+                    self.enter(Stand);
+                }
+                return;
+            }
+            let flying = self.vault_airborne();
+            // An app that opens on the way moves the ends of the Dock.
+            let trip = if flying || was.next.is_none() || was.crosses(screen, dock) {
+                Some(was)
+            } else {
+                plan()
+            };
+            let trip = trip.filter(|trip| free && base.is_some_and(|[x, _]| x == trip.box_x));
+            let Some(trip) = trip else {
+                return self.give_up_trip();
+            };
+            if self.takes_aim() && trip.spot() != was.spot() {
+                self.enter(Stand);
+            }
+            self.nap.trip = Some(trip);
+        } else if free
+            && !self.nap.sleepy
+            && !self.nap.inside
+            && matches!(self.state, Sit | Loaf | LieDown | Sleep)
+            && let Some(base) = base
+            && let Some(trip) = plan()
+        {
+            let way_out = desk.limits(base, self.strength(), None)[1] - NOSE;
+            self.nap.offer = (way_out >= base[0] + CLEAR).then_some(trip);
+        }
+    }
+
+    /// The support changes under a leap. The ordinary fall takes over where she is drawn then.
+    pub fn lost_crossing(&self, screen: [f64; 2], dock: Option<Rect>) -> bool {
+        let trip = self.nap.trip.filter(|_| self.vault_airborne());
+        trip.is_some_and(|trip| !trip.crosses(screen, dock))
+    }
+
+    pub fn vault_airborne(&self) -> bool {
+        self.state == Vault && self.marker == 0 && self.clock.elapsed > IN.air[0]
+    }
+
+    pub(in crate::cat) fn vault_landing(&self) -> Option<f64> {
+        self.vault_airborne().then_some(self.nap.trip?.next?.on)
+    }
+
+    pub(in crate::cat) fn give_up_trip(&mut self) {
+        self.nap.sleepy = false;
+        if self.vault_airborne() {
+            return;
+        }
+        self.nap.trip = None;
+        self.stopping = true;
+        if matches!(self.state, Start | Walk) || self.takes_aim() {
+            self.enter(Stand);
+        }
+    }
+
+    /// At an end of the Dock, until her paws leave the ground.
+    fn takes_aim(&self) -> bool {
+        self.state == Peer || self.state == Vault && self.marker == 0
+    }
+
+    pub(in crate::cat) fn approach_edge(&mut self, trip: Trip) {
+        let dx = trip.spot() - self.x;
+        let there = match trip.next {
+            Some(_) => dx.abs() <= walk::SLACK,
+            None => (trip.box_x - LEAP[0] - self.x).abs() <= SLACK,
+        };
+        let right = if there {
+            trip.next.is_none_or(|b| b.on > b.off)
+        } else {
+            dx > 0.
+        };
+        if trip.next.is_none() && self.way_out().is_none() {
+            self.enter(StandToSit);
+        } else if right != (self.facing == Facing::Right) {
+            // At the end of the Dock her tail may hang over it.
+            let turns = self.can_turn() || there && !self.nap.inside;
+            self.enter(if turns { Turn } else { StandToSit });
+        } else if there {
+            self.enter(Peer);
+        } else {
+            self.start_walk(dx.abs());
+        }
+    }
+
+    pub(in crate::cat) fn at_edge(&self) -> bool {
+        self.nap.trip.is_some_and(|trip| trip.next.is_some())
+    }
+
+    pub(in crate::cat) fn leap_off(&mut self) {
+        let trip = self.nap.trip.unwrap();
+        if trip.ends_in_box() {
+            self.set_box(Some(trip.box_x), true);
+            self.enter(Hop);
+        } else {
+            self.enter(Vault);
+        }
+    }
+
+    /// What comes after the flight in the clip of a leap.
+    pub(in crate::cat) fn recovery(&self) -> Ms {
+        self.timing.clip(self.state).duration[0] - IN.air[1] as Ms
+    }
+
+    /// The clip with its flight as long as this leap takes.
+    pub(in crate::cat) fn flight_ms(&self) -> Ms {
+        let air = 1000. * seconds(self.nap.trip.unwrap().arc());
+        IN.air[0] as Ms + air.round() as Ms + self.recovery()
+    }
+
+    pub(in crate::cat) fn flight_time(&self) -> f64 {
+        let elapsed = self.clock.elapsed;
+        let contact = (self.clock.duration - self.recovery()) as f64;
+        if elapsed <= IN.air[0] {
+            elapsed
+        } else if elapsed >= contact {
+            IN.air[1] + elapsed - contact
+        } else {
+            IN.air[0] + (IN.air[1] - IN.air[0]) * (elapsed - IN.air[0]) / (contact - IN.air[0])
+        }
+    }
+
+    pub(in crate::cat) fn vault_offset(&self) -> f64 {
+        self.vault_landing()
+            .map_or(0., |on| (on - self.x) * IN.flown(self.flight_time()))
+    }
+
+    pub(in crate::cat) fn touch_down(&mut self) {
+        let mut trip = self.nap.trip.unwrap();
+        let bound = trip.next.unwrap();
+        self.move_by(bound.on - self.x);
+        self.span = bound.span;
+        self.dock = !self.dock;
+        self.limits = [f64::NEG_INFINITY, f64::INFINITY];
+        trip.next = trip.last.take();
+        if trip.next.is_none() && self.nap.sleepy {
+            self.set_box(Some(trip.box_x), true);
+        }
+        if let Some(event) = self.nap.after_landing.take() {
+            self.direct(&[event], surface(trip.screen[0], trip.dock));
+        }
+        self.nap.trip = self.nap.sleepy.then_some(trip);
+    }
+}
+
+#[cfg(test)]
+mod tests;

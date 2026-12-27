@@ -1258,6 +1258,18 @@ impl Motion {
             ) if pose.0 == "stalk" => {
                 pose.0 = "standStalk";
             }
+            // If the landing is taken, unwind the crouch and the look before sitting.
+            (State::Stand, Stage::Hold, Some((track @ ("peer" | "hop"), at))) => {
+                let back = f.local_ms / 300.;
+                if track == "hop" && back < at {
+                    pose = ("hop", at - back);
+                } else {
+                    let left = at + f64::from(track == "hop") - back;
+                    if left > 0. {
+                        pose = ("peer", left);
+                    }
+                }
+            }
             // A ball stopped her in the middle of a step.
             (State::Stand, Stage::Hold, Some(source))
                 if f.local_ms < HALT_MS
@@ -1768,6 +1780,15 @@ fn sample(f: &Frame<'_>) -> Pose {
         Shy => ("shy", t),
         Peer => ("peer", t),
         Rub => ("rub", t),
+        Vault => {
+            let (state, ms) = f.vault_pose();
+            let (track, quick) = if state == Hop {
+                ("hop", 800.)
+            } else {
+                ("hopOut", 2000.)
+            };
+            (track, leap_phase(ms, quick, TIMING.clip(state).duration[0]))
+        }
         Hop => ("hop", leap_phase(f.local_ms, 800., clip.duration[0])),
         Settle => ("settle", t),
         HopOut => ("hopOut", leap_phase(f.local_ms, 2000., clip.duration[0])),
@@ -2053,6 +2074,8 @@ impl Drawing {
         let (pose, swing) = frames.motion.advance(frame, swing);
         let support = frames.support(pose);
         let raised = matches!(frame.state, State::Carried | State::Dangle)
+            || frame.vault_progress().is_some()
+            || frame.boxed.is_some_and(|boxed| boxed.descends)
             // The captured shadow would tip with the body.
             || self.dive.is_some_and(|(fall, _)| fall.flying || fall.pitch.abs() > 0.06)
             || landing.is_some_and(|l| {

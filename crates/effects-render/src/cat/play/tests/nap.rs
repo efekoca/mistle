@@ -644,3 +644,5 @@ fn hesper_passes_the_box_without_waking_her() {
         assert!(s.visit.guest().is_none());
     }
 }
+
+mod crossing;

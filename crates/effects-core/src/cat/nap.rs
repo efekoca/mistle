@@ -2,6 +2,8 @@
 //! another one out to the right.
 use super::*;
 use crate::objects::LEAP;
+mod crossing;
+use crossing::Trip;
 
 /// Where she sits in the box, from its middle on the ground.
 pub const SEAT: [f64; 2] = [5.5, 16.9];
@@ -19,6 +21,8 @@ const PULL: f64 = 1130.;
 pub struct Boxed {
     /// Points over the ground of the box.
     pub rise: f64,
+    /// She is in the air on her way down from the Dock.
+    pub descends: bool,
     /// The front of the box is before her.
     pub behind: bool,
     /// From 0 on the lane to 1 in the box.
@@ -59,8 +63,19 @@ impl Flight {
     }
 }
 
+/// A leap into the box from above.
+#[derive(Clone, Copy)]
+struct Descent {
+    /// Points over the ground of the box where she leaps off.
+    from: f64,
+    arc: f64,
+}
+
 #[derive(Default)]
 pub(super) struct Nap {
+    offer: Option<Trip>,
+    pub(super) trip: Option<Trip>,
+    pub(super) after_landing: Option<Event>,
     /// The middle of the box.
     pub(super) x: Option<f64>,
     /// It is neither held nor on its way.
@@ -73,6 +88,7 @@ pub(super) struct Nap {
     /// Let go of now, she comes down in it.
     over: bool,
     pub(super) leap: f64,
+    descent: Option<Descent>,
 }
 
 impl CatSchedule {
@@ -94,6 +110,11 @@ impl CatSchedule {
     /// In the box, on the way into it or out again.
     pub fn in_box(&self) -> bool {
         self.nap.inside
+    }
+
+    /// On the way to sleep in the box, or in the air over an end of the Dock.
+    pub fn heads_for_box(&self) -> bool {
+        self.nap.sleepy && !self.nap.inside || self.vault_airborne()
     }
 
     /// The leap over the rim that she is in, and whether it takes her into the box.
@@ -128,6 +149,7 @@ impl CatSchedule {
         let Some((flight, into)) = self.flight() else {
             return Some(Boxed {
                 rise: SEAT[1],
+                descends: false,
                 behind: true,
                 within: 1.,
             });
@@ -135,8 +157,13 @@ impl CatSchedule {
         let ms = self.local_ms();
         let flown = flight.flown(ms);
         let within = if into { flown } else { 1. - flown };
+        let descent = self.nap.descent.filter(|_| into);
+        let over = descent.map_or(flight.arc(flown), |down| {
+            (1. - flown) * (down.from + down.arc * flown)
+        });
         Some(Boxed {
-            rise: SEAT[1] * within + flight.arc(flown),
+            rise: SEAT[1] * within + over,
+            descends: descent.is_some() && flown > 0. && flown < 1.,
             behind: (ms >= flight.crosses) == into,
             within,
         })
@@ -150,6 +177,10 @@ impl CatSchedule {
     pub(super) fn leap_into_box(&mut self) {
         self.nap.leap = self.nap.x.map_or(0., |x| x + SEAT[0] - self.x);
         self.nap.inside = true;
+        self.nap.descent = self.nap.trip.map(|trip| trip.descent());
+        if self.nap.trip.is_some() {
+            self.clock.reset(self.flight_ms());
+        }
     }
 
     pub(super) fn leap_out_of_box(&mut self) {
@@ -196,17 +227,20 @@ impl CatSchedule {
 
     /// About every third nap is in the box, if she can get in and out again.
     pub(super) fn prefers_box(&mut self) -> bool {
-        !self.nap.inside
-            && !self.passed()
-            && self.can_turn()
-            && self.to_spot().is_some()
-            && self.way_out().is_some()
-            && self.rng.draw([0, 2]) == 0
+        if self.nap.inside || self.passed() || self.reduced || !self.can_turn() {
+            return false;
+        }
+        let nearby = self.to_spot().is_some() && self.way_out().is_some();
+        if !nearby && self.nap.offer.is_none() || self.rng.draw([0, 2]) != 0 {
+            return false;
+        }
+        self.nap.trip = self.nap.offer.take().filter(|_| !nearby);
+        true
     }
 
     /// Until the nap of a cat beside a busy user is over. Only the box can get her up then.
     pub(super) fn nap_left(&self) -> Ms {
-        if self.nap.inside || self.nap.x.is_none() {
+        if self.nap.inside || self.nap.x.is_none() && self.nap.offer.is_none() {
             return Ms::MAX;
         }
         let first = self.clock.until(self.clock.duration);
@@ -225,6 +259,9 @@ impl CatSchedule {
 
     /// On to the box from a standstill.
     pub(super) fn approach_box(&mut self) {
+        if let Some(trip) = self.nap.trip {
+            return self.approach_edge(trip);
+        }
         let way = self.to_spot().filter(|_| self.way_out().is_some());
         let there = way.is_some_and(|way| way.abs() <= SLACK);
         self.enter(match way {

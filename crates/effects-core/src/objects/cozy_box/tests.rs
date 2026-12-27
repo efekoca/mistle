@@ -70,6 +70,19 @@ fn free_spots_allow_both_leaps_on_one_level() {
 }
 
 #[test]
+fn beside_a_short_dock_there_is_room_to_come_and_go() {
+    for (width, dock, expected) in [
+        (1512., Rect::new(456., 431., 600., 69.), [1250., 500.]),
+        (1512., Rect::new(335., 431., 842., 69.), [997.75, 431.]),
+        (2560., Rect::new(780., 431., 1000., 69.), [1974., 500.]),
+        (2560., Rect::new(980., 431., 600., 69.), [1920., 500.]),
+    ] {
+        let mut d = Desk::new(width, 500., &[]);
+        assert_eq!(show(&mut d, Some(dock)), expected);
+    }
+}
+
+#[test]
 fn avoids_the_scaled_tree_gifts_stacks_and_windows() {
     let mut d = Desk::new(
         1400.,

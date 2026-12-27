@@ -118,9 +118,9 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
         (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
         (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]), (Shy, &[Stand]),
-        (Peer, &[Hop]), (Hop, &[Settle]), (Settle, &[Sit]), (HopOut, &[Stand]), (Rub, &[Stand]),
+        (Peer, &[Hop, Vault, Stand]), (Vault, &[Stand]), (Hop, &[Settle, Stand]), (Settle, &[Sit]), (HopOut, &[Stand]), (Rub, &[Stand]),
     ];
-    assert_eq!(GROUNDED.len(), 25);
+    assert_eq!(GROUNDED.len(), 26);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {
