@@ -250,6 +250,13 @@ test("a submitted cat name stays in its field until the agent answers", (t) => {
   assert.deepEqual(sent.at(-1).command, { type: "set_cat_name", name: "Luna" });
   // A pause from the tray was already on its way.
   assert.equal(update({ paused: true }), "Luna");
+  // So was the first name when the old one was wanted back.
+  type("Milo");
+  enter();
+  assert.deepEqual(sent.at(-1).command, { type: "set_cat_name", name: "Milo" });
+  const count = sent.length;
+  enter();
+  assert.equal(sent.length, count);
   // An edit made meanwhile survives the answer to the earlier name.
   type("Luna B");
   assert.equal(update({ cat_name: "Luna" }), "Luna B");

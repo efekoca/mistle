@@ -1831,7 +1831,7 @@ function renderCatName(cat, uiState, send) {
       // A state refresh replaces the input and restores focus in the same turn.
       queueMicrotask(() => {
         if (!input.isConnected && document.activeElement?.id === "cat-name") return;
-        if (!uiState.catNameDraft?.sent) commit();
+        commit();
       });
     },
   });
@@ -1856,12 +1856,12 @@ function renderCatName(cat, uiState, send) {
     if (name == null) return;
     input.value = name === cat.placeholder ? "" : name;
     validate();
-    if ((name || cat.placeholder) === cat.name) {
-      uiState.catNameDraft = null;
-    } else {
-      uiState.catNameDraft = { text: input.value, sent: true };
+    const wanted = name || cat.placeholder;
+    if (wanted !== (uiState.catNameSent ?? cat.name)) {
+      uiState.catNameSent = wanted;
       send({ type: "set_cat_name", name });
     }
+    uiState.catNameDraft = uiState.catNameSent == null ? null : { text: input.value, sent: true };
   }
 
   validate();
