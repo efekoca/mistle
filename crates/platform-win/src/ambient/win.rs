@@ -69,11 +69,12 @@ use super::{
     CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, Light,
     MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow,
     build_uniforms, classify_topology, disabled_by_env, due, flock_pixels, flock_surface,
-    has_eligible_target, next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
-    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size, wait_ms,
+    has_eligible_target, motion_driver_preference, next_frame_wait_ms, plan_idle_wait_ms,
+    plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted, resolve_logical_rect,
+    surface_for_client_size, wait_ms,
 };
 use crate::geometry::PixelRect;
-use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
+use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu};
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
     BeginAction, LatencyGate, PresentOutcome, classify_overlay_device_loss,
@@ -1276,7 +1277,7 @@ impl HostState {
                 return;
             }
             let preference =
-                recovery_driver_preference(self.gpu_retry.failures(), self.gpu_was_hardware);
+                motion_driver_preference(self.gpu_retry.failures(), self.gpu_was_hardware);
             match Gpu::new_with_preference(preference)
                 .map_err(|err| err.to_string())
                 .and_then(|gpu| {
