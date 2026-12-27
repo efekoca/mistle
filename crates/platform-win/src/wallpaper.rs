@@ -950,18 +950,18 @@ impl<B: Backend> Manager<B> {
         let m = self.query_matches(monitors)?;
         let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, None)?;
 
-        if !writes.is_empty() {
-            self.fill(previous);
-        }
+        let mut changed = false;
+        let mut failure = None;
         for w in &writes {
-            if let Err(err) = self.backend.set_wallpaper(&w.monitor_id, &w.target) {
-                eprintln!(
-                    "IDesktopWallpaper::SetWallpaper scheduled update failed for {}: {err}",
-                    w.key
-                );
+            match self.backend.set_wallpaper(&w.monitor_id, &w.target) {
+                Ok(()) => changed = true,
+                Err(err) => failure = Some(err),
             }
         }
-        Ok(next_due)
+        if changed {
+            self.fill(previous);
+        }
+        failure.map_or(Ok(next_due), Err)
     }
 
     /// Restores recorded originals for connected monitors still showing our wallpaper.
@@ -1657,6 +1657,28 @@ mod tests {
         }
         assert!(mgr.backend().writes.borrow().is_empty());
         assert!(mgr.backend().positions_set.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_missed_scheduled_picture_retries_without_changing_fit() {
+        let dir = TempDir::new("retry-picture");
+        let scene = "aurora-fjord";
+        write_scheduled(&dir.0, scene, 1920, 1080, &["06:30", "12:00"]);
+        let frame = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("a", frame)];
+        let backend = MockBackend::new(vec![desk("a", Some(frame), Some("original"))], 2);
+        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+        let mut prev = Previous::default();
+        mgr.apply(scene, &targets, hm(9, 0), &mut prev, |_| Ok(()))
+            .unwrap();
+        mgr.backend().set_position(2).unwrap();
+        mgr.backend().fail("a", None);
+        assert!(mgr.advance_due(scene, &targets, hm(12, 0), &prev).is_err());
+        assert_eq!(mgr.current_position(), Some(2));
+        mgr.backend().fail_rules.borrow_mut().clear();
+        mgr.advance_due(scene, &targets, hm(12, 1), &prev).unwrap();
+        assert!(mgr.backend().wp("a").unwrap().ends_with("1920x1080-1.jpg"));
+        assert_eq!(mgr.current_position(), Some(DWPOS_FILL_VAL));
     }
 
     #[test]
