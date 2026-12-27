@@ -108,6 +108,18 @@ fn avoids_the_scaled_tree_gifts_stacks_and_windows() {
 }
 
 #[test]
+fn a_new_ball_takes_the_dock_before_it_covers_the_box() {
+    let dock = Some(Rect::new(100., 420., 600., 80.));
+    let mut d = Desk::new(800., 500., &[]);
+    d.cozy_box.saved_x = Some(50.);
+    assert_eq!(show(&mut d, dock), [50., 500.]);
+    d.make_snowball(50., dock, &[window(700., 100.)], true)
+        .unwrap();
+    let ball = d.balls().next().unwrap();
+    assert_eq!(ball.y + ball.r, 420.);
+}
+
+#[test]
 fn new_balls_and_the_tree_keep_clear_of_the_box_if_they_can() {
     for dock in [None, Some(DOCK)] {
         let mut d = Desk::new(800., 500., &[]);

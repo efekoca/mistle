@@ -804,6 +804,7 @@ impl Desk {
     }
 
     /// Search the preferred surface first. A maximised window may leave room only at the sides.
+    /// What is new keeps clear of the box if either surface has room.
     fn spot(
         &self,
         preferred: f64,
@@ -814,30 +815,30 @@ impl Desk {
         windows: &[Window],
     ) -> Option<[f64; 2]> {
         let ledge = shelf(dock, self.floor);
-        let find = |left: f64, right: f64, y: f64| {
+        let find = |clear: bool, left: f64, right: f64, y: f64| {
             if height > y {
                 return None;
             }
-            let blocked = self.blocked(y, height, skip, dock, windows);
-            let free = |blocked| {
-                placement::free_x(preferred, [left, right], [radius; 2], blocked).map(|x| [x, y])
+            let mut blocked = self.blocked(y, height, skip, dock, windows);
+            blocked.extend(self.box_span(y).filter(|_| clear));
+            placement::free_x(preferred, [left, right], [radius; 2], blocked).map(|x| [x, y])
+        };
+        let either = |clear: bool| {
+            let on_dock = || {
+                let d = ledge?;
+                find(clear, d.x, d.x + d.width, d.y)
             };
-            // What is new keeps clear of the box if it can.
-            let cozy_box = self.box_span(y).filter(|_| skip.is_none());
-            cozy_box
-                .and_then(|span| free([blocked.as_slice(), &[span]].concat()))
-                .or_else(|| free(blocked))
+            let floor = || find(clear, 0.0, self.width, self.floor);
+            if surface_at(ledge, self.floor, preferred) < self.floor {
+                on_dock().or_else(floor)
+            } else {
+                floor().or_else(on_dock)
+            }
         };
-        let on_dock = || {
-            let d = ledge?;
-            find(d.x, d.x + d.width, d.y)
-        };
-        let floor = || find(0.0, self.width, self.floor);
-        if surface_at(ledge, self.floor, preferred) < self.floor {
-            on_dock().or_else(floor)
-        } else {
-            floor().or_else(on_dock)
-        }
+        skip.is_none()
+            .then(|| either(true))
+            .flatten()
+            .or_else(|| either(false))
     }
 
     /// Start a little above the chosen spot so the user can see the new ball fall into place.
