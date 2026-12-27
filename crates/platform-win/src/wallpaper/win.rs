@@ -17,7 +17,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{PCWSTR, PWSTR, w};
 
 use super::{
     Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path, is_lost,
@@ -254,7 +254,18 @@ impl Backend for DesktopWallpaperBackend {
         Ok(())
     }
 
-    fn set_everywhere(&self, path: &str) -> Result<(), String> {
+    fn whole_desktop(&self) -> Option<String> {
+        // Without a name Windows tells a picture only while every monitor shows the same one.
+        // SAFETY: The empty name is a NUL-terminated literal. `take_pwstr` frees the result.
+        self.call_with_reconnect(|desktop| unsafe { desktop.GetWallpaper(w!("")) })
+            .inspect_err(|err| {
+                eprintln!("IDesktopWallpaper::GetWallpaper for the whole desktop failed: {err}");
+            })
+            .ok()
+            .and_then(take_pwstr)
+    }
+
+    fn set_whole_desktop(&self, path: &str) -> Result<(), String> {
         let path_wide = encode_wide_z(&clean_win_path(path))?;
         // SAFETY: The path is a NUL-terminated UTF-16 buffer valid for the call. No monitor stands
         // for all of them.
@@ -336,7 +347,7 @@ mod tests {
     };
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
-    use windows::core::{HSTRING, w};
+    use windows::core::HSTRING;
 
     use super::*;
     use crate::wallpaper::{MonitorTarget, match_monitors};
