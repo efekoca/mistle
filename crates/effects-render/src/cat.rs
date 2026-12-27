@@ -1121,7 +1121,9 @@ impl Cat {
         // Ball contact can split a frame into several steps at different times.
         let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;
         self.heard_at = now;
-        let louder = if self.covered { -dt } else { dt };
+        // In front of the windows nothing muffles her.
+        let behind = snow.params().foreground_balls & (1 << 31) == 0;
+        let louder = if self.covered && behind { -dt } else { dt };
         self.heard = (self.heard + louder / MUFFLED).clamp(0., 1.);
         if lost || self.drawing.count() == 0 {
             self.rest = None;

@@ -675,6 +675,11 @@ fn only_a_visible_resident_can_purr() {
         }
         assert_eq!(last, end);
     }
+    // In front of the windows she is seen, so she is heard too.
+    for _ in 0..5 {
+        snowball::step_layer(&mut g, ObjectLayer::Front, &wall, None);
+    }
+    assert_eq!(g.cat.purr().gain, 1.);
     g.cat.set_frames(None);
     assert_eq!(g.cat.purr().gain, 0.);
 }

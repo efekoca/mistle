@@ -26,7 +26,7 @@ fn fixture_game(fps: usize, timing: CatTiming) -> Game {
     g
 }
 
-fn step_layer(
+pub(super) fn step_layer(
     g: &mut Game,
     layer: ObjectLayer,
     windows: &[Window],
