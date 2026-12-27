@@ -159,6 +159,8 @@ impl Loader {
             }
             return Load::Unavailable;
         }
+        // Another coat ends a row of refusals and is worth a try at once.
+        self.refused = self.refused.filter(|&(refused, _)| refused == coat);
         if let Some((requested, rx)) = &self.pending {
             let result = match rx.try_recv() {
                 Ok(loaded) => loaded,
@@ -180,8 +182,6 @@ impl Loader {
                 }
             }
         }
-        // Another coat is worth a try at once.
-        self.refused = self.refused.filter(|&(refused, _)| refused == coat);
         if self.active == Some(coat) {
             return Load::Unchanged;
         }
@@ -377,8 +377,21 @@ mod tests {
         REFUSE.store(true, Relaxed);
         for _ in 0..TRIES {
             settle(&mut loader, &mut cat, CatCoat::Grey, &SOURCE);
-            settle(&mut loader, &mut cat, CatCoat::Ginger, &SOURCE);
+            assert_eq!(loader.refused.unwrap().1.failures(), 1);
+            loader.update(&mut cat, CatCoat::Ginger, &SOURCE);
+            assert!(loader.refused.is_none());
         }
+        // The next answer for grey is still on its way when she is ginger for a moment.
+        let mut retry = RetryBackoff::REFUSED;
+        for _ in 1..TRIES {
+            retry.record_failure(0);
+        }
+        let (tx, rx) = mpsc::channel();
+        loader.refused = Some((CatCoat::Grey, retry));
+        loader.pending = Some((CatCoat::Grey, rx));
+        loader.update(&mut cat, CatCoat::Ginger, &SOURCE);
+        tx.send(Err(Missing::Refused)).unwrap();
+        loader.update(&mut cat, CatCoat::Grey, &SOURCE);
         assert!(SOURCE.available());
         std::fs::remove_dir_all(&SOURCE.dir).unwrap();
     }
