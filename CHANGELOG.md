@@ -9,6 +9,7 @@ Small fixes for Kiri and Hesper.
 - Hesper pets Kiri in front of a window too, and stops at a snowman there. With objects in front of windows, any window that reached down to the Dock used to send Hesper straight past.
 - Kiri also naps in the Cozy Box while you work. Before, the cat went in by itself only when you had left the mouse and the keyboard alone for a while.
 - When an app quits and the Dock gets shorter, Kiri no longer gets stuck at its end.
+- When a full Dock makes its icons smaller for one more app, Kiri still goes to the Cozy Box and to snowmen. Before, both stayed out of reach until the cat landed on the Dock again.
 
 ## 1.1.0
 

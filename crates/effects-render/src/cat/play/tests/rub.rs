@@ -1,5 +1,5 @@
 use super::{
-    escape::{DOCK_RECT, SCREEN, Scene},
+    escape::{DOCK_RECT, SCREEN, SHRUNK_DOCK, Scene},
     *,
 };
 use State::*;
@@ -166,6 +166,13 @@ fn a_missing_stack_or_a_moving_dock_ends_the_visit() {
             assert!((0..90).any(|_| s.step() == Sit));
         }
     }
+}
+
+#[test]
+fn a_dock_that_has_sunk_a_little_does_not_keep_her_from_the_snowman() {
+    let mut s = scene(30, Some(DOCK_RECT), Facing::Right, 26., 80.);
+    s.g.snow.set_dock(Some(SHRUNK_DOCK));
+    s.until(Rub);
 }
 
 #[test]

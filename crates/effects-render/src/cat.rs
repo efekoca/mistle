@@ -520,7 +520,9 @@ pub struct Cat {
     /// The tree's near side, as a way out of the plow's path.
     tree: Option<effects_core::objects::Flank>,
     flight: Option<refuge::Flight>,
+    /// How high the Dock under her is, and the highest it has been since it took her.
     dock_y: Option<f64>,
+    dock_top: f64,
     /// Last Dock `[x0, width]` while perched on it, so a landing after Dock
     /// disappearance can still blend from the held Dock snow pile.
     dock_span: [f32; 2],
@@ -573,6 +575,7 @@ impl Cat {
             tree: None,
             flight: None,
             dock_y: d.map(|d| d.y),
+            dock_top: f64::INFINITY,
             dock_span: dock_surface(snow),
             landing: None,
             state: State::Sit,
@@ -914,10 +917,8 @@ impl Cat {
             events[n] = Event::SnowfallStopped;
             n += 1;
         }
-        let lowered = d.is_some_and(|d| {
-            self.dock_y
-                .is_some_and(|prev_y| d.y > prev_y && support_moved(true, d.y - prev_y))
-        });
+        let lowered = self.dock_y.is_some()
+            && d.is_some_and(|d| d.y > self.dock_top && support_moved(true, d.y - self.dock_top));
         if lowered {
             events[n] = Event::SupportLowered;
             n += 1;
@@ -1039,14 +1040,14 @@ impl Cat {
         } else {
             self.landing = None;
         }
-        if let Some(d) = d.filter(|_| frame.on_dock && !carried) {
+        let dock = d.filter(|_| frame.on_dock && !carried);
+        self.dock_y = dock.map(|d| d.y);
+        if dock.is_none() || frame.state == State::Land || frame.boxed.is_some() {
+            self.dock_top = f64::INFINITY;
+        }
+        if let Some(d) = dock {
             self.dock_span = dock_surface(snow);
-            let along = frame.state == State::Land || frame.boxed.is_some();
-            if along || self.dock_y.is_none_or(|y| d.y < y) {
-                self.dock_y = Some(d.y);
-            }
-        } else {
-            self.dock_y = None;
+            self.dock_top = self.dock_top.min(d.y);
         }
         let target = [(frame.x + drift[0]) as f32, target_y];
         let anchor = if carried {

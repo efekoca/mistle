@@ -769,6 +769,26 @@ mod tests {
     }
 
     #[test]
+    fn a_dock_that_has_sunk_a_little_does_not_keep_her_from_looking() {
+        let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        snow.set_dock(Some(Rect::new(60., 264., 456., 60.)));
+        let mut cat = Cat::new(17, &snow, quiet_timing());
+        cat.set_frames(Some(testing::ginger_or_fixture()));
+        let (visit, plow) = (Visit::default(), Plow::default());
+        cat.step(&snow, WORK, &visit, &plow);
+        snow.set_dock(Some(Rect::new(60., 267.5, 456., 56.5)));
+        cat.step(&snow, WORK, &visit, &plow);
+        let head = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+        snow.set_pointer(0., [head[0] + 150., head[1]]);
+        cat.step(&snow, WORK, &visit, &plow);
+        let looks = (1..=30).filter(|&i| {
+            snow.set_pointer(f64::from(i) / 30., head);
+            matches!(cat.step(&snow, WORK, &visit, &plow).beat, Some((_, 0.)))
+        });
+        assert_eq!(looks.count(), 1);
+    }
+
+    #[test]
     fn a_pointer_on_the_display_below_is_out_of_her_reach() {
         for (y, greets) in [(323.0, true), (324.0, false)] {
             let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);

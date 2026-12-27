@@ -1,6 +1,6 @@
 //! Naps in the Cozy Box.
 use super::{
-    escape::{DOCK_RECT, SCREEN, Scene, pass},
+    escape::{DOCK_RECT, SCREEN, SHRUNK_DOCK, Scene, pass},
     *,
 };
 use State::*;
@@ -129,6 +129,17 @@ fn the_lane_end_of_a_leap_moves_with_the_dock() {
                 at = next;
             }
         }
+    }
+}
+
+#[test]
+fn a_dock_that_an_opened_app_lowers_a_little_keeps_the_box_in_her_reach() {
+    for state in [Loaf, Walk, Peer] {
+        let mut s = Scene::drowsy(Facing::Right, 30, 700., Some(DOCK_RECT));
+        s.until(state);
+        s.g.snow.set_dock(Some(SHRUNK_DOCK));
+        s.until(Settle);
+        assert_eq!(s.seat()[1], SHRUNK_DOCK.y - SEAT[1]);
     }
 }
 

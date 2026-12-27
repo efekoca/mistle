@@ -2,6 +2,8 @@ use super::*;
 
 pub(super) const SCREEN: [f64; 2] = [1512., 982.];
 pub(super) const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+/// The tiles of a Dock that is as wide as it gets shrink for each app that opens.
+pub(super) const SHRUNK_DOCK: Rect = Rect::new(340., 919.5, 832., 62.5);
 /// Leaves too little of the floor to jump down to.
 const LONG_DOCK: Rect = Rect::new(120., 916., 1272., 66.);
 /// Leaves a good part of the floor on both sides.
