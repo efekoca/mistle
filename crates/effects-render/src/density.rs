@@ -48,7 +48,9 @@ impl Flow {
     }
 
     pub fn ease(&mut self, flakes: u32, front_alpha: f32, preview: bool) {
-        if self.to == (flakes, front_alpha) {
+        // A preview of what the snow is still on its way to shows it at once.
+        let hurry = preview && self.left > 0.0;
+        if self.to == (flakes, front_alpha) && !hurry {
             return;
         }
         self.to = (flakes, front_alpha);

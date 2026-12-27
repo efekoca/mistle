@@ -2280,6 +2280,27 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_of_the_density_on_its_way_shows_it_at_once() {
+        for (from, to) in [(1500, 6000), (6000, 1500)] {
+            let mut s = snow();
+            for preview in [true, false] {
+                s.follow(&sky(from, preview));
+                s.step(&[], &[]);
+            }
+            for _ in 0..30 {
+                s.follow(&sky(to, false));
+                s.step(&[], &[]);
+            }
+            assert_ne!(s.falling(), to);
+            for _ in 0..3 {
+                s.follow(&sky(to, true));
+                let p = *s.step(&[], &[]);
+                assert_eq!((s.falling(), p.supply[3]), (to, 1.0));
+            }
+        }
+    }
+
+    #[test]
     fn a_preview_shows_its_density_at_once_and_gives_way_at_once() {
         let mut snow = snow();
         snow.follow(&sky(6000, true));
