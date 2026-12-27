@@ -158,8 +158,10 @@ impl Plan {
         let mut applied = 0;
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
-                // A Space switch can invalidate the snapshot between display writes.
-                if !current(change.display).is_some_and(|now| change.found(&now)) {
+                // A Space switch can invalidate the snapshot between display writes. The same photo
+                // can be up there too, but hardly with the same colour behind it.
+                let unchanged = |now: Shown| now.url == change.from && now.mark == change.mark;
+                if !current(change.display).is_some_and(unchanged) {
                     return Err(CHANGED.into());
                 }
                 let original = on.then_some(change.original.as_str());
@@ -245,6 +247,38 @@ impl Previous {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_space_with_the_same_photo_is_told_by_the_colour_behind_it() {
+        let photo = "file:///lake.jpg";
+        let here = Display {
+            mark: Some(11),
+            ..screen("A", photo)
+        };
+        let next = Settings {
+            wallpaper: true,
+            ..Default::default()
+        };
+        for (mark, sets) in [(11, 1), (22, 0)] {
+            let plan = Plan::prepare(next.clone(), false, std::slice::from_ref(&here), |_| true);
+            let written = Cell::new(0);
+            let result = plan.unwrap().execute(
+                &Settings::default(),
+                |_| {
+                    Some(Shown {
+                        url: photo.into(),
+                        mark: Some(mark),
+                    })
+                },
+                |_| Ok(()),
+                |_, _, _| {
+                    written.set(written.get() + 1);
+                    Ok(())
+                },
+            );
+            assert_eq!((result.is_ok(), written.get()), (sets == 1, sets));
+        }
+    }
 
     fn screen(key: &str, url: &str) -> Display {
         Display {
