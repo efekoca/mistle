@@ -102,7 +102,7 @@ fn soon<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<
     told.recv_timeout(LOOK).ok()
 }
 
-/// Windows takes about half a second to put a picture up, and a third to take it down.
+/// Windows takes about a third of a second to put a picture up. A busy one takes longer.
 const SETTLE: Duration = Duration::from_secs(1);
 
 pub struct DesktopWallpaperBackend {

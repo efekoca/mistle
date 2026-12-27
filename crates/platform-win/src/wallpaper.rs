@@ -530,6 +530,13 @@ pub struct DesktopMonitor {
     pub wallpaper: Option<String>,
 }
 
+impl DesktopMonitor {
+    /// Windows also lists monitors that are no longer connected, often without a picture.
+    fn is_unnamed(&self) -> bool {
+        self.rect.is_some() && self.wallpaper.as_deref() == Some("")
+    }
+}
+
 /// Pairs caller monitors with active `IDesktopWallpaper` monitors by exact rect, unambiguous
 /// largest overlap, then 1-to-1 single-monitor fallback. Excludes duplicate caller keys so two
 /// monitors can never alias the same `Previous` record.
@@ -677,18 +684,17 @@ fn named(
     mut look: impl FnMut(bool) -> Result<Vec<DesktopMonitor>, String>,
     shows_pictures: impl Fn() -> bool,
 ) -> Result<Vec<DesktopMonitor>, String> {
-    let unnamed = |m: &DesktopMonitor| m.rect.is_some() && m.wallpaper.as_deref() == Some("");
     let mut desktop = look(false)?;
-    if !desktop.iter().any(unnamed) || !shows_pictures() {
+    if !desktop.iter().any(DesktopMonitor::is_unnamed) || !shows_pictures() {
         return Ok(desktop);
     }
     for _ in 0..LOOKS_ANEW {
         desktop = look(true)?;
-        if !desktop.iter().any(unnamed) {
+        if !desktop.iter().any(DesktopMonitor::is_unnamed) {
             break;
         }
     }
-    for m in desktop.iter_mut().filter(|m| unnamed(m)) {
+    for m in desktop.iter_mut().filter(|m| m.is_unnamed()) {
         m.wallpaper = None;
     }
     Ok(desktop)
@@ -720,7 +726,7 @@ impl Matches {
     }
 
     fn is_solid(&self) -> bool {
-        (self.desktop.iter()).any(|m| m.wallpaper.as_deref() == Some(""))
+        self.desktop.iter().any(DesktopMonitor::is_unnamed)
     }
 
     /// Whether the desktop would have its solid colour without ours, which nobody has picked a
@@ -911,16 +917,20 @@ impl<B: Backend> Manager<B> {
                 (true, _) => None,
                 (false, None) => continue,
                 (false, Some(c)) => {
-                    // Windows goes on showing a picture whose file is gone, until another covers it.
+                    let Some(solid) = c.solid else { continue };
+                    if c.by_hand.contains(&target.key.as_str()) {
+                        continue;
+                    }
+                    // Windows goes on showing a picture whose file is gone, until another covers
+                    // it. A share can take long to answer, so this comes last.
                     let last_copy = if c.put_back.contains(&target.key) {
                         self.backend.is_lost(current)
                     } else {
                         !self.backend.can_show(current)
                     };
-                    if last_copy || c.by_hand.contains(&target.key.as_str()) {
+                    if last_copy {
                         continue;
                     }
-                    let Some(solid) = c.solid else { continue };
                     Some(if solid { "" } else { current }.to_owned())
                 }
             };
@@ -1484,6 +1494,8 @@ pub(crate) mod mock {
         pub gone: RefCell<Vec<String>>,
         /// Those whose drive is not there either.
         pub away: RefCell<Vec<String>>,
+        /// Every picture whose file was looked for.
+        pub looked_for: RefCell<Vec<String>>,
         pub settling: Cell<Option<Duration>>,
         /// How long every picture takes to come up.
         pub settles: Cell<Option<Duration>>,
@@ -1501,6 +1513,7 @@ pub(crate) mod mock {
                 picks: RefCell::new(Vec::new()),
                 gone: RefCell::new(Vec::new()),
                 away: RefCell::new(Vec::new()),
+                looked_for: RefCell::new(Vec::new()),
                 settling: Cell::new(None),
                 settles: Cell::new(None),
                 unreachable: Cell::new(false),
@@ -1623,6 +1636,7 @@ pub(crate) mod mock {
         }
 
         fn is_lost(&self, path: &str) -> bool {
+            self.looked_for.borrow_mut().push(path.to_owned());
             self.gone.borrow().iter().any(|gone| gone == path)
         }
     }
@@ -2430,6 +2444,28 @@ mod tests {
         assert_eq!(two.turn_off().untouched_keys, ["a"]);
         assert!(two.shows(r"C:\new.jpg", WINDOWS_OWN));
         assert_eq!(two.prev.keys(), ["a"]);
+    }
+
+    #[test]
+    fn a_monitor_that_was_unplugged_does_not_make_the_desktop_plain() {
+        let mut two = Pair::new("unplugged", [r"C:\mine.jpg", ""]);
+        two.targets.pop();
+        two.windows().desktop.borrow_mut()[1].rect = None;
+        two.apply(true, true).unwrap();
+        assert_eq!(two.prev.keys(), ["a"]);
+        two.turn_off();
+        assert_eq!(two.windows().wp("a").as_deref(), Some(r"C:\mine.jpg"));
+    }
+
+    #[test]
+    fn nobody_waits_for_the_file_of_a_picture_that_stays() {
+        let mut two = Pair::new("picked", ["", ""]);
+        two.turn_on();
+        two.windows().show("b", r"\\nas\photos\new.jpg");
+        two.windows().looked_for.borrow_mut().clear();
+        two.apply(false, true).unwrap();
+        assert_eq!(two.ours(), [true, false]);
+        assert!(two.windows().looked_for.borrow().is_empty());
     }
 
     #[test]
