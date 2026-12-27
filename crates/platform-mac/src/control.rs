@@ -1,7 +1,7 @@
 //! Changes from the control panel and Home update the running effects, saved settings and
 //! both interfaces together on the main thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -154,6 +154,7 @@ impl Control {
 
 thread_local! {
     static CONTROL: RefCell<Option<Control>> = const { RefCell::new(None) };
+    static TRUST_LEFT: Cell<u32> = const { Cell::new(0) };
 }
 
 fn with<T>(f: impl FnOnce(&mut Control) -> T) -> Option<T> {
@@ -451,8 +452,8 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         Command::SetWallpaperMotion { .. } => crate::pause::refresh_motion(),
         Command::SetDockSupport { on } => {
             crate::dock::support(mtm, *on, *on);
-            if *on && !crate::ax::on() {
-                wait_for_trust(TRUST_CHECKS);
+            if *on && !crate::ax::on() && TRUST_LEFT.replace(TRUST_CHECKS) == 0 {
+                wait_for_trust();
             }
         }
         Command::SetScreen { .. } => crate::pause::set_off(&settings.screens_off),
@@ -1231,9 +1232,10 @@ fn answer(client: Client, command: Command, result: Result<(), String>) {
 }
 
 /// After asking for Accessibility, takes up the exact Dock once it is granted.
-fn wait_for_trust(checks: u32) {
+fn wait_for_trust() {
     let when = DispatchTime::try_from(TRUST_CHECK).expect("short delay");
     let _ = DispatchQueue::main().after(when, move || {
+        let checks = TRUST_LEFT.take();
         if !crate::dock::supported() || crate::ax::on() {
             return;
         }
@@ -1241,7 +1243,8 @@ fn wait_for_trust(checks: u32) {
             let mtm = MainThreadMarker::new().expect("main queue");
             crate::dock::support(mtm, true, false);
         } else if checks > 1 {
-            wait_for_trust(checks - 1);
+            TRUST_LEFT.set(checks - 1);
+            wait_for_trust();
         }
     });
 }
