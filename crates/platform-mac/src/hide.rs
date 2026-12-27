@@ -482,8 +482,8 @@ fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
         step_down();
         return;
     }
-    let launched = |pid: &i32| running(pid).is_some_and(|app| app.isFinishedLaunching());
-    let front = in_front().filter(launched);
+    let ready_to_use = |pid: &i32| running(pid).is_some_and(|app| app.isFinishedLaunching());
+    let front = in_front().filter(ready_to_use);
     let Some(pid) = front.filter(|_| front == ready) else {
         after(PATIENCE, move || return_bar(since, front, tries));
         return;
@@ -557,7 +557,7 @@ pub(crate) fn repair() {
     NOTED.set(true);
     let apps = apps
         .iter()
-        .filter_map(|pid| Some(pid.downcast_ref::<NSNumber>()?.as_i32()));
+        .filter_map(|app| same_app(&app.downcast_ref::<NSString>()?.to_string(), launched));
     LEFT.set(apps.collect());
     bring_back(None, None, false);
 }
@@ -568,7 +568,10 @@ const HIDDEN: &str = "HiddenApps";
 fn note(apps: &[i32]) {
     NOTED.set(!apps.is_empty());
     let own = NSUserDefaults::standardUserDefaults();
-    let apps: Vec<_> = apps.iter().map(|&pid| NSNumber::new_i32(pid)).collect();
+    let apps: Vec<_> = apps
+        .iter()
+        .filter_map(|pid| Some(NSString::from_str(&entry(*pid, launched(pid)?))))
+        .collect();
     if apps.is_empty() {
         own.removeObjectForKey(ns_string!(HIDDEN));
     } else {
@@ -577,6 +580,24 @@ fn note(apps: &[i32]) {
     }
     // The process may be about to exit.
     own.synchronize();
+}
+
+/// How a hidden app is noted. Its number alone may belong to another app after a crash.
+fn entry(pid: i32, launched: f64) -> String {
+    format!("{pid} {launched}")
+}
+
+/// The app of an `entry`, if it is still running.
+fn same_app(entry: &str, launched: impl Fn(&i32) -> Option<f64>) -> Option<i32> {
+    let (pid, then) = entry.split_once(' ')?;
+    let (pid, then) = (pid.parse().ok()?, then.parse::<f64>().ok()?);
+    ((launched(&pid)? - then).abs() < 1.).then_some(pid)
+}
+
+/// When the running app `pid` was launched, or zero if macOS doesn't tell.
+fn launched(pid: &i32) -> Option<f64> {
+    let date = running(pid)?.launchDate();
+    Some(date.map_or(0., |date| date.timeIntervalSinceReferenceDate()))
 }
 
 fn set_hidden(pid: &i32, hidden: bool) {
@@ -693,6 +714,23 @@ mod tests {
         );
         let items: Vec<_> = saved_items(&saved).collect();
         assert_eq!(items, [(NSString::from_str("HideDesktop"), false)]);
+    }
+
+    #[test]
+    fn a_number_that_another_app_has_by_now_shows_nothing() {
+        let then = 789_012_345.678_9;
+        let now = |pid: &i32| {
+            [(501, then), (502, then + 60.), (503, 0.)]
+                .into_iter()
+                .find_map(|(id, at)| (id == *pid).then_some(at))
+        };
+        assert_eq!(same_app(&entry(501, then), now), Some(501));
+        assert_eq!(same_app(&entry(502, then), now), None);
+        assert_eq!(same_app(&entry(503, 0.), now), Some(503));
+        assert_eq!(same_app(&entry(504, then), now), None);
+        for unreadable in ["", "501", "x 1", "501 y"] {
+            assert_eq!(same_app(unreadable, now), None);
+        }
     }
 
     /// Each window that comes back goes right behind the front one.
