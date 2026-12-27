@@ -650,16 +650,33 @@ pub trait Backend {
     }
 }
 
-/// Windows also names nothing for a moment while it changes or looks for a picture. Only without
-/// any picture it is the solid colour.
+/// How often to ask again for the name of a picture.
 #[cfg(any(windows, test))]
-fn forget_unnamed(desktop: &mut [DesktopMonitor], shows_pictures: impl FnOnce() -> bool) {
-    let unnamed = |m: &DesktopMonitor| m.wallpaper.as_deref() == Some("");
-    if desktop.iter().any(unnamed) && shows_pictures() {
-        for m in desktop.iter_mut().filter(|m| unnamed(m)) {
-            m.wallpaper = None;
+const LOOKS_ANEW: usize = 3;
+
+/// The monitors as `look` reads them, over a new connection if told so. Once the file of a picture
+/// is gone, Windows 11 tells its name to every second connection only. It also names nothing for a
+/// moment while it changes a picture. Only without any picture that is the solid colour.
+#[cfg(any(windows, test))]
+fn named(
+    mut look: impl FnMut(bool) -> Result<Vec<DesktopMonitor>, String>,
+    shows_pictures: impl Fn() -> bool,
+) -> Result<Vec<DesktopMonitor>, String> {
+    let unnamed = |m: &DesktopMonitor| m.rect.is_some() && m.wallpaper.as_deref() == Some("");
+    let mut desktop = look(false)?;
+    if !desktop.iter().any(unnamed) || !shows_pictures() {
+        return Ok(desktop);
+    }
+    for _ in 0..LOOKS_ANEW {
+        desktop = look(true)?;
+        if !desktop.iter().any(unnamed) {
+            break;
         }
     }
+    for m in desktop.iter_mut().filter(|m| unnamed(m)) {
+        m.wallpaper = None;
+    }
+    Ok(desktop)
 }
 
 struct Matches {
@@ -904,7 +921,7 @@ impl<B: Backend> Manager<B> {
 
         // An unreadable picture may still be ours. Keep the retry timer in that case.
         if m.pairs.is_empty() || (unreadable && !readable) {
-            return Err("No active monitor matched IDesktopWallpaper.".into());
+            return Err(CHANGED.into());
         }
         Ok((writes, earliest_change(changes)))
     }
@@ -1462,10 +1479,8 @@ pub(crate) mod mock {
             if self.unreachable.get() {
                 return Err("COM unavailable".into());
             }
-            let mut desktop = self.desktop.borrow().clone();
-            let pictures = Self::has_pictures(&desktop);
-            forget_unnamed(&mut desktop, || pictures);
-            Ok(desktop)
+            let desktop = || self.desktop.borrow().clone();
+            named(|_| Ok(desktop()), || Self::has_pictures(&desktop()))
         }
 
         fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
@@ -1542,6 +1557,7 @@ pub(crate) mod mock {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::time::Duration;
 
     use effects_core::Settings;
@@ -2483,12 +2499,36 @@ mod tests {
             desk("b", frame, Some(r"C:\b.jpg")),
         ];
         for (pictures, first) in [(false, Some("")), (true, None)] {
-            let mut desktop = shown.clone();
-            forget_unnamed(&mut desktop, || pictures);
+            let desktop = named(|_| Ok(shown.to_vec()), || pictures).unwrap();
             assert_eq!(desktop[0].wallpaper.as_deref(), first);
             assert_eq!(desktop[1], shown[1]);
         }
-        forget_unnamed(&mut [shown[1].clone()], || unreachable!());
+        // A monitor that is not connected has no name either.
+        let connected = [desk("away", None, Some("")), shown[1].clone()];
+        let desktop = named(|_| Ok(connected.to_vec()), || unreachable!());
+        assert_eq!(desktop.unwrap(), connected);
+    }
+
+    #[test]
+    fn a_picture_whose_file_is_gone_is_named_over_another_connection() {
+        let frame = Some(rect(0, 1920, 1080));
+        let (nothing, picture) = (desk("a", frame, Some("")), desk("a", frame, Some("gone")));
+        // Another app may take the turn that would have told the name.
+        for (knows, looks) in [(1, 2), (2, 3), (9, 1 + LOOKS_ANEW)] {
+            let connections = Cell::new(0);
+            let asked = Cell::new(0);
+            let desktop = named(
+                |anew| {
+                    connections.set(connections.get() + usize::from(anew));
+                    asked.set(asked.get() + 1);
+                    let named = connections.get() >= knows;
+                    Ok(vec![if named { &picture } else { &nothing }.clone()])
+                },
+                || true,
+            );
+            let name = desktop.unwrap().remove(0).wallpaper;
+            assert_eq!((name.is_some(), asked.get()), (knows < 9, looks));
+        }
     }
 
     #[test]

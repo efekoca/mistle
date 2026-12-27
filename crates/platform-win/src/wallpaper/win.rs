@@ -21,8 +21,8 @@ use windows::Win32::UI::Shell::{
 use windows::core::{PCWSTR, PWSTR};
 
 use super::{
-    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path,
-    forget_unnamed, themes_folder,
+    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path, named,
+    themes_folder,
 };
 use crate::geometry::PixelRect;
 
@@ -162,10 +162,8 @@ impl DesktopWallpaperBackend {
             .map(|status| status.0 != 0)
             .map_err(|e| format!("IDesktopWallpaper::GetStatus failed: {e}"))
     }
-}
 
-impl Backend for DesktopWallpaperBackend {
-    fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
+    fn read_monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
         let count = self
             .call_with_reconnect(|desktop| unsafe { desktop.GetMonitorDevicePathCount() })
             .map_err(|e| format!("IDesktopWallpaper::GetMonitorDevicePathCount failed: {e}"))?;
@@ -198,7 +196,7 @@ impl Backend for DesktopWallpaperBackend {
                 .filter(|r| !r.is_empty());
 
             // SAFETY: `id_pcwstr` is NUL-terminated UTF-16.
-            let name = || match unsafe { desktop.GetWallpaper(id_pcwstr) } {
+            let wallpaper = match unsafe { desktop.GetWallpaper(id_pcwstr) } {
                 Ok(ptr) => take_pwstr(ptr),
                 Err(e) => {
                     if rect.is_some() {
@@ -207,22 +205,28 @@ impl Backend for DesktopWallpaperBackend {
                     None
                 }
             };
-            let mut wallpaper = name();
-            if wallpaper.as_deref() == Some("") {
-                // Windows 11 names a picture whose file is gone every other time only.
-                wallpaper = name();
-            }
             out.push(DesktopMonitor {
                 id,
                 rect,
                 wallpaper,
             });
         }
-        forget_unnamed(&mut out, || {
+        Ok(out)
+    }
+}
+
+impl Backend for DesktopWallpaperBackend {
+    fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
+        let look = |anew| {
+            if anew {
+                self.reconnect()?;
+            }
+            self.read_monitors()
+        };
+        named(look, || {
             let shown = self.shows_pictures();
             shown.inspect_err(|err| eprintln!("{err}")).unwrap_or(true)
-        });
-        Ok(out)
+        })
     }
 
     fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
