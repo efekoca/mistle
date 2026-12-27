@@ -162,6 +162,18 @@ impl Desk {
         self.tree.foot.map(|v| v.max(HALF) * self.tree_scale())
     }
 
+    /// The outermost places for its middle. On a screen too narrow for all its boxes they hang
+    /// over the sides, the branches never do.
+    fn tree_limits(&self) -> [f64; 2] {
+        let [left, right] = self.tree_reach();
+        let half = HALF * self.tree_scale();
+        if left + right <= self.width {
+            [left, self.width - right]
+        } else {
+            [half, self.width - half]
+        }
+    }
+
     pub(super) fn reset_tree_position(&mut self) {
         self.tree.initial_x = None;
         self.unsaved |= self.tree.saved_x.take().is_some();
@@ -295,7 +307,7 @@ impl Desk {
         let scale = self.tree_scale();
         // A quarter of its height in, a round end is only a point lower than the top.
         let [left, right] = self.tree.foot.map(|v| v * scale + 0.25 * d.height);
-        let (mut lo, mut hi) = (HALF * scale, self.width - HALF * scale);
+        let [mut lo, mut hi] = self.tree_limits();
         // Nothing falls off an end at the edge of the screen.
         if d.x > 0.0 {
             lo = lo.max(d.x + left);
@@ -316,7 +328,8 @@ impl Desk {
         if half > right || self.floor < top || !x.is_finite() {
             return None;
         }
-        let x = x.clamp(half, right);
+        let [lo, hi] = self.tree_limits();
+        let x = x.clamp(lo, hi);
         let bottom = y.unwrap_or(self.floor).clamp(top, self.floor);
         let [to_left, to_right] = self.tree_reach();
         let bounds = Rect::new(x - to_left, bottom - height, to_left + to_right, height);
@@ -328,8 +341,10 @@ impl Desk {
         let candidate = |lo: f64, hi: f64, base: f64| {
             (lo <= hi && (top..=self.floor).contains(&base)).then(|| [x.clamp(lo, hi), base])
         };
-        let left = candidate(half, d.x - to_right, bottom);
-        let beside = candidate(d.x + d.width + to_left, right, bottom);
+        // In a gap too narrow for all its boxes it stands against the Dock.
+        let (before, after) = (d.x - to_right, d.x + d.width + to_left);
+        let left = candidate(lo.min(before).max(half), before, bottom);
+        let beside = candidate(after, hi.max(after).min(right), bottom);
         let on_dock = self.tree_on_dock(x);
         if y.is_none()
             && let Some(base) = [left, beside, on_dock]
@@ -341,8 +356,8 @@ impl Desk {
         }
         // It only hangs over the ends of a Dock too short for it where there is no room beside.
         let room = shelf(Some(d), self.floor).and(left.or(beside));
-        let above = on_dock.or_else(|| candidate(half, right, d.y).filter(|_| room.is_none()));
-        let below = candidate(half, right, d.y + d.height + height);
+        let above = on_dock.or_else(|| candidate(lo, hi, d.y).filter(|_| room.is_none()));
+        let below = candidate(lo, hi, d.y + d.height + height);
         let distance = |[cx, cy]: [f64; 2]| (cx - x).abs() + (cy - bottom).abs();
         [left, beside, above, below]
             .into_iter()
@@ -507,6 +522,35 @@ mod tests {
                 assert!(on > 300, "{on}");
             }
         }
+    }
+
+    #[test]
+    fn the_sides_of_the_screen_stop_the_outermost_box() {
+        let drag_to = |desk: &mut Desk, x: f64, dock| {
+            let [from, y] = desk.tree_base().unwrap();
+            assert!(desk.grab([from, y - 10.0], 0.0));
+            desk.drag([x, y - 10.0], 0.1);
+            desk.release(0.2);
+            desk.step_on_desktop(1.0, dock, &[]);
+            desk.tree_base().unwrap()[0]
+        };
+        for (gift, to, stands) in [(-12.0, 0.0, 97.0), (142.0, 800.0, 703.0)] {
+            let mut desk = Desk::new(800.0, 500.0, &[]);
+            desk.set_tree_gifts(&boxes(&[gift]));
+            show(&mut desk);
+            assert_eq!(drag_to(&mut desk, to, None), stands);
+        }
+        // Beside the Dock there is room for the branches, but not for the whole box.
+        let dock = Some(Rect::new(150.0, 420.0, 500.0, 80.0));
+        let mut desk = Desk::new(800.0, 500.0, &[]);
+        desk.set_tree_gifts(&boxes(&[-12.0]));
+        show(&mut desk);
+        assert_eq!(drag_to(&mut desk, 0.0, dock), 85.0);
+        // And on a screen narrower than the boxes stand apart, the branches stay on it.
+        let mut desk = Desk::new(150.0, 500.0, &[]);
+        desk.set_tree_gifts(&boxes(&[-12.0, 142.0]));
+        show(&mut desk);
+        assert_eq!(drag_to(&mut desk, 0.0, None), 65.0);
     }
 
     #[test]
