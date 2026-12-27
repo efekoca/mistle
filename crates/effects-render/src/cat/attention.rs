@@ -7,6 +7,8 @@
 //! (`-1..=1`, with `0.0` over the face) and disarms until the pointer leaves
 //! past the rearm margin and returns after the active-time cooldown.
 
+use crate::gather::on_screen;
+
 /// Horizontal half-extent of the curiosity zone around the real head center (pt).
 pub(super) const TARGET_X: f64 = 78.0;
 /// Vertical half-extent of the curiosity zone around the real head center (pt).
@@ -89,8 +91,11 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-fn on_screen(p: [f64; 2], screen: [f64; 2]) -> bool {
-    (0.0..=screen[0]).contains(&p[0]) && (0.0..=screen[1]).contains(&p[1])
+/// Whether the pointer is over what can become the target once the snow under her is read, which
+/// lifts her head by at most `lift`.
+pub(super) fn may_reach(p: [f64; 2], head: [f64; 2], lift: f64) -> bool {
+    (p[0] - head[0]).abs() <= TARGET_X
+        && (head[1] - lift - TARGET_Y..=head[1] + TARGET_Y).contains(&p[1])
 }
 
 pub(super) fn in_target(p: [f64; 2], head: [f64; 2], screen: [f64; 2]) -> bool {
@@ -735,27 +740,49 @@ mod tests {
 
     #[test]
     fn the_first_reading_of_the_snow_under_her_does_not_undo_an_approach() {
-        // Over the lifted head, and above it, where only the snow brings her within reach.
-        for (deep, up) in [(10u32, 7.0), (22, 42.0)] {
+        // Over the lifted head, and above it, where only the snow brings her within reach. The
+        // last one is beside all of her too.
+        for (deep, up, across) in [(10u32, 7.0, 0.0), (22, 42.0, 0.0), (22, 42.0, 70.0)] {
             let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
             let mut cat = Cat::new(17, &snow, quiet_timing());
             cat.set_frames(Some(testing::ginger_or_fixture()));
             let (visit, plow) = (Visit::default(), Plow::default());
             cat.step(&snow, WORK, &visit, &plow);
             let bare = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            let away = (bare[0] - f64::from(cat.drawing.uniforms.anchor[0])).signum();
             snow.set_pointer(0.0, [bare[0] + 150.0, bare[1]]);
             cat.step(&snow, WORK, &visit, &plow);
             let rows = [[deep * crate::FIXED as u32; COLS], [0; COLS]];
             for i in 1..=25 {
-                snow.set_pointer(f64::from(i) / 30.0, [bare[0], bare[1] - up]);
-                if i > 2 {
+                let at = [bare[0] + away * across, bare[1] - up];
+                snow.set_pointer(f64::from(i) / 30.0, at);
+                if i > 2 && cat.wants_bed() {
                     cat.set_bed(&rows, (&snow).into());
                 }
                 cat.step(&snow, WORK, &visit, &plow);
+                cat.finish_frame(&snow, false);
             }
             let shown = cat.drawing.head_center(&cat.bed, &snow).unwrap();
             assert!(bare[1] - shown[1] > JITTER_RADIUS, "{bare:?} {shown:?}");
             assert!(cat.attention.cooldown_until.is_some(), "{deep} pt of snow");
+        }
+    }
+
+    #[test]
+    fn a_pointer_on_the_display_below_is_out_of_her_reach() {
+        for (y, greets) in [(323.0, true), (324.0, false)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let (visit, plow) = (Visit::default(), Plow::default());
+            cat.step(&snow, WORK, &visit, &plow);
+            let head = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            for i in 0..=25 {
+                let across = if i == 0 { 150.0 } else { 48.0 };
+                snow.set_pointer(f64::from(i) / 30.0, [head[0] + across, y]);
+                cat.step(&snow, WORK, &visit, &plow);
+            }
+            assert_eq!(cat.attention.cooldown_until.is_some(), greets, "{y}");
         }
     }
 

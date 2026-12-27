@@ -70,13 +70,18 @@ impl Drawing {
         }
     }
 
-    /// Real 3D head center in screen points, including the fresh snow bed lift.
-    pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
+    /// Real 3D head center in screen points, as on bare ground.
+    pub(super) fn bare_head(&self) -> Option<[f64; 2]> {
         self.preview_frame()?;
-        let u = &self.uniforms;
-        let lift = self.fresh_lift(bed, snow);
+        let anchor = self.uniforms.anchor;
         let [x, y] = self.contact.spine[0];
-        Some([u.anchor[0] + x, u.anchor[1] + y - lift].map(f64::from))
+        Some([anchor[0] + x, anchor[1] + y].map(f64::from))
+    }
+
+    /// The same including the fresh snow bed lift.
+    pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
+        let [x, y] = self.bare_head()?;
+        Some([x, y - f64::from(self.fresh_lift(bed, snow))])
     }
 }
 

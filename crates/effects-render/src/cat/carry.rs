@@ -14,6 +14,15 @@ const PENDULUM_ZETA: [f64; 2] = [0.45, 1.0];
 /// Tolerance for `f32` anchor rounding when detecting vertical drag direction.
 const CARRY_Y_EPS: f64 = 1e-3;
 
+/// How far the snow can lift her at most. A shattered snowman can lift either end of a leap above
+/// the ambient pile.
+fn max_lift(drawing: &Drawing, snow: &Snow) -> f64 {
+    let u = &drawing.uniforms;
+    let heaps = snow.params().heap.as_flattened();
+    let heap = |slot: u32| heaps.get(slot as usize).copied().unwrap_or(0.);
+    f64::from(crate::max_height(0) + heap(u.slot).max(heap(u.from_slot)))
+}
+
 /// Damped pendulum driven by horizontal cursor speed while the cat is carried.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Pendulum {
@@ -223,7 +232,17 @@ impl Cat {
             || self.perch.is_some()
             || self.flight.is_some()
             || matches!(self.state, State::Carried | State::Dangle | State::Land)
-            || self.pointer_near(snow);
+            || self.pointer_near(snow)
+            || self.may_greet(snow);
+    }
+
+    fn may_greet(&self, snow: &Snow) -> bool {
+        let (Some((_, at)), Some(drawing)) = (snow.pointer, self.visible()) else {
+            return false;
+        };
+        let lift = max_lift(drawing, snow);
+        let head = drawing.bare_head();
+        head.is_some_and(|head| attention::may_reach(at, head, lift))
     }
 
     pub fn pointer_near(&self, snow: &Snow) -> bool {
@@ -237,15 +256,7 @@ impl Cat {
             corners.iter().any(|v| f64::from(v.world[i]) <= p + lift)
                 && corners.iter().any(|v| f64::from(v.world[i]) >= p)
         };
-        // A shattered snowman can lift either end of a leap above the ambient pile.
-        let u = &drawing.uniforms;
-        let heaps = snow.params().heap.as_flattened();
-        let heap = |slot: u32| heaps.get(slot as usize).copied().unwrap_or(0.);
-        spans(0, 0.)
-            && spans(
-                1,
-                f64::from(crate::max_height(0) + heap(u.slot).max(heap(u.from_slot))),
-            )
+        spans(0, 0.) && spans(1, max_lift(drawing, snow))
     }
 
     pub fn hit_target(

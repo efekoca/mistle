@@ -27,9 +27,9 @@ fn in_dock(d: Rect, pt: [f64; 2]) -> bool {
     pt[0] >= d.x && pt[0] < d.x + d.width && pt[1] >= d.y && pt[1] <= d.y + d.height
 }
 
-/// The row under the floor is the first of a display below.
-pub(super) fn above_floor(p: &Params, pt: [f64; 2]) -> bool {
-    pt[1] < f64::from(p.screen[1])
+/// The row under the floor is the first of a display below, and so on.
+pub(super) fn on_screen(pt: [f64; 2], screen: [f64; 2]) -> bool {
+    (0..2).all(|i| (0. ..screen[i]).contains(&pt[i]))
 }
 
 fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_dock: bool) -> bool {
@@ -43,7 +43,7 @@ fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_doc
     let right = left + f64::from(surf.width);
     (left..right).contains(&pt[0])
         && (base - height..=base).contains(&pt[1])
-        && above_floor(p, pt)
+        && on_screen(pt, p.screen.map(f64::from))
         && !(slot == 0 && dock.is_some_and(|d| in_dock(d, pt)))
 }
 

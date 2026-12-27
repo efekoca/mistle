@@ -1303,7 +1303,8 @@ impl Snow {
             return None;
         }
         self.pointer_last = self.pointer;
-        if ![a, b].iter().any(|&at| gather::above_floor(p, at)) {
+        let screen = p.screen.map(f64::from);
+        if ![a, b].iter().any(|&at| gather::on_screen(at, screen)) {
             return None;
         }
         let calm = if self.reduce_motion {
@@ -2669,9 +2670,11 @@ mod tests {
         // The screen bottom.
         at(&mut snow, 300.0, 980.0, &still);
         assert_eq!(at(&mut snow, 340.0, 980.0, &still).sweep_mask, 1);
-        // On the display below.
+        // On the display below, and on one to the right.
         at(&mut snow, 300.0, 982.0, &still);
         assert_eq!(at(&mut snow, 340.0, 982.0, &still).sweep_mask, 0);
+        at(&mut snow, 1512.0, 950.0, &still);
+        assert_eq!(at(&mut snow, 1512.0, 980.0, &still).sweep_mask, 0);
         // A window dragged along with the pointer keeps its pile.
         at(&mut snow, 300.0, 96.0, &still);
         assert_eq!(
