@@ -198,7 +198,7 @@ impl Backend for DesktopWallpaperBackend {
                 .filter(|r| !r.is_empty());
 
             // SAFETY: `id_pcwstr` is NUL-terminated UTF-16.
-            let wallpaper = match unsafe { desktop.GetWallpaper(id_pcwstr) } {
+            let name = || match unsafe { desktop.GetWallpaper(id_pcwstr) } {
                 Ok(ptr) => take_pwstr(ptr),
                 Err(e) => {
                     if rect.is_some() {
@@ -207,6 +207,11 @@ impl Backend for DesktopWallpaperBackend {
                     None
                 }
             };
+            let mut wallpaper = name();
+            if wallpaper.as_deref() == Some("") {
+                // Windows 11 names a picture whose file is gone every other time only.
+                wallpaper = name();
+            }
             out.push(DesktopMonitor {
                 id,
                 rect,
