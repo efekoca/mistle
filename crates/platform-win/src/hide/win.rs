@@ -171,20 +171,27 @@ pub(crate) fn repair(settings: &Path) {
 }
 
 fn restore(touched: Touched, marker: &Path) {
+    let mut pending = touched;
     if touched.icons
         && let Some(list) = icons()
     {
-        let _ = unsafe { ShowWindowAsync(list, SW_SHOWNA) };
+        pending.icons = !unsafe { ShowWindowAsync(list, SW_SHOWNA) }.as_bool();
     }
     if touched.taskbar {
         displays::hide_taskbar(false);
         // Explorer may have kept it hiding for when it returns.
-        if displays::taskbar().is_invalid() || displays::taskbar_hides() {
+        pending.taskbar = displays::taskbar().is_invalid() || displays::taskbar_hides();
+        if pending.taskbar {
             eprintln!("The taskbar still hides; trying again when it or Mistle restarts");
-            return;
         }
     }
-    if let Err(err) = fs::remove_file(marker) {
+    if pending != Touched::default() {
+        if pending != touched
+            && let Err(err) = pending.save(marker)
+        {
+            eprintln!("Could not note what is hidden: {err}");
+        }
+    } else if let Err(err) = fs::remove_file(marker) {
         eprintln!("Could not remove {}: {err}", marker.display());
     }
 }
