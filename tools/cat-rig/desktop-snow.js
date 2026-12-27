@@ -1,6 +1,6 @@
 // Deterministic 2x snow-accumulation mask for 3D Mistle desktop frames.
-// Outputs a premultiplied BGRA8 mask matching shaders/visitor.wgsl (cat_snow)
-// and crates/effects-render/src/cat/atlas.rs:
+// Outputs a premultiplied BGRA8 mask, stored in the .mcat frames and read by cat_snow in
+// shaders/visitor.wgsl:
 //   B (p[0]) = premultiplied static light plane (1.0 on bright top, ~0.875 on shaded base)
 //   G (p[1]) = premultiplied lower-facet arrival threshold (sampled 0.5 pt = 1 px below)
 //   R (p[2]) = premultiplied grain arrival threshold in [0, 1]
@@ -64,7 +64,8 @@ function validPoint(p, name) {
 }
 
 // Extract sub-pixel top silhouette y0[x] from the premultiplied alpha channel.
-// Rejects thin whiskers/noise specks (< 4 px vertical body) and top-clipped columns (y = 0 opaque).
+// Rejects whiskers and specks (less than 663 of 1020 alpha over four pixels, so about three solid
+// ones) and columns clipped by the top edge (y = 0 opaque).
 function extractTopSilhouette(rgba, width, height) {
   const topY = new Float32Array(width);
   topY.fill(Number.NaN);
@@ -325,7 +326,7 @@ function buildBackWeights(smoothY, slope, width, hx, hy, cx, cy, px, py) {
   return { weights: inwardFeather(raw, width, [0.1, 0.22, 0.36, 0.22, 0.1]), dir };
 }
 
-// Soft crystalline grain arrival metric (mirrors atlas.rs hex metric with gentle rounding).
+// Soft crystalline grain arrival metric: a hexagon with gentle rounding.
 function grainArrival(seeds, px, py) {
   let first = 1;
   const invPt = 1 / PX_PER_PT;

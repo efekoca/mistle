@@ -8,7 +8,7 @@ func stderr(_ message: String) {
 let usage = """
 Usage:
   dynamic-heic <manifest.json> <out.heic>
-  dynamic-heic export <winter-dir> <out-dir> [--quality <0.0-1.0>]
+  dynamic-heic export <winter-dir> <out-dir> [--quality <above 0, up to 1>]
 """
 
 let args = Array(CommandLine.arguments.dropFirst())
