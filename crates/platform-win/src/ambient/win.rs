@@ -583,6 +583,7 @@ fn position_attached_child(
     .map_err(|err| format!("SetWindowPos on ambient child failed: {err}"))
 }
 
+#[derive(Debug)]
 enum SurfaceError {
     DeviceLost(DeviceLoss),
     Failed(String),
@@ -768,7 +769,7 @@ impl Layer {
     /// Acquires the back buffer non-blockingly, draws on it via `paint`, and presents.
     ///
     /// Returns `Ok(true)` when a frame was presented, `Ok(false)` when skipped because the
-    /// previous frame was still in flight or drawing returned false.
+    /// previous frame was still in flight.
     fn draw_and_present(
         &mut self,
         gpu: &Gpu,
@@ -797,10 +798,10 @@ impl Layer {
         }
         let rtv = self.rtv.as_ref().expect("cached back-buffer RTV");
         if !paint(rtv, self.size.buffer_width, self.size.buffer_height) {
-            if let Some(loss) = gpu.device_loss() {
-                return Err(SurfaceError::DeviceLost(loss));
-            }
-            return Ok(false);
+            return Err(gpu.device_loss().map_or_else(
+                || SurfaceError::Failed("the picture could not be drawn".into()),
+                SurfaceError::DeviceLost,
+            ));
         }
 
         let hr = unsafe { self.swap_chain.Present(0, DXGI_PRESENT(0)) };
@@ -1281,11 +1282,12 @@ impl HostState {
             match Gpu::new_with_preference(preference)
                 .map_err(|err| err.to_string())
                 .and_then(|gpu| {
+                    // A card that comes up has had its turn, whatever fails on it next.
+                    self.gpu_was_hardware = gpu.info().driver == Driver::Hardware;
                     let renderer = MotionRenderer::new(gpu.device(), gpu.context())?;
                     Ok(MotionGpu { renderer, gpu })
                 }) {
                 Ok(mgpu) => {
-                    self.gpu_was_hardware = mgpu.gpu.info().driver == Driver::Hardware;
                     self.gpu = Some(mgpu);
                     need_reconcile = true;
                 }
@@ -1870,7 +1872,7 @@ mod tests {
     };
     use super::*;
     use crate::gpu::readback_bgra;
-    use crate::gpu::test_support::create_warp_device;
+    use crate::gpu::test_support::{create_warp_device, open_warp_gpu_for_composition};
 
     #[test]
     fn warp_motion_renderer_draws_all_four_scenes_premultiplied_within_1152_cap() {
@@ -1954,6 +1956,20 @@ mod tests {
         let birds = pixels.chunks_exact(4).filter(|px| px[3] > 0).count();
         assert!(birds > 200, "geese cover {birds} pixels");
         assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+    }
+
+    #[test]
+    fn a_picture_that_could_not_be_drawn_is_not_taken_for_a_busy_queue() {
+        let Some(gpu) = open_warp_gpu_for_composition() else {
+            return;
+        };
+        let root = (gpu.dcomp().with(|dcomp| unsafe { dcomp.CreateVisual() })).expect("root");
+        let size = capped_surface_size(640, 360).unwrap();
+        let mut layer = Layer::new(&gpu, &root, None, size, 0.0).expect("layer");
+        let failed = layer.draw_and_present(&gpu, |_, _, _| false);
+        assert!(matches!(failed, Err(SurfaceError::Failed(_))), "{failed:?}");
+        let presented = layer.draw_and_present(&gpu, |_, _, _| true);
+        assert!(matches!(presented, Ok(true)), "{presented:?}");
     }
 
     #[test]
