@@ -18,6 +18,7 @@ pub use effects_core::objects::{HitArea, SnowballScope};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -121,12 +122,16 @@ pub fn snowball_screen_for_monitors(
     Ok((m.key.clone(), x))
 }
 
-/// Returns true when the hover hit region changed, or again every second while an object remains
-/// under the pointer so a display that paused in between re-arms the hit window.
-pub fn hover_due(last: Option<(HitArea, f64)>, area: Option<HitArea>, now: f64) -> bool {
+/// A click can hide the hit window between frames without changing the object under the pointer.
+pub fn hover_due(
+    last: Option<(HitArea, f64)>,
+    area: Option<HitArea>,
+    now: f64,
+    hidden_at: f64,
+) -> bool {
     match (last, area) {
         (None, None) => false,
-        (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
+        (Some((was, at)), Some(area)) => was != area || at <= hidden_at || now - at > 1.0,
         _ => true,
     }
 }
@@ -240,11 +245,16 @@ struct StoreInner {
 
 /// Owned desktop objects, memory card, and Hesper schedule store backed by a serial writer thread.
 pub struct DesktopStore {
+    hidden_at: AtomicU64,
     inner: Arc<StoreInner>,
     writer: Mutex<Option<WriterHandle>>,
 }
 
 impl DesktopStore {
+    pub fn hidden_at(&self) -> f64 {
+        f64::from_bits(self.hidden_at.load(Relaxed))
+    }
+
     /// Opens the desktop object, memory, and Hesper visit profiles beside `settings_path` and
     /// starts the serial `"mistle-objects"` background writer thread.
     pub fn open(
@@ -359,6 +369,7 @@ impl DesktopStore {
 
         Self {
             inner,
+            hidden_at: AtomicU64::new(0),
             writer: Mutex::new(Some(WriterHandle { tx, thread })),
         }
     }
@@ -1049,6 +1060,9 @@ mod tests {
             kind: HitKind::Object { front: true },
             ..a
         };
+        assert!(hover_due(Some((a, 1.0)), Some(a), 1.1, 1.05));
+        assert!(!hover_due(Some((a, 1.1)), Some(a), 1.2, 1.05));
+        let hover_due = |last, area, now| hover_due(last, area, now, 0.);
         assert!(!hover_due(None, None, 0.0));
         assert!(hover_due(None, Some(a), 0.0));
         assert!(hover_due(Some((a, 0.0)), None, 0.1));

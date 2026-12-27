@@ -1758,8 +1758,10 @@ impl RenderState {
 
             let layer_changed = mon.last_layer != hover_layer;
             mon.last_layer = hover_layer;
-            if (layer_changed && under.is_some()) || hover_due(mon.hover, under, now_secs) {
-                mon.hover = under.map(|area| (area, now_secs));
+            if (layer_changed && under.is_some())
+                || hover_due(mon.hover, under, pointer_now, self.desktop.hidden_at())
+            {
+                mon.hover = under.map(|area| (area, pointer_now));
                 emit_event(
                     &self.event_tx,
                     self.ui_window,
