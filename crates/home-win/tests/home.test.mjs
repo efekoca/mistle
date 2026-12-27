@@ -214,6 +214,18 @@ test("one oversized grapheme stays in the cat name field", async () => {
   assert.equal(uiState.catNameDraft, input.value);
 });
 
+test("the purr setting carries the name of the cat", () => {
+  const cat = { cat_enabled: true, cat_coat: "ginger", cat_purr: false };
+  state({ ...cat, cat_name: "Kiri" });
+  button("tab:objects").listeners.click();
+  for (const [name, title] of [["Kiri", "Kiri’s Purr"], ["Boris", "Boris’s Purr"], [null, "The Cat’s Purr"]]) {
+    state({ ...cat, cat_name: name });
+    tick();
+    assert.equal(button("cat-purr").attributes["aria-label"], title);
+    assert.ok(app.textContent.includes(title));
+  }
+});
+
 test("pasting a recipe with many separators still sends a single short command", async () => {
   const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
   const recipe = "MIST7MZV0VZN0JNDS5CS";

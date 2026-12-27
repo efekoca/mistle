@@ -1946,17 +1946,18 @@ function renderCatCard({ cat, uiState, send }) {
   }
 
   if (cat.purr != null) {
-    const note = createNote(`A quiet purr when ${cat.name ?? "Kiri"} is petted or falls asleep. Mistle makes no other sound.`);
+    const label = `${cat.name ?? "The Cat"}’s Purr`;
+    const note = createNote(`A quiet purr when ${cat.name ?? "the cat"} is petted or falls asleep. Mistle makes no other sound.`);
     note.id = "cat-purr-note";
     children.push(
       h(
         "div",
         { className: "col top-rule", style: { gap: "4px" } },
         createSwitch({
-          label: "Kiri's Purr",
+          label,
           checked: cat.purr,
           disabled: !cat.enabled,
-          ariaLabel: "Kiri's Purr",
+          ariaLabel: label,
           ariaDescribedBy: note.id,
           focusId: "cat-purr",
           onChange: (on) => send({ type: "set_cat_purr", on }),

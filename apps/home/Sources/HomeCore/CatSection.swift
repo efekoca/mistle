@@ -5,6 +5,7 @@ struct CatControls {
     let coat: CatCoat
     let note: String
     let boxNote: String
+    let purrTitle: String
     let purrNote: String
 
     init?(_ state: AgentState) {
@@ -12,7 +13,8 @@ struct CatControls {
         self.enabled = enabled
         self.coat = coat
         let name = state.catName ?? "The cat"
-        purrNote = "A quiet purr when \(name) is petted or falls asleep. Mistle makes no other sound."
+        purrTitle = "\(state.catName ?? "The Cat")’s Purr"
+        purrNote = "A quiet purr when \(state.catName ?? "the cat") is petted or falls asleep. Mistle makes no other sound."
         boxNote = "A gift box with a soft blanket. \(name) naps in it now and then. Drag it to where you want it."
         note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window."
     }
@@ -66,9 +68,9 @@ struct CatSection: View {
                     Note(controls.boxNote).accessibilityHidden(true)
                 }
                 if let on = state.catPurr {
-                    Toggle("Kiri's Purr", isOn: Binding(
+                    Toggle(controls.purrTitle, isOn: Binding(
                         get: { on }, set: { send(.setCatPurr($0)) }))
-                        .accessibilityLabel("Kiri's Purr")
+                        .accessibilityLabel(controls.purrTitle)
                         .accessibilityValue(on ? "On" : "Off")
                         .accessibilityHint(controls.purrNote)
                         .disabled(!controls.enabled)

@@ -100,6 +100,16 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
     }
 
+    func testThePurrCarriesTheNameOfTheCat() throws {
+        var state = PictureTests.state
+        state.catEnabled = true
+        state.catCoat = .grey
+        for (name, title) in [("Kiri", "Kiri’s Purr"), ("Boris", "Boris’s Purr"), (nil, "The Cat’s Purr")] {
+            state.catName = name
+            XCTAssertEqual(CatControls(state)?.purrTitle, title)
+        }
+    }
+
     func testVisitorCapabilityAppearsAndDisappears() {
         var state = PictureTests.state
         state.hesperRunning = false

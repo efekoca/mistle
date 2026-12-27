@@ -94,7 +94,7 @@ final class PictureTests: XCTestCase {
             state.catEnabled = enabled
             state.cozyBox = true
             state.catPurr = true
-            if !enabled { state.catName = "Pati 🐾" }
+            if !enabled { state.catName = String(repeating: "W", count: try XCTUnwrap(state.catNameLimit)) }
             let view = CatSection(state: state, send: { _ in XCTFail() })
                 .padding(16).frame(width: 520).homeStyle()
             try draw(view, "cozy_box_\(enabled ? "on" : "disabled")", scheme: enabled ? .light : .dark)
