@@ -1035,6 +1035,53 @@ fn a_pass_that_falls_from_the_dock_to_the_floor_has_one_undo() {
 }
 
 #[test]
+fn three_snowmen_in_a_row_all_keep_their_bodies_under_the_plow() {
+    const SIZE: [f64; 2] = [1920., 800.];
+    let mut snow = Snow::new(1920., 800., DENSITIES[0].1, 30.);
+    snow.set_power_scale(0.);
+    let row = [400., 420., 440.].map(|x| Saved {
+        x,
+        radii: vec![8.; 3],
+    });
+    let mut desk = Desk::new(SIZE[0], SIZE[1], &row);
+    let mut plow = effects_core::plow::Plow::default();
+    plow.start(SIZE, None);
+    let mut most = 0;
+    for frame in 0..200 {
+        let Some(pass) = plow.step(1. / 30., SIZE, None, false, false) else {
+            break;
+        };
+        snow.set_plow_frame(Some(&pass));
+        snow.step_objects(
+            &mut desk,
+            ObjectLayer::Moving,
+            &[],
+            f64::from(frame) / 30.,
+            None,
+        );
+        snow.step(&[], &[]);
+        let bed = Bed {
+            coat_bed: None,
+            params: snow.params(),
+            frame: snow.frame(),
+            owners: &snow.owners,
+            clean: false,
+        };
+        let pieces: u32 = (snow.shatter.bursts.iter())
+            .map(|burst| {
+                let mut chunks = ShatterClumps::default();
+                burst.draw(&bed, &mut chunks, &mut ShatterPowders::default());
+                chunks.count
+            })
+            .sum();
+        let sent = snow.shatter_frame().chunks.map_or(0, |chunks| chunks.count);
+        assert_eq!(sent, pieces, "frame {frame}");
+        most = most.max(pieces);
+    }
+    assert!(most > 32, "{most}");
+}
+
+#[test]
 fn the_plow_passes_below_what_breaks_on_a_window() {
     let mut snow = Snow::new(1200., 800., DENSITIES[0].1, 30.);
     let window = Window {

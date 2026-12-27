@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 pub const MAX_SHATTER_DEPOSITS: usize = 24;
-pub const MAX_SHATTER_CLUMPS: usize = 32;
+/// Enough for three snowmen of three balls, each with its six pieces and what is left of it.
+pub const MAX_SHATTER_CLUMPS: usize = 64;
 pub const MAX_SHATTER_POWDER: usize = 96;
 pub const MAX_SHATTER_ACCESSORIES: usize = 24;
 

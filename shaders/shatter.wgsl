@@ -2,7 +2,7 @@
 // fine snow powder / mist, and tumbling snowman accessories.
 
 const MAX_SHATTER_DEPOSITS: u32 = 24u;
-const MAX_SHATTER_CLUMPS: u32 = 32u;
+const MAX_SHATTER_CLUMPS: u32 = 64u;
 const MAX_SHATTER_POWDER: u32 = 96u;
 const MAX_SHATTER_ACCESSORIES: u32 = 24u;
 
@@ -19,7 +19,7 @@ struct ShatterClump {
 
 struct ShatterClumps {
     header: vec4u,
-    items: array<ShatterClump, 32>,
+    items: array<ShatterClump, 64>,
 }
 
 struct ShatterPowder {
