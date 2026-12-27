@@ -464,9 +464,11 @@ test("a control stays under the pointer when a line above it comes and goes", (t
   const page = () => [...app].find((el) => el.className === "scroll-body");
   const hasLine = () => app.textContent.includes("Position reset.");
   const top = () => 900 + (hasLine() ? 23 : 0) - page().scrollTop;
+  let keyboard = false;
   t.mock.method(FakeNode.prototype, "querySelector", function (selector) {
     if (selector === ".scroll-body") return page();
     if (selector === "[data-focus-id]:hover") return button("obj-layer:moving", this);
+    if (selector === ":focus-visible") return keyboard ? button("tree-reset-pos", this) : null;
     return button(selector.match(/^\[data-focus-id="(.+)"\]$/)?.[1], this);
   });
   FakeNode.prototype.getBoundingClientRect = () => ({ top: top() });
@@ -475,15 +477,20 @@ test("a control stays under the pointer when a line above it comes and goes", (t
   state({ objects_error: null, applied: null });
   button("tab:objects").listeners.click();
   tick();
-  for (const scrolled of [600, 0]) {
+  const comesAndGoes = (scrolled, meanwhile) => {
     page().scrollTop = scrolled;
     state({ objects_error: null, applied: { type: "reset_tree_positions" } });
     tick();
-    assert.deepEqual([hasLine(), page().scrollTop], [true, scrolled && 623]);
+    assert.deepEqual([hasLine(), page().scrollTop], [true, meanwhile]);
     t.mock.timers.tick(2500);
     tick();
     assert.deepEqual([hasLine(), page().scrollTop], [false, scrolled]);
-  }
+  };
+  comesAndGoes(600, 623);
+  comesAndGoes(0, 0);
+  // Otherwise the control that has the keyboard could leave the view.
+  keyboard = true;
+  comesAndGoes(600, 600);
 });
 
 test("gifts changed in the tour count only once the agent has saved them", () => {

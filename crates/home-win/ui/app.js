@@ -376,7 +376,9 @@ function renderApp() {
   // Capture focus & scroll state before replacing content
   const prevScrollEl = root.querySelector(".scroll-body");
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
-  const held = prevScrollTop > 0 ? prevScrollEl.querySelector("[data-focus-id]:hover") : null;
+  // With the keyboard in use, its control stays in view instead.
+  const byPointer = prevScrollTop > 0 && !prevScrollEl.querySelector(":focus-visible");
+  const held = byPointer ? prevScrollEl.querySelector("[data-focus-id]:hover") : null;
   const heldTop = held?.getBoundingClientRect().top;
   const activeEl = document.activeElement;
   const inApp = Boolean(activeEl && root.contains(activeEl));
