@@ -466,18 +466,28 @@ impl Surface {
             None if shown => Ok(()),
             Some(fade) if shown && fade.to == 1.0 => {
                 if fade.is_over(now_ns) {
-                    self.dcomp
-                        .with(|dcomp| unsafe {
-                            self.visual.0.SetEffect(None::<&IDCompositionEffect>)?;
-                            dcomp.Commit()
-                        })
-                        .map_err(|err| map_dcomp_error("DirectComposition fade end", err))?;
-                    self.fade = None;
+                    self.show_at_once()?;
                 }
                 Ok(())
             }
-            _ => self.fade_to(1.0, now_ns),
+            _ => self.fade_to(1.0, now_ns).or_else(|err| {
+                eprintln!("The overlay comes back without a fade: {err}");
+                self.show_at_once()
+            }),
         }
+    }
+
+    fn show_at_once(&mut self) -> Result<(), Error> {
+        self.dcomp
+            .with(|dcomp| unsafe {
+                self.visual.0.SetEffect(None::<&IDCompositionEffect>)?;
+                self.visual.0.SetContent(self.swap_chain.raw())?;
+                dcomp.Commit()
+            })
+            .map_err(|err| map_dcomp_error("DirectComposition show", err))?;
+        self.swap_chain.gate.note_show();
+        self.fade = None;
+        Ok(())
     }
 
     fn fade_to(&mut self, to: f32, now_ns: u64) -> Result<(), Error> {
