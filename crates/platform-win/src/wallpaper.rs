@@ -740,7 +740,7 @@ impl<B: Backend> Manager<B> {
         }
 
         // An unreadable picture may still be ours. Keep the retry timer in that case.
-        if unreadable && !readable {
+        if m.pairs.is_empty() || (unreadable && !readable) {
             return Err("No active monitor matched IDesktopWallpaper.".into());
         }
         Ok((writes, earliest_change(changes)))
@@ -848,9 +848,6 @@ impl<B: Backend> Manager<B> {
                 "Cannot distinguish two monitors with the same key to restore their wallpapers."
                     .into(),
             );
-        }
-        if m.pairs.is_empty() {
-            return Err("No active monitor matched IDesktopWallpaper.".into());
         }
         let (mut checkpoint, put_back) = m.pending(monitors, previous);
         let cleared_all = !previous.0.is_empty() && checkpoint.0.is_empty();
@@ -1691,6 +1688,9 @@ mod tests {
         mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\manual.jpg".into());
         assert_eq!(mgr.advance_due(scene, &targets, now, &prev), Ok(None));
         assert!(mgr.backend().writes.borrow().is_empty());
+
+        mgr.backend().desktop.borrow_mut().clear();
+        assert!(mgr.advance_due(scene, &targets, now, &prev).is_err());
     }
 
     #[test]
