@@ -1026,6 +1026,13 @@ fn plan_wallpaper_timer(next: Option<NextChange>) -> Option<u32> {
     next.map(|c| clamp_timer_ms(c.after.as_millis()))
 }
 
+fn after_wallpaper_sync(next: Option<NextChange>, retry: bool) -> Option<u32> {
+    plan_wallpaper_timer(next)
+        .into_iter()
+        .chain(retry.then_some(WALLPAPER_RETRY_MS))
+        .min()
+}
+
 fn resolve_wallpaper_timer(
     result: &Result<Option<u32>, String>,
     wallpaper_on: bool,
@@ -1115,8 +1122,8 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
             manager.apply_for_mode(&scene, targets, now, mode, false, &mut previous, |prev| {
                 persist_wallpaper_before(settings, prev, None, &mut persist)
             });
-        manager.retry_sync = result.is_err();
-        return result.map(plan_wallpaper_timer);
+        manager.retry_sync |= result.is_err();
+        return result.map(|next| after_wallpaper_sync(next, manager.retry_sync));
     }
     if !settings.wallpaper_before.0.is_empty() {
         restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)?;
@@ -1288,8 +1295,7 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
                 commit_wallpaper(settings, next.clone(), &mut persist)
             },
         )?;
-        manager.retry_sync = false;
-        return Ok(plan_wallpaper_timer(next_due));
+        return Ok(after_wallpaper_sync(next_due, manager.retry_sync));
     }
     let mut previous = settings.wallpaper_before.clone();
     let outcome = manager.restore_with_check(targets, &mut previous, is_restorable, |prev| {
@@ -8019,6 +8025,46 @@ mod tests {
                 .wallpaper_of("dev-a")
                 .unwrap()
                 .ends_with("aurora-fjord-3840x2160-1.jpg")
+        );
+
+        // A known second display misses the change to Night. Fixed modes have no next frame.
+        let b = MonitorTarget::new("mon-b", PixelRect::new(1920, 0, 3840, 1080));
+        let both = &[target, b.clone()];
+        settings
+            .wallpaper_before
+            .remember("mon-b", "original-b", false);
+        let day = manager.backend().wallpaper_of("dev-a");
+        manager.backend().desktop.borrow_mut().push(DesktopMonitor {
+            id: "dev-b".into(),
+            rect: Some(b.frame),
+            wallpaper: None,
+        });
+        let timer = sync_wallpaper_with(
+            &mut manager,
+            &mut settings,
+            both,
+            noon,
+            WallpaperTime::Night,
+            |_| true,
+            |_| Ok(()),
+        );
+        assert_eq!(timer, Ok(Some(WALLPAPER_RETRY_MS)));
+        manager.backend().desktop.borrow_mut()[1].wallpaper = day;
+        let retry = advance_wallpaper_with(
+            &mut manager,
+            &mut settings,
+            both,
+            noon,
+            WallpaperTime::Night,
+            |_| Ok(()),
+        );
+        assert_eq!(retry, Ok(None));
+        assert!(
+            manager
+                .backend()
+                .wallpaper_of("dev-b")
+                .unwrap()
+                .ends_with("-3.jpg")
         );
 
         let _ = std::fs::remove_dir_all(&dir);

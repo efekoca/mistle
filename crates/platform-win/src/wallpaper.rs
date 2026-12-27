@@ -587,6 +587,16 @@ struct Matches {
 }
 
 impl Matches {
+    fn missed_picture(&self, monitors: &[MonitorTarget], previous: &Previous) -> bool {
+        monitors.iter().enumerate().any(|(i, target)| {
+            previous.get(&target.key).is_some()
+                && !self
+                    .pairs
+                    .iter()
+                    .any(|&(ti, di)| ti == i && self.desktop[di].wallpaper.is_some())
+        })
+    }
+
     /// The records still to restore, and the keys already showing their latest one: Mistle put it
     /// back when it quit, or before its settings write failed.
     fn pending(&self, monitors: &[MonitorTarget], previous: &Previous) -> (Previous, Vec<String>) {
@@ -923,6 +933,7 @@ impl<B: Backend> Manager<B> {
         if !writes.is_empty() {
             self.fill(previous);
         }
+        self.retry_sync = m.missed_picture(monitors, previous);
         Ok(next_due)
     }
 
@@ -954,11 +965,7 @@ impl<B: Backend> Manager<B> {
 
         // Advance the healthy displays, but retry any known picture we could not read.
         let mut failure = m
-            .pairs
-            .iter()
-            .any(|&(ti, di)| {
-                m.desktop[di].wallpaper.is_none() && previous.get(&monitors[ti].key).is_some()
-            })
+            .missed_picture(monitors, previous)
             .then(|| "Could not read a scheduled wallpaper.".to_owned());
         let mut changed = false;
         for w in &writes {
@@ -1473,6 +1480,13 @@ mod tests {
         );
         assert!(tick.is_err(), "{tick:?}");
         mgr.backend().desktop.borrow_mut()[1].wallpaper = wide;
+        // A failed monitor lookup omits the same connected screen entirely.
+        let omitted = mgr.backend().desktop.borrow_mut().pop().unwrap();
+        assert!(
+            mgr.advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
+                .is_err()
+        );
+        mgr.backend().desktop.borrow_mut().push(omitted);
         let next = mgr
             .advance_due("aurora-fjord", &targets, hm(12, 1), &prev)
             .unwrap();
