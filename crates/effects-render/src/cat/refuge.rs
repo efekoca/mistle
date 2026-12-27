@@ -690,6 +690,10 @@ impl Cat {
     ) -> Option<Way> {
         let hanging = matches!(self.state, State::Leap | State::Climb);
         let jumping = self.state == State::Alight;
+        // Once the paws have left the edge, the jump starts where it was.
+        if jumping && self.drawing.uniforms.land_t > 0. {
+            return None;
+        }
         let here = f64::from(self.drawing.uniforms.anchor[0]);
         let Some(mut flight) = self.flight else {
             return Some(Way::Lost(here));

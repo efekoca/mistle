@@ -687,6 +687,14 @@ fn losing_the_edge_on_the_way_down_costs_no_jump() {
         for _ in 0..12 {
             s.step();
         }
+        let x = s.parts()[0][0];
+        s.windows[0].frame.x -= 600.;
+        s.step();
+        assert!(
+            (s.parts()[0][0] - x).abs() < 25.,
+            "{x} to {}",
+            s.parts()[0][0]
+        );
         s.windows.clear();
         while s.step() == State::Alight {}
         assert_eq!(s.g.cat.state, State::Stand);
