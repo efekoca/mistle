@@ -1009,14 +1009,18 @@ fn a_hand_can_take_it_off_the_edge_but_not_out_of_the_run() {
         assert_eq!(target(&s).is_some(), there, "{state:?}");
     }
     let target = target(&s).unwrap();
-    // The hosts only ask for the target while the pointer is this close.
     let space = s.g.cat.space();
-    let points = (0..1000).flat_map(|x| (0..600).map(move |y| [f64::from(x), f64::from(y)]));
-    assert!(
-        points
-            .filter(|&at| target.hit_rect(at).is_some())
-            .all(|at| space.contains(at))
-    );
+    let around = |from: f64, size: f64| (-60..size as i32 + 60).map(move |d| from + f64::from(d));
+    let fur: Vec<_> = around(space.x, space.width)
+        .flat_map(|x| around(space.y, space.height).map(move |y| [x, y]))
+        .filter(|&at| target.hit_rect(at).is_some())
+        .collect();
+    assert!(fur.len() > 500, "{} points on the fur", fur.len());
+    // The hosts only ask for the target while the pointer is near.
+    for at in fur {
+        s.g.snow.set_pointer(0., at);
+        assert!(s.g.cat.pointer_near(&s.g.snow), "{at:?}");
+    }
     let [head, ..] = testing::parts(&s.g.cat, &target);
     s.g.snow.set_pointer(0., head);
     assert!(s.g.cat.pointer_near(&s.g.snow));

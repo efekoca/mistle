@@ -138,22 +138,25 @@ mod tests {
     fn no_mode_makes_a_bulb_jump_or_flash() {
         for mode in MOVING {
             let mut last = levels(mode, 8_000_000.);
-            let mut flashes = [0; N];
+            let mut flashes = [const { Vec::new() }; N];
             for now in frames(60.).skip(1) {
                 let next = levels(mode, now);
                 for i in 0..N {
                     assert!((0. ..=1.).contains(&next[i]), "{mode:?} {i}: {}", next[i]);
                     let step = (next[i] - last[i]).abs();
                     assert!(step < 0.14, "{mode:?} {i} jumps by {step} at {now}");
-                    flashes[i] += u32::from(last[i] < 0.5 && next[i] >= 0.5);
+                    if last[i] < 0.5 && next[i] >= 0.5 {
+                        flashes[i].push(now);
+                    }
                 }
                 last = next;
             }
-            // Anything under three flashes a second is safe to look at.
-            assert!(
-                flashes.iter().all(|&f| (10..90).contains(&f)),
-                "{mode:?} {flashes:?}"
-            );
+            for (i, flashes) in flashes.iter().enumerate() {
+                assert!(flashes.len() >= 10, "{mode:?} {i} hardly moves");
+                // No second of any minute holds more than two.
+                let crowded = flashes.windows(3).find(|f| f[2] - f[0] < 1.);
+                assert_eq!(crowded, None, "{mode:?} {i}");
+            }
         }
     }
 
