@@ -11,7 +11,7 @@ use dispatch2::DispatchQueue;
 use effects_core::Settings;
 use effects_core::ipc::Snowballs;
 use effects_core::objects::SnowballScope;
-use effects_core::panel::{Action, Context, Event, Panel, Status};
+use effects_core::panel::{Action, Context, Panel, Status};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -243,29 +243,17 @@ fn perform(action: Action) {
                 confirm_removal(mtm, key);
             }
         }
-        _ => run(mtm, action),
+        _ => run(action),
     }
 }
 
 /// Sends the command of an action, or says why it can't be done.
-pub(crate) fn run(mtm: MainThreadMarker, action: Action) {
+pub(crate) fn run(action: Action) {
     let Some(command) = action.command(&control::settings()) else {
         return;
     };
-    let Err(reason) = control::apply(command, None) else {
-        return;
-    };
-    match action {
-        Action::Make => hit::placement_failed(&reason),
-        Action::UndoRemove => {
-            let alert = NSAlert::new(mtm);
-            alert.setMessageText(ns_string!("No Snowballs Were Restored"));
-            alert.setInformativeText(&NSString::from_str(&reason));
-            crate::run_alert(&alert);
-        }
-        Action::Plow => event_failed(Event::Plow, &reason),
-        Action::Invite => event_failed(Event::Hesper, &reason),
-        _ => {}
+    if let Err(reason) = control::apply(command, None) {
+        refused(action, &reason);
     }
 }
 
@@ -294,13 +282,13 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     (status, target.into_super().into())
 }
 
-pub(crate) fn event_failed(request: crate::render::Event, reason: &str) {
-    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
-    alert.setMessageText(if request == crate::render::Event::Hesper {
-        ns_string!("Can’t Invite Hesper")
-    } else {
-        ns_string!("Can’t Run the Snowplow")
-    });
+/// Says why `action` did nothing.
+pub(crate) fn refused(action: Action, reason: &str) {
+    let Some(title) = action.refusal() else {
+        return;
+    };
+    let alert = NSAlert::new(MainThreadMarker::new().expect("main thread"));
+    alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(reason));
     crate::run_alert(&alert);
 }
@@ -358,10 +346,7 @@ fn confirm_removal(mtm: MainThreadMarker, key: &str) {
         return;
     };
     if let Err(reason) = hit::clear(scope, Some(expected)) {
-        let alert = NSAlert::new(mtm);
-        alert.setMessageText(ns_string!("No Snowballs Were Removed"));
-        alert.setInformativeText(&NSString::from_str(&reason));
-        crate::run_alert(&alert);
+        refused(Action::Remove, &reason);
     }
 }
 

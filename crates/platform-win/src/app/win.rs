@@ -1917,6 +1917,7 @@ fn drain_ipc() {
 }
 
 fn drain_render_events() {
+    let mut refusal = None;
     let outcome = APP.with(|cell| {
         let Ok(mut slot) = cell.try_borrow_mut() else {
             return BorrowApp::Busy;
@@ -1991,7 +1992,7 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None => eprintln!("Snowball action failed: {reason}"),
+                    None => refusal = Some((Action::Make, reason)),
                 },
                 RenderEvent::EventStatusChanged { event, covered } => {
                     app.current_event = event;
@@ -2014,7 +2015,8 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None => eprintln!("Event {request:?} failed: {reason}"),
+                    None if request == Event::Hesper => refusal = Some((Action::Invite, reason)),
+                    None => refusal = Some((Action::Plow, reason)),
                 },
                 RenderEvent::HesperStarted => {
                     app.desktop.hesper_started(
@@ -2042,6 +2044,9 @@ fn drain_render_events() {
         }
         BorrowApp::Busy => defer(|d| d.render_events = true),
         BorrowApp::Absent => {}
+    }
+    if let Some((action, reason)) = refusal {
+        refused(action, reason);
     }
 }
 
@@ -2387,7 +2392,7 @@ fn handle_action(action: Action) {
         let anchor = tray_anchor_or_cursor();
         match try_with_app(|app| app.make_snowball_from_tray(anchor)) {
             BorrowApp::Ran(Ok(())) | BorrowApp::Absent => {}
-            BorrowApp::Ran(Err(err)) => eprintln!("Ignoring action {action:?}: {err}"),
+            BorrowApp::Ran(Err(err)) => refused(action, &err),
             BorrowApp::Busy => eprintln!("Skipping action {action:?}: UI state busy"),
         }
         return;
@@ -2426,7 +2431,7 @@ fn handle_action(action: Action) {
                     None => SnowballScope::All,
                 };
                 if let Err(err) = desktop.clear(scope, Some(counts)) {
-                    eprintln!("Could not remove snowballs: {err}");
+                    refused(action, &err);
                 }
                 let _ = try_with_app(|_| ());
             }
@@ -2442,7 +2447,15 @@ fn handle_action(action: Action) {
         }
     };
     if let Err(err) = apply_command_external(&command, break_clock(), None, None) {
-        eprintln!("Ignoring action {action:?}: {err}");
+        refused(action, &err);
+    }
+}
+
+/// Says why `action` from the menu did nothing.
+fn refused(action: Action, reason: &str) {
+    eprintln!("Ignoring action {action:?}: {reason}");
+    if let Some(title) = action.refusal() {
+        with_tls(&TRAY, |tray| tray.notify(title, reason));
     }
 }
 

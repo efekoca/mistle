@@ -13,6 +13,7 @@ use dispatch2::DispatchQueue;
 
 use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, PlacementError};
+use effects_core::panel::Action;
 pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
@@ -1016,7 +1017,7 @@ fn snowball_action(
                 if from.is_some() {
                     crate::control::send_error(from, reason);
                 } else {
-                    crate::hit::placement_failed(reason);
+                    crate::menu::refused(Action::Make, reason);
                 }
             }),
         }

@@ -17,11 +17,11 @@ use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityImageRole, NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView,
+    NSAccessibility, NSAccessibilityImageRole, NSColor, NSEvent, NSPanel, NSScreen, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGEvent, CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::{NSString, ns_string};
+use objc2_foundation::NSString;
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
@@ -269,13 +269,6 @@ pub(crate) fn snowball_screen(
         .iter()
         .map(|s| (crate::screen_key(&s), screen_frame(s.frame())));
     effects_core::objects::snowball_screen(screen, off, [at.x, -at.y], frames)
-}
-
-pub(crate) fn placement_failed(reason: &str) {
-    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
-    alert.setMessageText(ns_string!("Can’t Make a Snowball"));
-    alert.setInformativeText(&NSString::from_str(reason));
-    crate::run_alert(&alert);
 }
 
 /// `frame` with y turned down. A pointer at the top edge of a screen has the y where AppKit's frame

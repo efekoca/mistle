@@ -19,7 +19,7 @@ use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
 use effects_core::objects::{SnowballScope, SnowballState};
-use effects_core::panel::{State as PanelState, Status};
+use effects_core::panel::{Action, State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::weather::{Automatic, Chosen, Weather};
@@ -967,7 +967,11 @@ pub(crate) fn event_failed(from: Option<Client>, request: DesktopEvent, reason: 
     if from.is_some() {
         send_error(from, reason);
     } else {
-        crate::menu::event_failed(request, reason);
+        let asked = match request {
+            DesktopEvent::Hesper => Action::Invite,
+            _ => Action::Plow,
+        };
+        crate::menu::refused(asked, reason);
     }
 }
 

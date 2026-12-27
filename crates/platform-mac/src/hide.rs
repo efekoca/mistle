@@ -338,7 +338,7 @@ fn choose(action: Action) {
             }
         });
     }
-    menu::run(main_thread(), action);
+    menu::run(action);
     focus();
 }
 
