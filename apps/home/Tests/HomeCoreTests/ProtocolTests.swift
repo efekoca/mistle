@@ -135,6 +135,17 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(SnowballUndo(state)?.canRestore, false)
     }
 
+    func testARecipeOnTrialIsAPreview() throws {
+        let line = try XCTUnwrap(Self.examples.first { try json($0)["recipe_trial"] != nil })
+        let state = try Wire.decoder().decode(AgentState.self, from: line)
+        XCTAssertTrue(state.previewing)
+        let recipe = try XCTUnwrap(state.recipeTrial).recipe
+        XCTAssertEqual(recipe.scene, "lantern-bridge")
+        XCTAssertEqual(recipe.tree.ornaments.first, 12)
+        XCTAssertEqual(recipe.snowmanStyle, .beanie)
+        XCTAssertFalse(recipe.windResting)
+    }
+
     func testTheExampleStateIsThisVersion() throws {
         let line = try stateExample()
         guard case .state(let state) = try Wire.decoder().decode(Message.self, from: line) else {
@@ -155,11 +166,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.launchAtLoginRequiresApproval, true)
         XCTAssertEqual(state.windHeld, false)
         XCTAssertEqual(state.recipe, "MIST-5J42-FP43-GRN1-22HN")
-        let trial = try XCTUnwrap(state.recipeTrial)
-        XCTAssertEqual(trial.recipe.scene, "lantern-bridge")
-        XCTAssertEqual(trial.recipe.tree.ornaments.first, 12)
-        XCTAssertEqual(trial.recipe.snowmanStyle, .beanie)
-        XCTAssertFalse(trial.recipe.windResting)
+        XCTAssertNil(state.recipeTrial)
         XCTAssertEqual(state.snowman, [18.5, 12.25, 8.0])
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]

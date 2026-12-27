@@ -19,7 +19,9 @@ pub const VERSION: u32 = 3;
 /// The longest line either side accepts, newline included.
 pub const MAX_LINE: usize = 64 * 1024;
 
-/// Home to the agent. Each sets a value rather than toggling one, so sending one twice is harmless.
+/// Home to the agent. A setting is given its value rather than toggled, so sending it twice is
+/// harmless. Actions on the desktop and breaks happen again each time: never resend one because its
+/// answer was lost.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -820,8 +822,6 @@ mod tests {
             Some(crate::effects_break::MAX_MINUTES)
         );
         assert_eq!(state.break_until_ms, None);
-        let trial = state.recipe_trial.unwrap();
-        assert_eq!(Recipe::decode(&trial.code), Ok(trial.recipe));
         let own = Recipe::of(&Settings::default());
         assert_eq!(state.recipe, Some(own.code()));
         assert_eq!(state.tree, Some(Tree::default()));
@@ -860,6 +860,23 @@ mod tests {
         assert_eq!(state.winds, names(&WINDS));
         assert_eq!(state.frame_rates, FRAME_RATES);
         assert_eq!(state.fps, crate::DEFAULT_FPS);
+    }
+
+    #[test]
+    fn an_example_recipe_is_only_on_trial_during_a_preview() {
+        let states = examples().filter(|(_, v)| v["type"] == "state");
+        let mut trials = 0;
+        for (line, _) in states {
+            let Message::State(state) = serde_json::from_str(line).unwrap() else {
+                unreachable!()
+            };
+            if let Some(trial) = state.recipe_trial {
+                assert!(state.previewing && !state.paused, "{line}");
+                assert_eq!(Recipe::decode(&trial.code), Ok(trial.recipe));
+                trials += 1;
+            }
+        }
+        assert_eq!(trials, 1);
     }
 
     #[test]
