@@ -32,7 +32,7 @@ struct Change {
 
 impl Change {
     /// Whether `now` is still what it found. A picture of ours can stand for another photo in the
-    /// next Space.
+    /// next Space. The colour behind the user's own photo is no mark and can read slightly different.
     fn found(&self, now: &Shown) -> bool {
         now.url == self.from && (!self.was_ours || now.mark == self.mark)
     }
@@ -158,10 +158,8 @@ impl Plan {
         let mut applied = 0;
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
-                // A Space switch can invalidate the snapshot between display writes. The same photo
-                // can be up there too, but hardly with the same colour behind it.
-                let unchanged = |now: Shown| now.url == change.from && now.mark == change.mark;
-                if !current(change.display).is_some_and(unchanged) {
+                // A Space switch can invalidate the snapshot between display writes.
+                if !current(change.display).is_some_and(|now| change.found(&now)) {
                     return Err(CHANGED.into());
                 }
                 let original = on.then_some(change.original.as_str());
@@ -249,7 +247,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
-    fn a_space_with_the_same_photo_is_told_by_the_colour_behind_it() {
+    fn winter_goes_up_whatever_the_colour_behind_the_photo_reads() {
         let photo = "file:///lake.jpg";
         let here = Display {
             mark: Some(11),
@@ -259,25 +257,21 @@ mod tests {
             wallpaper: true,
             ..Default::default()
         };
-        for (mark, sets) in [(11, 1), (22, 0)] {
-            let plan = Plan::prepare(next.clone(), false, std::slice::from_ref(&here), |_| true);
-            let written = Cell::new(0);
-            let result = plan.unwrap().execute(
-                &Settings::default(),
-                |_| {
-                    Some(Shown {
-                        url: photo.into(),
-                        mark: Some(mark),
-                    })
-                },
-                |_| Ok(()),
-                |_, _, _| {
-                    written.set(written.get() + 1);
-                    Ok(())
-                },
-            );
-            assert_eq!((result.is_ok(), written.get()), (sets == 1, sets));
-        }
+        let plan = Plan::prepare(next, false, &[here], |_| true).unwrap();
+        let now = |_| {
+            Some(Shown {
+                url: photo.into(),
+                mark: Some(22),
+            })
+        };
+        let set = Cell::new(false);
+        let put_up = |_, _: &str, _: Option<&str>| {
+            set.set(true);
+            Ok(())
+        };
+        plan.execute(&Settings::default(), now, |_| Ok(()), put_up)
+            .unwrap();
+        assert!(set.get());
     }
 
     fn screen(key: &str, url: &str) -> Display {
