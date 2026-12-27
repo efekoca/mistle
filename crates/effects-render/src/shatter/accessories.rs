@@ -8,13 +8,13 @@ enum AccessoryKind {
     Hat,
 }
 
-fn crosses(a: [f64; 2], b: [f64; 2], low: [f64; 2], high: [f64; 2]) -> bool {
+fn crossing(a: [f64; 2], b: [f64; 2], low: [f64; 2], high: [f64; 2]) -> Option<[f64; 2]> {
     let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
     for i in 0..2 {
         let delta = b[i] - a[i];
         if delta == 0. {
             if !(low[i]..=high[i]).contains(&a[i]) {
-                return false;
+                return None;
             }
             continue;
         }
@@ -23,7 +23,8 @@ fn crosses(a: [f64; 2], b: [f64; 2], low: [f64; 2], high: [f64; 2]) -> bool {
         enter = enter.max(start.min(end));
         leave = leave.min(start.max(end));
     }
-    enter <= leave
+    let mid = (enter + leave) / 2.;
+    (enter <= leave).then(|| std::array::from_fn(|i| a[i] + mid * (b[i] - a[i])))
 }
 
 pub(super) fn dismiss_touched_accessories(
@@ -59,7 +60,10 @@ pub(super) fn dismiss_touched_accessories(
             let lift = crate::max_height(slot) + params.heap[slot / 4][slot % 4];
             let low = [acc.x - half_w, acc.y - half_h - f64::from(lift)];
             let high = [acc.x + half_w, acc.y + half_h];
-            if crosses(a, b, low, high) {
+            if let Some([x, y]) = crossing(a, b, low, high)
+                && (acc.foreground
+                    || !occluded_surface_point(x, y, params.surface[slot].order, params))
+            {
                 return false;
             }
         }

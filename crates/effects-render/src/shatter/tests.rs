@@ -595,8 +595,7 @@ fn turning_off_snowfall_stops_burying_the_outfit() {
     assert_eq!(snow.shatter_frame().accessories, Some(&before));
 }
 
-#[test]
-fn an_outfit_landing_after_snowfall_stops_stays_dry() {
+fn dry_outfit(layer: ObjectLayer) -> Snow {
     let mut snow = Snow::new(800., 500., DENSITIES[1].1, 30.);
     snow.set_snowman_style(SnowmanStyle::TopHat);
     let dry = effects_core::weather::Chosen {
@@ -623,10 +622,39 @@ fn an_outfit_landing_after_snowfall_stops_stays_dry() {
     desk.release(0.5);
     for i in 1..=90 {
         let now = 0.5 + f64::from(i) / 30.;
-        snow.step_objects(&mut desk, ObjectLayer::Moving, &[], now, None);
+        snow.step_objects(&mut desk, layer, &[], now, None);
         snow.step(&[], &[]);
     }
     assert_eq!(snow.shatter_settled_accessory_count(), 8);
+    snow
+}
+
+#[test]
+fn the_pointer_cannot_sweep_an_outfit_through_a_window() {
+    let window = Window {
+        id: 77,
+        frame: Rect::new(0., 0., 800., 500.),
+        seen: 0.,
+    };
+    for layer in [ObjectLayer::Behind, ObjectLayer::Front] {
+        let mut snow = dry_outfit(layer);
+        snow.set_pointer(10., [100., 490.]);
+        snow.step(&[window], &[]);
+        snow.set_pointer(10.05, [700., 490.]);
+        snow.step(&[window], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count() == 8,
+            layer == ObjectLayer::Behind
+        );
+        snow.set_pointer(10.1, [100., 490.]);
+        snow.step(&[], &[]);
+        assert!(snow.shatter_accessory_count() < 8);
+    }
+}
+
+#[test]
+fn an_outfit_landing_after_snowfall_stops_stays_dry() {
+    let snow = dry_outfit(ObjectLayer::Moving);
     for item in &snow.shatter_frame().accessories.unwrap().items[..8] {
         assert_eq!(item.pose[3], 1.);
     }
