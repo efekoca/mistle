@@ -354,7 +354,7 @@ struct ScreensSection: View {
     var body: some View {
         Card(spacing: 0) {
             Heading("Screens").padding(.bottom, 4)
-            ForEach(state.screens) { screen in
+            ForEach(state.namedScreens) { screen in
                 Toggle(isOn: Binding(get: { screen.on }, set: { send(.setScreen(key: screen.key, on: $0)) })) {
                     HStack(spacing: 12) {
                         HomeIcon(screen.name.hasPrefix("Built-in") ? "retina" : "studio", 40, 32, template: false)

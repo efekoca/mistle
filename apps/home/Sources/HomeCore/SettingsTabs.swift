@@ -293,20 +293,10 @@ struct SnowballControls: Equatable {
         }
     }
 
-    private static func choices(_ screens: [Screen]) -> [Screen] {
-        screens.filter(\.on).map { display in
-            // Number twins by key so changing the main display doesn't swap their names.
-            let earlier = screens.count { $0.name == display.name && $0.key < display.key }
-            var named = display
-            if earlier > 0 { named.name += " (\(earlier + 1))" }
-            return named
-        }
-    }
-
     init?(_ state: AgentState, selected: String? = nil) {
         let scoped = state.hasScreenCounts
         guard scoped || state.snowballs != nil else { return nil }
-        screens = scoped ? Self.choices(state.screens) : []
+        screens = scoped ? state.namedScreens.filter(\.on) : []
         screen = screens.first { $0.key == selected } ?? screens.first
         let counts = scoped ? screen?.snowballs : state.snowballs
         let reason: String?

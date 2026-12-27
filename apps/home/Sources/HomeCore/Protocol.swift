@@ -605,6 +605,18 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension AgentState {
+    /// Numbers twins by key so changing the main display doesn't swap their names.
+    var namedScreens: [Screen] {
+        screens.map { display in
+            let earlier = screens.count { $0.name == display.name && $0.key < display.key }
+            var named = display
+            if earlier > 0 { named.name += " (\(earlier + 1))" }
+            return named
+        }
+    }
+}
+
 struct IncompatibleVersion: Error {
     let version: Int
 }

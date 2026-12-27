@@ -65,7 +65,7 @@ final class RemovalFlow: Identifiable {
     func receive(_ state: AgentState) {
         if let keys = state.wallpaperRestoreKeys {
             pending = keys.map { key in
-                if let screen = state.screens.first(where: { $0.key == key }) {
+                if let screen = state.namedScreens.first(where: { $0.key == key }) {
                     return "\(screen.name): check the Space where you used Mistle."
                 }
                 return "Disconnected display (\(key)): reconnect it to retry."
