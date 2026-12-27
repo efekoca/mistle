@@ -166,7 +166,8 @@ function Get-ValidatedWallpapers {
             throw "Failed to parse wallpaper schedule '$($jsonFile.FullName)': $_"
         }
 
-        if (-not ($schedule -is [pscustomobject]) -or ($null -eq $schedule.PSObject.Properties['frames']) -or ($null -eq $schedule.frames)) {
+        # Mistle reads these types strictly, while PowerShell would convert them on the way.
+        if (-not ($schedule -is [pscustomobject]) -or ($null -eq $schedule.PSObject.Properties['frames']) -or -not ($schedule.frames -is [array])) {
             throw "Wallpaper schedule '$($jsonFile.FullName)' is missing a 'frames' array."
         }
         if (($null -ne $schedule.PSObject.Properties['scene']) -and ($null -ne $schedule.scene)) {
@@ -174,14 +175,14 @@ function Get-ValidatedWallpapers {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' declares scene '$($schedule.scene)' instead of '$scene'."
             }
         }
-        if (($null -ne $schedule.PSObject.Properties['width']) -and ($null -ne $schedule.width) -and ([int]$schedule.width -le 0)) {
-            throw "Wallpaper schedule '$($jsonFile.FullName)' has non-positive width."
-        }
-        if (($null -ne $schedule.PSObject.Properties['height']) -and ($null -ne $schedule.height) -and ([int]$schedule.height -le 0)) {
-            throw "Wallpaper schedule '$($jsonFile.FullName)' has non-positive height."
+        foreach ($side in 'width', 'height') {
+            $size = if ($null -ne $schedule.PSObject.Properties[$side]) { $schedule.$side } else { $null }
+            if (($null -ne $size) -and (-not ($size -is [int] -or $size -is [long]) -or ($size -le 0) -or ($size -gt 4294967295))) {
+                throw "Wallpaper schedule '$($jsonFile.FullName)' has a $side that is not a positive whole number."
+            }
         }
 
-        $frames = @($schedule.frames)
+        $frames = $schedule.frames
         if ($frames.Count -eq 0) {
             throw "Wallpaper schedule '$($jsonFile.FullName)' contains no frames."
         }
@@ -532,7 +533,7 @@ try {
         $arch = $t.Arch
 
         Write-Output "[...] Building agent and home-win ($rustTarget)..."
-        Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)
+        Invoke-Checked "cargo" @("build", "--locked", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)
 
         $releaseDir = Join-Path (Join-Path $targetDir $rustTarget) "release"
         $agentExePath = Join-Path $releaseDir "agent.exe"

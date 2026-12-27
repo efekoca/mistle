@@ -16,7 +16,8 @@ cp -R "$repo/assets/art/ui/"{icons,png} "$tmp/assets/art/ui/"
 cp "$repo/assets/art/"{tokens.json,Tree.png,Gifts.png,Snowman.png,flakes.svg,flakes.json} "$tmp/assets/art/"
 cp "$repo/LICENSE" "$repo/THIRD-PARTY-NOTICES.txt" "$tmp/"
 cp "$repo/assets/LICENSE.md" "$tmp/assets/"
-echo '{"frames":[{"file":"day.jpg","from":"06:00"}]}' > "$tmp/target/windows-wallpapers/fjord-1x1.json"
+schedule() { echo "$1" > "$tmp/target/windows-wallpapers/fjord-1x1.json"; }
+schedule '{"width":1,"frames":[{"file":"day.jpg","from":"06:00"}]}'
 echo jpg > "$tmp/target/windows-wallpapers/day.jpg"
 
 stub() { printf '#!/bin/bash\nset -e\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }
@@ -45,6 +46,14 @@ for argument in -NoWallpapers -SelfSign "-Version 2.0.0.0" "-TargetArch x64" "-I
 done
 version 0.1.0
 refuses "refuses versions below 1.0.0" -Store
+
+# PowerShell reads both of these, but Mistle doesn't.
+good=$(cat "$tmp/target/windows-wallpapers/fjord-1x1.json")
+schedule '{"frames":{"file":"day.jpg","from":"06:00"}}'
+refuses "missing a 'frames' array"
+schedule '{"width":"1","frames":[{"file":"day.jpg","from":"06:00"}]}'
+refuses "width that is not a positive whole number"
+schedule "$good"
 
 version 1.2.3
 for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do

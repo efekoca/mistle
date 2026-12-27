@@ -51,16 +51,16 @@ jobs:
       - name: Test (x64)
         if: matrix.arch == 'x64'
         shell: pwsh
-        run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output
+        run: cargo test --locked -p effects-core -p effects-render -p agent -p home-win && cargo test --locked -p platform-win -- --show-output
       - name: Build binaries (x64)
         if: matrix.arch == 'x64'
-        run: cargo build -p agent -p home-win
+        run: cargo build --locked -p agent -p home-win
       - name: Lint (x64)
         if: matrix.arch == 'x64'
-        run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings
+        run: cargo clippy --locked -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings
       - name: Build (ARM64)
         if: matrix.arch == 'ARM64'
-        run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc
+        run: cargo build --locked -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc
 
   export-wallpapers:
     if: ${{ inputs.package }}

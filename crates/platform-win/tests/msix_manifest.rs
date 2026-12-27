@@ -425,7 +425,7 @@ fn package_script_builds_and_stages_home_assets_after_makepri() {
 
     assert!(
         ps1.contains(
-            r#"Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)"#
+            r#"Invoke-Checked "cargo" @("build", "--locked", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)"#
         ),
         "expected release build of both agent and home-win per target"
     );
@@ -669,16 +669,16 @@ fn windows_workflow_tests_builds_lints_and_cross_builds_home_win() {
     assert!(windows.contains("timeout-minutes: 45"));
     assert!(windows.contains("arch: [x64, ARM64]"));
     assert!(windows.contains(
-        "      - name: Test (x64)\n        if: matrix.arch == 'x64'\n        shell: pwsh\n        run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output\n"
+        "      - name: Test (x64)\n        if: matrix.arch == 'x64'\n        shell: pwsh\n        run: cargo test --locked -p effects-core -p effects-render -p agent -p home-win && cargo test --locked -p platform-win -- --show-output\n"
     ));
     assert!(windows.contains(
-        "      - name: Build binaries (x64)\n        if: matrix.arch == 'x64'\n        run: cargo build -p agent -p home-win\n"
+        "      - name: Build binaries (x64)\n        if: matrix.arch == 'x64'\n        run: cargo build --locked -p agent -p home-win\n"
     ));
     assert!(windows.contains(
-        "      - name: Lint (x64)\n        if: matrix.arch == 'x64'\n        run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings\n"
+        "      - name: Lint (x64)\n        if: matrix.arch == 'x64'\n        run: cargo clippy --locked -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings\n"
     ));
     assert!(windows.contains(
-        "      - name: Build (ARM64)\n        if: matrix.arch == 'ARM64'\n        run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc\n"
+        "      - name: Build (ARM64)\n        if: matrix.arch == 'ARM64'\n        run: cargo build --locked -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc\n"
     ));
 }
 
