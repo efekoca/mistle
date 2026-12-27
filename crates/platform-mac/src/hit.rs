@@ -396,8 +396,8 @@ struct Hit {
     panel: Retained<NSPanel>,
     view: Retained<HitView>,
     target: Option<Target>,
-    /// Set from a press on an object until the button comes up.
-    pressed: bool,
+    /// Start of the press, so a delayed button check belongs to just that press.
+    pressed: Option<f64>,
 }
 
 thread_local! {
@@ -419,7 +419,7 @@ pub(crate) fn install(mtm: MainThreadMarker) {
             panel,
             view,
             target: None,
-            pressed: false,
+            pressed: None,
         })
     });
 }
@@ -441,7 +441,7 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
-        if hit.pressed {
+        if hit.pressed.is_some() {
             return;
         }
         match area {
@@ -490,7 +490,7 @@ pub(crate) fn hide_cozy_box() {
     if DESKTOP.lock().unwrap().desks.hide_cozy_box() {
         HIT.with_borrow_mut(|slot| {
             if let Some(hit) = slot {
-                hit.pressed = false;
+                hit.pressed = None;
                 hide(hit);
             }
         });
@@ -508,7 +508,7 @@ pub(crate) fn cancel_cat(key: Option<&str>) {
             .as_ref()
             .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k))
         {
-            hit.pressed = false;
+            hit.pressed = None;
             hide(hit);
         }
     });
@@ -523,7 +523,7 @@ pub(crate) fn stopped(key: &str) {
         let Some(target) = hit.target.as_ref().filter(|t| t.key.as_ref() == key) else {
             return;
         };
-        if hit.pressed {
+        if hit.pressed.is_some() {
             desk(
                 key,
                 [target.screen.width, target.screen.height],
@@ -531,7 +531,7 @@ pub(crate) fn stopped(key: &str) {
                     d.cancel_drag(CACurrentMediaTime());
                 },
             );
-            hit.pressed = false;
+            hit.pressed = None;
         }
         hide(hit);
     });
@@ -580,17 +580,21 @@ enum Phase {
 
 /// Only a release ends a drag, and the system can lose one. Then nothing could be picked up again
 /// on any screen, so look at the button itself: twice, as a release may just be late.
-fn watch_button(was_up: bool) {
+fn watch_button(start: f64, was_up: bool) {
     let when = DispatchTime::try_from(Duration::from_millis(500)).expect("short delay");
     let _ = DispatchQueue::main().after(when, move || {
-        if !HIT.with(|h| h.borrow().as_ref().is_some_and(|hit| hit.pressed)) {
+        if !HIT.with(|h| {
+            h.borrow()
+                .as_ref()
+                .is_some_and(|hit| hit.pressed == Some(start))
+        }) {
             return;
         }
         let up = NSEvent::pressedMouseButtons() & 1 == 0;
         if up && was_up {
             pointer(Phase::Lost);
         } else {
-            watch_button(up);
+            watch_button(start, up);
         }
     });
 }
@@ -615,21 +619,21 @@ fn pointer(phase: Phase) {
             [s.width, s.height],
             |d, _, layer, _| match phase {
                 Phase::Down => {
-                    hit.pressed = target.press(d, local, layer, now);
-                    check_undo = hit.pressed && d.holding_ball();
+                    hit.pressed = target.press(d, local, layer, now).then_some(now);
+                    check_undo = hit.pressed.is_some() && d.holding_ball();
                 }
-                Phase::Drag if hit.pressed => {
+                Phase::Drag if hit.pressed.is_some() => {
                     check_undo = d.holding_ball() && !d.moved_balls();
                     d.drag(local, now);
                 }
-                Phase::Up | Phase::Lost if hit.pressed => {
+                Phase::Up | Phase::Lost if hit.pressed.is_some() => {
                     toy = d.moved_balls();
                     // After a lost release the pointer may be anywhere.
                     if d.holding_cat() && matches!(phase, Phase::Up) {
                         d.drag(local, now);
                     }
                     d.release(now);
-                    hit.pressed = false;
+                    hit.pressed = None;
                 }
                 _ => {}
             },
@@ -640,10 +644,10 @@ fn pointer(phase: Phase) {
         if toy {
             crate::render::hesper::toy(&target.key);
         }
-        if !hit.pressed {
+        if hit.pressed.is_none() {
             hide(hit);
         } else if matches!(phase, Phase::Down) {
-            watch_button(false);
+            watch_button(now, false);
         }
     });
 }
