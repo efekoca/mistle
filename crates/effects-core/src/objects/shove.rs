@@ -187,7 +187,7 @@ impl Desk {
     }
 
     /// A Dock that grows from `was` to `d` pushes along what stands beside it.
-    pub(super) fn yield_to(&mut self, d: Rect, was: Option<Rect>) {
+    pub(super) fn yield_to(&mut self, d: Rect, was: Option<Rect>, windows: &[Window]) {
         let sides = |r: Rect| [(r.x, -1.), (r.x + r.width, 1.)];
         for (k, (side, sign)) in sides(d).into_iter().enumerate() {
             let before = was.map_or(side, |r| sides(r)[k].0);
@@ -195,23 +195,33 @@ impl Desk {
                 .filter(|&i| {
                     let o = &self.objects[i];
                     let b = o.bottom();
-                    let out = |side: f64| (b.x - side) * sign;
+                    let outside = |side: f64| (b.x < side) == (sign < 0.);
                     (b.y + b.r - self.floor).abs() < STUCK
                         && !self.holding_balls(o.id)
-                        && out(side).max(out(before)) > 0.
+                        && (outside(side) || outside(before))
                 })
                 .collect();
             row.sort_by(|&a, &b| {
                 let x = |i: usize| self.objects[i].bottom().x * sign;
                 x(a).total_cmp(&x(b))
             });
+            let gap = if sign < 0. { side } else { self.width - side };
             let mut last: Option<Ball> = None;
             for i in row {
                 let o = &self.objects[i];
                 let (b, wide) = (o.bottom(), o.widest());
-                let x = last.map_or(side + sign * wide, |last| last.x + sign * touch(last, b));
-                if (b.x - x) * sign >= 0. || !(wide..=self.width - wide).contains(&x) {
+                let out = if gap >= SQUEEZE * wide {
+                    wide.min(gap - wide)
+                } else {
+                    wide
+                };
+                let x = last.map_or(side + sign * out, |last| last.x + sign * touch(last, b));
+                if (b.x - x) * sign >= 0. {
                     break;
+                }
+                if !(wide..=self.width - wide).contains(&x) {
+                    self.reposition(i, windows, true);
+                    continue;
                 }
                 let o = &mut self.objects[i];
                 o.balls[0].x = x;

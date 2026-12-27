@@ -889,7 +889,7 @@ impl Desk {
         }
         if std::mem::take(&mut self.check_support) {
             if let Some(d) = shelf(dock, self.floor) {
-                self.yield_to(d, shelf(was, self.floor));
+                self.yield_to(d, shelf(was, self.floor), windows);
             }
             // Neighbours make room for what a narrower screen moved, and get their place back too.
             let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);

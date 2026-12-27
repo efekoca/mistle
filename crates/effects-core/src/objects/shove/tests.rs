@@ -207,6 +207,26 @@ fn a_ball_too_wide_for_the_gap_settles_on_the_dock() {
 }
 
 #[test]
+fn a_growing_dock_cannot_push_two_balls_into_the_same_spot() {
+    for end in [950., 970.] {
+        let mut d = desk(&[(920., &[20.]), (960., &[20.])]);
+        for right in [900., end] {
+            d.step_on_desktop(DT, Some(Rect::new(200., 430., right - 200., 70.)), &[]);
+        }
+        let mut balls = d.balls();
+        let (a, b) = (balls.next().unwrap(), balls.next().unwrap());
+        assert!((a.x - b.x).abs() >= 40., "{} {}", a.x, b.x);
+    }
+    let mut d = desk(&[(800., &[20.])]);
+    d.step_on_desktop(DT, Some(Rect::new(200., 430., 600., 70.)), &[]);
+    assert_eq!(d.balls().next().unwrap().x, 820.);
+
+    let mut d = desk(&[(965., &[20.])]);
+    d.step_on_desktop(DT, Some(Rect::new(200., 430., 765., 70.)), &[]);
+    assert_eq!(d.balls().next().unwrap().x, 980.);
+}
+
+#[test]
 fn a_held_ball_stays_out_of_the_dock() {
     let dock = Some(Rect::new(200., 430., 600., 70.));
     let mut desk = desk(&[(100., &[20.])]);
