@@ -231,6 +231,19 @@ mod tests {
     }
 
     #[test]
+    fn undo_makes_room_for_a_dock_that_arrived_while_the_ball_was_gone() {
+        let mut desks = desks();
+        desks.clear(SnowballScope::All);
+        let dock = Some(Rect::new(505., 420., 240., 80.));
+        desks.desk("A", SIZE, |d| d.step_on_desktop(0., dock, &[]));
+        undo(&mut desks, "A");
+        desks.desk("A", SIZE, |d| {
+            d.step_on_desktop(1. / 30., dock, &[]);
+            assert_eq!(d.balls().find(|b| b.r == 12.).unwrap().x, 493.);
+        });
+    }
+
+    #[test]
     fn undo_while_paused_does_not_leave_a_survivor_on_a_missing_dock() {
         let mut desks = desks();
         desks.desk("A", SIZE, |d| {

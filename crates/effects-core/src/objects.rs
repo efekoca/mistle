@@ -878,19 +878,19 @@ impl Desk {
         windows: &[Window],
         cat: Option<&mut CatBody>,
     ) {
-        if self.last_dock != dock {
+        let was = self.last_dock;
+        if was != dock {
             self.check_support = true;
             let tree = self.tree_base();
             let cozy_box = self.cozy_box_base();
-            let was = std::mem::replace(&mut self.last_dock, dock);
+            self.last_dock = dock;
             self.tree_after_dock(tree, was);
             self.box_after_dock(cozy_box);
-            let was = shelf(was, self.floor);
-            if let Some(d) = shelf(dock, self.floor) {
-                self.yield_to(d, was);
-            }
         }
         if std::mem::take(&mut self.check_support) {
+            if let Some(d) = shelf(dock, self.floor) {
+                self.yield_to(d, shelf(was, self.floor));
+            }
             // Neighbours make room for what a narrower screen moved, and get their place back too.
             let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);
             for i in 0..self.objects.len() {
