@@ -706,7 +706,7 @@ impl Cat {
         Rect::new(x - REACH, y - 52., 2. * REACH, 52.)
     }
 
-    /// Where she is drawn, tail and all.
+    /// Where she is drawn. The tip of a tail or a paw can reach a little further.
     pub(crate) fn drawn(&self) -> Option<Rect> {
         self.visible().map(|_| self.bounds())
     }

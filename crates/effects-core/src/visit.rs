@@ -383,7 +383,7 @@ pub enum Arrival {
     Surprise { preferred: bool },
 }
 
-/// Freeze the stop before the first step, even if the object later moves.
+/// Settles the stop before the first step. Only the cat is followed after that.
 pub struct Plan {
     lane: Lane,
     stop: f64,
