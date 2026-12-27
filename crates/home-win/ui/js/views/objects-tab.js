@@ -1290,20 +1290,7 @@ function renderTreeCard({
             focusId: "tree-reset-pos",
             title:
               "Reset the tree’s position on every display. Size and decorations stay the same.",
-            onClick: () => {
-              send({ type: "reset_tree_positions" });
-              if (uiState.treePositionResetTimer != null) {
-                clearTimeout(uiState.treePositionResetTimer);
-              }
-              uiState.treePositionReset = true;
-              announceStatus("Position reset.");
-              requestRender();
-              uiState.treePositionResetTimer = setTimeout(() => {
-                uiState.treePositionResetTimer = null;
-                uiState.treePositionReset = false;
-                requestRender();
-              }, 2500);
-            },
+            onClick: () => send({ type: "reset_tree_positions" }),
           })
         : null
     )

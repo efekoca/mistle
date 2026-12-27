@@ -163,13 +163,18 @@ test("choosing the selected preset can restart snowfall or take manual control",
   };
   choose("snow-density:Light", { snowfall: false });
   choose("snow-wind:Breeze", { wind_resting: true });
-  choose("snow-wind:Breeze", { wind_held: true });
+  choose("snow-wind:Breeze", { wind_resting: false, wind_held: true });
+  choose("snow-wind:Breeze", { wind_resting: false, wind_held: false, previewing: true });
+  choose("snow-wind:Breeze", { wind_resting: false, wind_held: false });
+  choose("snow-wind-mode", { wind_resting: true, wind_held: false, previewing: true });
   choose("snow-density:Light", { snowfall: true, previewing: true });
   choose("snow-density:Light", { snowfall: true, previewing: false });
   assert.deepEqual(commands, [
     { type: "set_density", name: "Light" },
     { type: "set_wind", name: "Breeze" },
     { type: "set_wind", name: "Breeze" },
+    { type: "set_wind", name: "Breeze" },
+    { type: "hold_wind" },
     { type: "set_density", name: "Light" },
   ]);
 });
@@ -281,6 +286,47 @@ test("minimizing Home ends the tour flurry once and restoring does not restart i
   tick();
   assert.deepEqual(sent.slice(before).map((msg) => msg.command.type), ["preview", "end_preview"]);
   assert.equal(button("tour-try-flurry").attributes["aria-pressed"], "false");
+});
+
+test("a reset tree is confirmed only once the agent has saved it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const shown = { objects_error: null, applied: null };
+  state(shown);
+  button("tab:objects").listeners.click();
+  tick();
+  button("tree-reset-pos").listeners.click();
+  tick();
+  assert.ok(!app.textContent.includes("Position reset."));
+  host({ type: "agent_message", message: { type: "error", message: "Couldn’t save desktop positions." } });
+  tick();
+  assert.ok(!app.textContent.includes("Position reset."));
+  state({ ...shown, applied: { type: "reset_tree_positions" } });
+  tick();
+  assert.ok(app.textContent.includes("Position reset."));
+  t.mock.timers.tick(2500);
+  tick();
+  assert.ok(!app.textContent.includes("Position reset."));
+});
+
+test("gifts changed in the tour count only once the agent has saved them", () => {
+  host({ type: "host_info", start_tour: true });
+  state({ recipe_trial: null, applied: null });
+  button("tab:objects").listeners.click();
+  tick();
+  const gifts = () => app.textContent.match(/\d+ gifts/)[0];
+  const before = gifts();
+  button("tour-dot:1").listeners.click();
+  tick();
+  button("tour-try-open-tree").listeners.click();
+  button("tree-gifts-minus", modal).listeners.click();
+  button("tree-save", modal).listeners.click();
+  tick();
+  const { type, gifts: saved } = sent.at(-1);
+  assert.equal(type, "set_tree_gifts");
+  assert.equal(gifts(), before);
+  host({ type: "tree_gifts", gifts: saved });
+  tick();
+  assert.notEqual(gifts(), before);
 });
 
 test("Open Postcard moves focus to the preview below the tour", (t) => {

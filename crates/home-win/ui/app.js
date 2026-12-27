@@ -292,18 +292,23 @@ function openTourTreeEditor() {
     (updated) => sendAgentCommand({ type: "set_tree", tree: updated }),
     {
       initialGifts: currentGifts,
-      onSaveGifts: (nextGifts) => {
-        const clean = normalizeTreeGifts(nextGifts);
-        store.treeGifts = clean;
-        store.uiState.treeGifts = clean;
-        sendSetTreeGifts(clean);
-        scheduleRender();
-      },
+      onSaveGifts: (nextGifts) => sendSetTreeGifts(normalizeTreeGifts(nextGifts)),
       initialMode: "ornaments",
       onRegisterModalUpdater: registerModalUpdater,
       getLatestState: () => store.state,
     }
   );
+}
+
+function confirmTreeReset() {
+  const { uiState } = store;
+  clearTimeout(uiState.treePositionResetTimer);
+  uiState.treePositionReset = true;
+  announceStatus("Position reset.");
+  uiState.treePositionResetTimer = setTimeout(() => {
+    uiState.treePositionReset = false;
+    scheduleRender();
+  }, 2500);
 }
 
 function openTour() {
@@ -899,6 +904,7 @@ onHostMessage((msg) => {
         store.uiState.lastTourPreviewing = activePreview;
         lastStateJson = stateJson;
         store.state = inner;
+        if (inner.applied?.type === "reset_tree_positions") confirmTreeReset();
         let nextFocusId = null;
         if (prevChanging && !nextChanging && store.uiState.pendingGalleryFocusId) {
           if (store.activeTab === "wallpaper") {

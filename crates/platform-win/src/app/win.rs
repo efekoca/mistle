@@ -1744,7 +1744,10 @@ fn apply_command_external(
         let result = app.apply_command(command, now, from);
         if result.is_ok()
             && let (Some(server), Some(client)) = (ack_server, from)
-            && matches!(command, Command::SetPaused { paused: true })
+            && matches!(
+                command,
+                Command::SetPaused { paused: true } | Command::ResetTreePositions
+            )
         {
             app.acknowledge(server, client, command.clone());
         }
