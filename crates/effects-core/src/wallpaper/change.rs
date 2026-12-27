@@ -161,8 +161,11 @@ impl Plan {
         }
         if &checkpoint != old {
             // An unused backup would block the next attempt on that display.
-            checkpoint.wallpaper_before.0.retain(|record| {
-                old.wallpaper_before.0.contains(record) || failed.contains(&&record.0)
+            // A new Space can have the same original as an earlier one.
+            let mut index = 0;
+            checkpoint.wallpaper_before.0.retain(|(key, _)| {
+                index += 1;
+                index <= old.wallpaper_before.0.len() || failed.contains(&key)
             });
             if checkpoint.wallpaper_before != self.next.wallpaper_before
                 && let Err(cleanup) = persist(&checkpoint)

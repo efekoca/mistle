@@ -67,9 +67,7 @@ impl Pending {
                     .clone_from(&old.wallpaper_before);
             } else {
                 for (key, url) in rollbacks.borrow().iter() {
-                    if checkpoint.wallpaper_before.get(key) != Some(url) {
-                        checkpoint.wallpaper_before.push(key, url);
-                    }
+                    checkpoint.wallpaper_before.push(key, url);
                 }
             }
             persist(&checkpoint)
@@ -711,6 +709,11 @@ mod tests {
                 ..Settings::default()
             };
             old.wallpaper_before.remember("offline", "other.jpg", false);
+            if !already_on {
+                // A different Space on each display had the very same original.
+                old.wallpaper_before.push("A", "A.jpg");
+                old.wallpaper_before.push("B", "B.jpg");
+            }
             let mut next = old.clone();
             next.wallpaper = true;
             let screens = ["A", "B"].map(|key| Display {
@@ -751,7 +754,10 @@ mod tests {
                 ]
             );
             assert_eq!(disk.wallpaper, already_on);
-            assert_eq!(disk.wallpaper_before.get("B"), None);
+            assert_eq!(
+                disk.wallpaper_before.get("B"),
+                old.wallpaper_before.get("B")
+            );
             assert_eq!(disk.wallpaper_before.get("A"), Some("A.jpg"));
             assert!(!confirmed(&pending, &mut disk, |_| None));
             assert!(!confirmed(&pending, &mut disk, |_| Some("winter".into())));
