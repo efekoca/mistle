@@ -228,7 +228,6 @@ mod win {
     use std::mem::size_of;
     use std::path::PathBuf;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
 
     use effects_core::ipc::Command;
@@ -288,16 +287,13 @@ mod win {
     use crate::pipe_client::{PipeClient, PipeEvent, current_user_sid};
     use crate::protocol::{HostToUi, PreviewMode, UiToHost, WallpaperPreviewInfo};
     use crate::video::{Mp4ExportParams, Mp4Exporter, VideoEvent};
+    use crate::wake::Wake;
     use crate::webview::{self, SharedFrameRing, WebViewCallbacks, WebViewConfig, WebViewHost};
 
     const WINDOW_STYLE_FLAGS: WINDOW_STYLE = WINDOW_STYLE(
         WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_THICKFRAME.0,
     );
     const WINDOW_EX_STYLE_FLAGS: WINDOW_EX_STYLE = WS_EX_APPWINDOW;
-
-    const IPC_IDLE: u8 = 0;
-    const IPC_POSTED: u8 = 1;
-    const IPC_MISSED: u8 = 2;
 
     const WM_APP_IPC_EVENT: u32 = WM_APP + 1;
     const WM_APP_VIDEO_EVENT: u32 = WM_APP + 2;
@@ -600,6 +596,12 @@ mod win {
         }
     }
 
+    /// Says whether the message went out.
+    fn post(hwnd: HWND, message: u32) -> bool {
+        // SAFETY: `PostMessageW` is thread-safe and gets no pointers here.
+        unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) }.is_ok()
+    }
+
     fn show_error_box(parent: Option<HWND>, message: &str) {
         let body = to_wide_z(message);
         // SAFETY: NUL-terminated UTF-16 strings.
@@ -655,10 +657,12 @@ mod win {
         client_state: RefCell<ClientState>,
         // Drop the receiver before the worker, which can be waiting for room.
         ipc_queue: RefCell<Option<mpsc::Receiver<PipeEvent>>>,
-        ipc_wake: Arc<AtomicU8>,
+        ipc_wake: Arc<Wake>,
         pipe_client: RefCell<Option<PipeClient>>,
         video_queue: Arc<Mutex<VecDeque<VideoEvent>>>,
+        video_wake: Arc<Wake>,
         ui_queue: Mutex<VecDeque<UiToHost>>,
+        ui_wake: Wake,
         fatal_error: Mutex<Option<String>>,
         video_exporter: RefCell<Mp4Exporter>,
         active_shared_ring: RefCell<Option<SharedFrameRing>>,
@@ -730,12 +734,12 @@ mod win {
             if let Ok(mut queue) = self.ui_queue.lock() {
                 queue.push_back(msg);
             }
-            // SAFETY: Posts to our UI-thread window so UI actions execute outside WebView2 COM callbacks.
-            let _ =
-                unsafe { PostMessageW(Some(self.hwnd), WM_APP_UI_MESSAGE, WPARAM(0), LPARAM(0)) };
+            // UI actions run outside WebView2's callbacks.
+            self.ui_wake.request(|| post(self.hwnd, WM_APP_UI_MESSAGE));
         }
 
         fn drain_ui_messages(&self) {
+            self.ui_wake.clear();
             loop {
                 if self.closing.get() {
                     break;
@@ -759,10 +763,8 @@ mod win {
                 *slot = Some(err);
             }
             if !self.closing.get() {
-                // SAFETY: Defers modal `MessageBoxW` and `DestroyWindow` out of WebView2 callbacks.
-                let _ = unsafe {
-                    PostMessageW(Some(self.hwnd), WM_APP_WEBVIEW_FAILED, WPARAM(0), LPARAM(0))
-                };
+                // Defers modal `MessageBoxW` and `DestroyWindow` out of WebView2 callbacks.
+                post(self.hwnd, WM_APP_WEBVIEW_FAILED);
             }
         }
 
@@ -1036,7 +1038,7 @@ mod win {
         }
 
         fn drain_ipc_events(&self) {
-            self.ipc_wake.swap(IPC_IDLE, Ordering::AcqRel);
+            self.ipc_wake.clear();
             let events: Vec<PipeEvent> = match self.ipc_queue.borrow().as_ref() {
                 Some(queue) => queue.try_iter().take(MAX_QUEUED).collect(),
                 None => return,
@@ -1069,7 +1071,22 @@ mod win {
             }
         }
 
+        /// Does the work whose wake was refused.
+        fn drain_refused(&self) {
+            if self.ipc_wake.was_refused() {
+                self.drain_ipc_events();
+            }
+            if self.video_wake.was_refused() {
+                self.drain_video_events();
+            }
+            if self.ui_wake.was_refused() {
+                self.drain_ui_messages();
+            }
+            self.handle_webview_failed();
+        }
+
         fn drain_video_events(&self) {
+            self.video_wake.clear();
             let events: Vec<VideoEvent> = match self.video_queue.lock() {
                 Ok(mut queue) => queue.drain(..).collect(),
                 Err(_) => return,
@@ -1116,20 +1133,13 @@ mod win {
 
         fn video_callback(&self) -> Arc<dyn Fn(VideoEvent) + Send + Sync> {
             let queue = self.video_queue.clone();
+            let wake = Arc::clone(&self.video_wake);
             let hwnd_raw = self.hwnd.0 as usize;
             Arc::new(move |event| {
                 if let Ok(mut q) = queue.lock() {
                     q.push_back(event);
                 }
-                // SAFETY: `PostMessageW` is thread-safe; `hwnd_raw` is the UI thread window.
-                let _ = unsafe {
-                    PostMessageW(
-                        Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
-                        WM_APP_VIDEO_EVENT,
-                        WPARAM(0),
-                        LPARAM(0),
-                    )
-                };
+                wake.request(|| post(HWND(hwnd_raw as *mut _), WM_APP_VIDEO_EVENT));
             })
         }
 
@@ -1752,7 +1762,7 @@ mod win {
         apply_dwm_dark_mode(hwnd, initial_theme, PreviewMode::Normal);
 
         let (ipc_sender, ipc_queue) = mpsc::sync_channel(MAX_QUEUED);
-        let ipc_wake = Arc::new(AtomicU8::new(IPC_IDLE));
+        let ipc_wake = Arc::new(Wake::default());
         let video_queue = Arc::new(Mutex::new(VecDeque::new()));
         let state = Rc::new(HostState {
             hwnd,
@@ -1785,7 +1795,9 @@ mod win {
             ipc_queue: RefCell::new(Some(ipc_queue)),
             ipc_wake: Arc::clone(&ipc_wake),
             video_queue,
+            video_wake: Arc::default(),
             ui_queue: Mutex::new(VecDeque::new()),
+            ui_wake: Wake::default(),
             fatal_error: Mutex::new(None),
             video_exporter: RefCell::new(Mp4Exporter::new()),
             active_shared_ring: RefCell::new(None),
@@ -1802,22 +1814,8 @@ mod win {
 
         let hwnd_raw = hwnd.0 as usize;
         match PipeClient::start(pipe_path, move |event| {
-            if ipc_sender.send(event).is_err()
-                || ipc_wake.swap(IPC_POSTED, Ordering::AcqRel) == IPC_POSTED
-            {
-                return;
-            }
-            // SAFETY: `PostMessageW` is thread-safe.
-            let posted = unsafe {
-                PostMessageW(
-                    Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
-                    WM_APP_IPC_EVENT,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
-            if posted.is_err() {
-                ipc_wake.store(IPC_MISSED, Ordering::Release);
+            if ipc_sender.send(event).is_ok() {
+                ipc_wake.request(|| post(HWND(hwnd_raw as *mut _), WM_APP_IPC_EVENT));
             }
         }) {
             Ok(client) => *state.pipe_client.borrow_mut() = Some(client),
@@ -1879,10 +1877,7 @@ mod win {
         let mut msg = MSG::default();
         // SAFETY: Standard Win32 STA message pump until `WM_QUIT` (`0`) or error (`< 0`).
         loop {
-            // A full message queue can refuse the pipe's wake while Home is busy.
-            if state.ipc_wake.load(Ordering::Acquire) == IPC_MISSED {
-                state.drain_ipc_events();
-            }
+            state.drain_refused();
             let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
             if ret > 0 {
                 let _ = unsafe { TranslateMessage(&msg) };
