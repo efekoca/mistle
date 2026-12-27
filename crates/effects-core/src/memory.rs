@@ -203,8 +203,14 @@ mod tests {
         assert!(offer(&mut cards, 23));
         assert!(cards.keep());
         cards.save(&path).unwrap();
-        std::fs::write(&path, r#"{"schema":1,"offered":null,"offered_on":0}"#).unwrap();
-        assert!(Memories::recover(&path).unwrap().visible().unwrap().kept);
+        for half in [
+            r#"{"schema":1,"offered":null,"offered_on":0}"#,
+            r#"{"offered":null}"#,
+        ] {
+            std::fs::write(&path, half).unwrap();
+            let cards = Memories::recover(&path).unwrap();
+            assert!(cards.visible().unwrap().kept, "{half}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

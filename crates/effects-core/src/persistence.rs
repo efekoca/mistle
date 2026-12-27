@@ -44,16 +44,17 @@ fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
             "Expected a JSON object.",
         ));
     };
-    if let Some(schema) = fields.remove("schema") {
-        if schema != SCHEMA {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "Unknown profile version.",
-            ));
-        }
-        if !T::REQUIRED.iter().all(|&key| fields.contains_key(key)) {
-            return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
-        }
+    let schema = fields.remove("schema");
+    if schema.as_ref().is_some_and(|schema| *schema != SCHEMA) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Unknown profile version.",
+        ));
+    }
+    // The next save replaces both copies of a mirrored profile, so half of one must not load.
+    if (schema.is_some() || T::MIRRORED) && !T::REQUIRED.iter().all(|&key| fields.contains_key(key))
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
     }
     if fields.is_empty() {
         return Err(Error::new(ErrorKind::InvalidData, "Empty profile."));
