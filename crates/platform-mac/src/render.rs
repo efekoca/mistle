@@ -31,7 +31,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_core_foundation::{CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::CGEvent;
-use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
+use objc2_foundation::{NSObject, NSPort, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
@@ -1117,6 +1117,9 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
     std::thread::spawn(move || {
         let (links, frames, work_areas) = { links }.0;
         name_thread(c"render");
+        let run_loop = NSRunLoop::currentRunLoop();
+        // No screen means no link, and a run loop without a source would end for good.
+        unsafe { run_loop.addPort_forMode(&NSPort::port(), NSRunLoopCommonModes) };
         let current = CFRunLoop::current().expect("run loop");
         RUN_LOOP.get_or_init(|| AssertSend(current));
         started.send(()).unwrap();
@@ -1124,7 +1127,7 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
             libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
         }
         run_links(links, &frames, &work_areas);
-        NSRunLoop::currentRunLoop().run();
+        run_loop.run();
     });
     ready.recv().unwrap();
 }
@@ -1133,6 +1136,15 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
 mod tests {
     use super::*;
     use effects_core::objects::HitKind;
+
+    #[test]
+    fn the_render_thread_waits_for_a_first_screen() {
+        spawn(Vec::new(), Vec::new(), Vec::new());
+        std::thread::sleep(Duration::from_millis(150));
+        let (sender, heard) = std::sync::mpsc::channel();
+        on_render_thread(move || sender.send(()).unwrap());
+        assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
 
     fn hit_region(
         desk: &Desk,
