@@ -249,6 +249,7 @@ impl Plow {
                 self.begin(lane(size, dock), true);
             }
         }
+        let length = self.length();
         let trip = self.trip.as_mut()?;
         // A changing Dock length just moves the vehicle's clip edges.
         if !trip.track.follow(lane(size, dock), dt) {
@@ -268,7 +269,7 @@ impl Plow {
         trip.travelled += speed * dt;
         trip.elapsed += dt;
         let tip = trip.tip();
-        let rear = tip - TIP - REAR;
+        let rear = tip - length;
         // Only the closing fir follows the Dock once the vehicle has left.
         let right = trip.exit_right.unwrap_or(lane.right);
         if rear >= right {
@@ -589,6 +590,26 @@ mod tests {
             }
             // The fir takes a while to close behind it.
             assert_eq!(gone > star_path::GROW, dock.is_some());
+        }
+    }
+
+    #[test]
+    fn the_pass_is_over_when_the_drawn_tail_has_left() {
+        for scale in [1., 0.58] {
+            for (dock, right) in [(None, SIZE[0]), (DOCK, 1386.)] {
+                let mut plow = Plow::with_scale(scale);
+                plow.start(SIZE, dock);
+                let (mut rear, mut opacity) = (0., 0.);
+                while let Some(frame) = plow.step(0.01, SIZE, dock, false, false) {
+                    if opacity > 0. && frame.pose.opacity == 0. {
+                        break;
+                    }
+                    rear = f64::from(frame.pose.anchor[0]) + TIP - plow.length();
+                    opacity = frame.pose.opacity;
+                }
+                assert!((right - rear - 1.).abs() < 1.1, "{scale}: {rear}");
+                assert!(dock.is_some() || opacity < 0.01, "{scale}: {opacity}");
+            }
         }
     }
 
