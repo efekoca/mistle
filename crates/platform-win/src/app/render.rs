@@ -1379,8 +1379,10 @@ impl RenderState {
             .filter_map(|(enabled, key)| enabled.then_some(key))
     }
 
+    /// While the graphics card is away there are no displays here, and hers may well come back.
     fn discard_missing_cat(&mut self) {
-        if let Some(kept) = &self.kept_cat
+        if self.gpu.is_some()
+            && let Some(kept) = &self.kept_cat
             && (!self.config.cat_enabled || !self.enabled_keys().any(|key| *key == kept.key))
         {
             self.kept_cat = None;
