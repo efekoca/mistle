@@ -944,15 +944,7 @@ onHostMessage((msg) => {
           scheduleRender();
         }
       } else if (store.state && store.activeTab === "objects") {
-        postcard.syncPreview({
-          state: store.state,
-          hostInfo: store.hostInfo,
-          visible: store.visible,
-          reduceMotion: isReduceMotion(),
-          mounted: true,
-          wallpaperTimeMode: store.wallpaperTimeMode,
-          treeGifts: store.treeGifts,
-        });
+        scheduleRender();
       }
       notifyModals();
       break;
@@ -990,6 +982,13 @@ document.addEventListener("visibilitychange", () => {
     postcard.stopAnimation();
   }
 });
+
+// The Auto light of the postcard follows the clock while the card is open.
+setInterval(() => {
+  if (store.visible && store.state && store.activeTab === "objects" && postcard.lightIsStale) {
+    scheduleRender();
+  }
+}, 60_000);
 
 // Keyboard shortcuts for switching tabs (Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+1..Ctrl+4)
 document.addEventListener("keydown", (e) => {

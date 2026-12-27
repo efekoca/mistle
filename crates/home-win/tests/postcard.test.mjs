@@ -17,6 +17,28 @@ test("a large tree keeps both outer gifts between the portrait edge and the snow
   assert.deepEqual(postcardTreeLayout(spec, true), { scale: wide.scale, center: 640 });
 });
 
+test("a postcard is never made without artwork that its design shows", async (t) => {
+  const { Image, fetch } = globalThis;
+  t.after(() => Object.assign(globalThis, { Image, fetch }));
+  globalThis.Image = class {
+    set src(url) { url.includes("Gifts.png") ? this.onerror() : this.onload(); }
+  };
+  globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+  const spec = {
+    scene: "pine-valley", tree: {}, treeGifts: { enabled: true, items: [{ style: 1, x: 16 }] },
+    balls: [], mode: "natural", density: "Very light",
+  };
+  await assert.rejects(loadPostcardScene(spec), /^Error: The tree artwork is unavailable/);
+  for (const bare of [
+    { tree: { plain: true } }, { tree: null }, { treeGifts: null },
+    { treeGifts: { enabled: false, items: spec.treeGifts.items } }, { treeGifts: { enabled: true, items: [] } },
+  ]) {
+    assert.ok((await loadPostcardScene({ ...spec, ...bare })).snow);
+  }
+  await assert.rejects(
+    loadPostcardScene({ ...spec, tree: null, mode: "rich" }), /^Error: The crystal artwork is unavailable/);
+});
+
 test("both layers of snow loop for every clip length and wind", async () => {
   const { POSTCARD_CLIP_DURATIONS } = await import("../ui/js/constants.js");
   globalThis.Image = class { set src(url) { this.onload(); } };

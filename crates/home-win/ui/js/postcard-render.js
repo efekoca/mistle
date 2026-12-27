@@ -5,7 +5,6 @@
 
 import {
   bytesToBase64,
-  getCachedGiftsAtlas,
   getCachedSnowmanAtlas,
   loadFlakeCrystals,
   loadGiftsAtlas,
@@ -507,32 +506,25 @@ export function postcardSpecKey(spec) {
   return JSON.stringify(spec);
 }
 
+function artwork(name, loading) {
+  return loading.catch(() => {
+    throw new Error(`The ${name} artwork is unavailable. Reinstall Mistle to restore it.`);
+  });
+}
+
 export async function loadPostcardScene(spec, hostInfo) {
   if (!spec.scene) {
     throw new Error("Choose a Mistle scene in Wallpaper to make a postcard.");
   }
-  const bgUrl = wallpaperPreviewUrl(hostInfo, spec.scene, spec.time);
-  const cachedGifts = getCachedGiftsAtlas();
+  const ownGifts =
+    spec.tree && !spec.tree.plain && spec.treeGifts?.enabled && spec.treeGifts.items.length > 0;
+  const dressed = spec.balls.length > 0 && spec.style !== "plain";
   const [background, treeAtlas, giftsAtlas, outfitAtlas, crystalArt] = await Promise.all([
-    loadImage(bgUrl).catch(() => {
-      throw new Error("The scene artwork is unavailable. Reinstall Mistle to restore it.");
-    }),
-    spec.tree
-      ? loadTreeAtlas().catch(() => {
-          throw new Error("The tree artwork is unavailable. Reinstall Mistle to restore it.");
-        })
-      : Promise.resolve(null),
-    spec.tree
-      ? (cachedGifts ? Promise.resolve(cachedGifts) : loadGiftsAtlas().catch(() => null))
-      : Promise.resolve(null),
-    spec.balls.length > 0 && spec.style !== "plain"
-      ? loadSnowmanAtlas().catch(() => {
-          throw new Error("The character artwork is unavailable. Reinstall Mistle to restore it.");
-        })
-      : Promise.resolve(null),
-    spec.mode !== "natural"
-      ? loadFlakeCrystals().catch(() => null)
-      : Promise.resolve(null),
+    artwork("scene", loadImage(wallpaperPreviewUrl(hostInfo, spec.scene, spec.time))),
+    spec.tree ? artwork("tree", loadTreeAtlas()) : null,
+    ownGifts ? artwork("tree", loadGiftsAtlas()) : null,
+    dressed ? artwork("character", loadSnowmanAtlas()) : null,
+    spec.mode !== "natural" ? artwork("crystal", loadFlakeCrystals()) : null,
   ]);
 
   const snow = new PostcardSnow(spec, crystalArt);

@@ -51,6 +51,7 @@ import {
   warningTriangleSvg,
 } from "../dom.js";
 import {
+  POSTCARD_DURATION,
   PostcardRenderer,
   buildPostcardSpec,
   loadPostcardScene,
@@ -108,6 +109,7 @@ export class PostcardController {
     this.progressFillEl = null;
     this.progressLabelEl = null;
 
+    this.clockLight = null; // the Auto light last drawn from the clock
     this.loadedKey = null;
     this.loadedScene = null;
     this.previewRenderer = null;
@@ -126,6 +128,10 @@ export class PostcardController {
 
   get busy() {
     return this.exportMode !== null;
+  }
+
+  get lightIsStale() {
+    return this.clockLight !== null && this.clockLight !== postcardLightAt();
   }
 
   setFormat(next) {
@@ -211,12 +217,13 @@ export class PostcardController {
     treeGifts = null,
   }) {
     let light;
+    this.clockLight = null;
     if (this.lighting === "day" || this.lighting === "night") {
       light = this.lighting;
     } else if (wallpaperTimeMode === "day" || wallpaperTimeMode === "night") {
       light = wallpaperTimeMode;
     } else {
-      light = postcardLightAt();
+      light = this.clockLight = postcardLightAt();
     }
 
     const spec = buildPostcardSpec(state, light, treeGifts);
@@ -275,9 +282,11 @@ export class PostcardController {
 
   ensurePreviewRenderer() {
     if (!this.loadedScene) return;
-    const rKey = `${this.loadedKey}:${this.aspect}:${this.duration}`;
+    // The snow of a saved picture doesn't depend on the length chosen for a clip.
+    const duration = this.format === "clip" ? this.duration : POSTCARD_DURATION;
+    const rKey = `${this.loadedKey}:${this.aspect}:${duration}`;
     if (this.previewRendererKey !== rKey || !this.previewRenderer) {
-      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true, this.duration);
+      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true, duration);
       this.previewRendererKey = rKey;
     }
   }
@@ -320,8 +329,10 @@ export class PostcardController {
     }
   }
 
+  // Each export keeps the scene it was started with, as a repaint may load another one meanwhile.
   async copyImage() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -333,7 +344,7 @@ export class PostcardController {
 
     await nextMacrotask();
     try {
-      const pngBase64 = renderPostcardPngBase64(this.loadedScene, this.aspect);
+      const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
       const res = await requestCopyPng(pngBase64);
       if (res.ok) {
         this.message = "Picture copied.";
@@ -356,7 +367,8 @@ export class PostcardController {
   }
 
   async saveImage() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -368,7 +380,7 @@ export class PostcardController {
 
     await nextMacrotask();
     try {
-      const pngBase64 = renderPostcardPngBase64(this.loadedScene, this.aspect);
+      const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
       const res = await requestSavePng("Postcard.png", pngBase64);
       if (res.ok) {
         this.lastSavedKind = "picture";
@@ -395,7 +407,8 @@ export class PostcardController {
   }
 
   async saveVideo() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -406,16 +419,8 @@ export class PostcardController {
     this.onChange();
 
     await nextMacrotask();
-    if (!this.loadedScene || this.exportMode !== "clip") {
-      this.exportMode = null;
-      this.exportStage = null;
-      this.exportProgress = null;
-      this.onChange();
-      return;
-    }
-
     try {
-      this.activeMp4 = startPostcardMp4Export(this.loadedScene, this.aspect, {
+      this.activeMp4 = startPostcardMp4Export(scene, this.aspect, {
         duration: this.duration,
         fps: this.fps,
         onProgress: (fraction) => {

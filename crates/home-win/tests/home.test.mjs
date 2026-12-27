@@ -55,6 +55,11 @@ globalThis.requestAnimationFrame = (fn) => {
   return fn;
 };
 globalThis.cancelAnimationFrame = (fn) => frames.delete(fn);
+const everyMinute = [];
+globalThis.setInterval = (fn, ms) => {
+  assert.equal(ms, 60_000);
+  everyMinute.push(fn);
+};
 await import("../ui/app.js");
 
 const example = JSON.parse(
@@ -217,6 +222,73 @@ test("one oversized grapheme stays in the cat name field", async () => {
   input.listeners.keydown({ key: "Enter", preventDefault() {} });
   assert.equal(commands.length, 0);
   assert.equal(uiState.catNameDraft, input.value);
+});
+
+/** Records the round flakes of every canvas, whose pictures load at once unless `slow` names them. */
+function drawPostcards(t, slow = () => false) {
+  const { Image, Path2D } = globalThis;
+  const { getContext } = FakeNode.prototype;
+  const flakes = [];
+  const ctx = new Proxy({ arc: (...circle) => flakes.push(circle) }, {
+    get: (own, key) => own[key] ?? (() => ctx),
+  });
+  globalThis.Image = class { set src(url) { if (!slow(url)) this.onload(); } };
+  globalThis.Path2D = function () { return ctx; };
+  FakeNode.prototype.getContext = () => ctx;
+  FakeNode.prototype.toDataURL = () => "data:image/png;base64,AA==";
+  t.after(() => {
+    Object.assign(globalThis, { Image, Path2D });
+    FakeNode.prototype.getContext = getContext;
+    delete FakeNode.prototype.toDataURL;
+  });
+  return flakes;
+}
+
+test("the light of a postcard follows the clock and a click at sunset is not lost", async (t) => {
+  drawPostcards(t, (url) => url.includes("night"));
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 27, 17, 29) });
+  const loaded = () => new Promise((resolve) => setTimeout(resolve, 5));
+  host({ type: "window_visibility", visible: true });
+  host({ type: "wallpaper_time", time: "auto" });
+  state({ wallpaper_scene: "pine-valley", flake_mode: "natural", snowman: null, tree: null });
+  tick();
+  button("tab:objects").listeners.click();
+  tick();
+  await loaded();
+  tick();
+  const save = () => button("postcard-save-img");
+  assert.equal(save().attributes.disabled, undefined);
+
+  everyMinute.forEach((fn) => fn());
+  assert.equal(frames.size, 0, "nothing is drawn while the light stays");
+  t.mock.timers.setTime(new Date(2026, 11, 27, 17, 30).getTime());
+  everyMinute.forEach((fn) => fn());
+  assert.equal(frames.size, 1);
+  const before = sent.length;
+  save().listeners.click();
+  tick();
+  await loaded();
+  assert.ok(sent.slice(before).some((msg) => msg.type === "save_png"), JSON.stringify(sent.slice(before)));
+});
+
+test("the picture preview has the snow of the saved picture after a short clip", async (t) => {
+  const flakes = drawPostcards(t);
+  const { PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const { loadPostcardScene, renderPostcardPngBase64 } = await import("../ui/js/postcard-render.js");
+  const postcard = new PostcardController(() => {});
+  postcard.loadedScene = await loadPostcardScene({
+    scene: "pine-valley", wind: "Blizzard", density: "Very light", balls: [], mode: "natural",
+  });
+  postcard.setFormat("clip");
+  postcard.setDuration(4);
+  postcard.setFormat("picture");
+  postcard.ensurePreviewRenderer();
+  flakes.length = 0;
+  postcard.drawStaticOrAnimate(false);
+  const preview = flakes.splice(0).map(([x]) => x);
+  assert.equal(preview.length, 90);
+  renderPostcardPngBase64(postcard.loadedScene, postcard.aspect);
+  assert.deepEqual(flakes.slice(-90).map(([x]) => x), preview);
 });
 
 test("every time of day says that a slideshow comes back as a still picture", () => {
