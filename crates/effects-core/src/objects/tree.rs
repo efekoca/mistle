@@ -167,7 +167,8 @@ impl Desk {
     fn tree_limits(&self) -> [f64; 2] {
         let [left, right] = self.tree_reach();
         let half = HALF * self.tree_scale();
-        if left + right <= self.width {
+        // The sum of both can fit exactly while the difference rounds to less.
+        if left <= self.width - right {
             [left, self.width - right]
         } else {
             [half, self.width - half]
@@ -546,6 +547,11 @@ mod tests {
         desk.set_tree_gifts(&boxes(&[-12.0]));
         show(&mut desk);
         assert_eq!(drag_to(&mut desk, 0.0, dock), 85.0);
+        // Exactly as much room as they take, where the difference rounds to less.
+        let mut desk = Desk::new(216.0, 384.0, &[]);
+        desk.set_tree_layout(1.35, 0.0);
+        desk.set_tree_gifts(&boxes(&[-9.0, 111.0]));
+        show(&mut desk);
         // And on a screen narrower than the boxes stand apart, the branches stay on it.
         let mut desk = Desk::new(150.0, 500.0, &[]);
         desk.set_tree_gifts(&boxes(&[-12.0, 142.0]));
