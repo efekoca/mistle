@@ -62,7 +62,7 @@ use super::{
     apply_wallpaper_command_with, build_motion_state, build_panel_model, clamp_timer_ms,
     classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors, effective_taskbars,
     evaluate_pause, format_power_setup, format_screen_setup, format_snow_setup,
-    is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership,
+    is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop,
     pair_wallpaper_ownership, plan_break_timer, plan_console_attach, plan_layout_change,
     plan_monitor_specs, recipe_scene_command, recovery_delay_ms, recovery_pause_decision,
     resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
@@ -944,8 +944,12 @@ impl App {
                 self.system,
             );
         }
-        pause_decision(
-            s,
+        evaluate_pause(&self.pause_inputs())
+    }
+
+    fn pause_inputs(&self) -> PauseInputs<'_> {
+        pause_inputs(
+            &self.store.settings,
             &self.foreground,
             self.system,
             &self.monitor_rects,
@@ -1338,14 +1342,14 @@ impl App {
     }
 }
 
-fn pause_decision(
-    settings: &Settings,
+fn pause_inputs<'a>(
+    settings: &'a Settings,
     foreground: &ForegroundTracker,
     system: SystemState,
-    monitors: &[Rect],
-    monitor_keys: &[String],
-) -> PauseDecision {
-    evaluate_pause(&PauseInputs {
+    monitors: &'a [Rect],
+    monitor_keys: &'a [String],
+) -> PauseInputs<'a> {
+    PauseInputs {
         user_paused: settings.paused,
         on_break: settings.effects_break.is_some(),
         game_active: foreground.game,
@@ -1355,7 +1359,7 @@ fn pause_decision(
         monitors,
         monitor_keys,
         screens_off: &settings.screens_off,
-    })
+    }
 }
 
 enum BorrowApp<R> {
@@ -2314,7 +2318,7 @@ fn tray_anchor_or_cursor() -> Option<(i32, i32)> {
 fn build_panel() -> Panel {
     // `WM_TIMER` is low-priority in Win32; expire an overdue break before rendering the menu.
     let anchor = tray_anchor_or_cursor();
-    let (settings, status, event, event_available, can_remove, can_undo_remove) =
+    let (settings, status, event, event_available, can_remove, can_undo_remove, can_hide_else) =
         match try_with_app(|app| {
             if app
                 .store
@@ -2346,6 +2350,7 @@ fn build_panel() -> Panel {
                 app.event_available(),
                 can_remove,
                 can_undo_remove,
+                on_desktop(&app.pause_inputs(), anchor),
             )
         }) {
             BorrowApp::Ran(state) => state,
@@ -2353,6 +2358,7 @@ fn build_panel() -> Panel {
                 Settings::default(),
                 PanelState::Starting.status(false, false),
                 Event::Idle,
+                false,
                 false,
                 false,
                 false,
@@ -2366,6 +2372,7 @@ fn build_panel() -> Panel {
         can_remove,
         resolve_home_exe_current().is_some(),
         can_undo_remove,
+        can_hide_else,
         hide::active(),
         |ms| LocalTime::resolve(ms, utc_ms_to_local_time).minutes_of_day(),
     )
@@ -2460,12 +2467,15 @@ fn refused(action: Action, reason: &str) {
 }
 
 fn hide_else() {
-    let BorrowApp::Ran((control, Some(settings))) = try_with_app(|app| {
-        if !hide::active() {
-            app.layout_shown = Some(app.layout.clone());
-            app.taskbar_due = None;
+    let anchor = tray_anchor_or_cursor();
+    let BorrowApp::Ran(Some((control, settings))) = try_with_app(|app| {
+        // A full-screen app can have come up while the menu was open.
+        if hide::active() || !on_desktop(&app.pause_inputs(), anchor) {
+            return None;
         }
-        (app.control_hwnd, app.store.path.clone())
+        app.layout_shown = Some(app.layout.clone());
+        app.taskbar_due = None;
+        Some((app.control_hwnd, app.store.path.clone()?))
     }) else {
         return;
     };
@@ -2674,13 +2684,13 @@ fn run_inner(options: Options) -> Result<(), String> {
         is_foreground_game(&mut game_cache, pid, own_pid)
     });
     let initial_config = store.snow_config(initial_system);
-    let initial_decision = pause_decision(
+    let initial_decision = evaluate_pause(&pause_inputs(
         &store.settings,
         &foreground,
         initial_system,
         &built.rects,
         &built.keys,
-    );
+    ));
     // Pre-initialize active gates from the initial pause decision so overlays are never
     // transiently gated off on the first render tick.
     for (i, gate) in built.active_gates.iter().enumerate() {

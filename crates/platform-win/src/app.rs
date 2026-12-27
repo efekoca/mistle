@@ -450,6 +450,34 @@ fn recovery_pause_decision(
     PauseDecision::paused(0, state, false)
 }
 
+/// The displays a full-screen app or a presentation has.
+fn full_screen(inputs: &PauseInputs<'_>) -> Vec<bool> {
+    let covered = system::covered_monitors(inputs.foreground, inputs.monitors);
+    let shell = inputs.system.notification;
+    let every = shell.is_presentation()
+        || !covered.contains(&true)
+            && (shell.is_d3d_fullscreen()
+                || shell.is_busy() && !inputs.foreground_verified_non_fullscreen);
+    if every {
+        vec![true; covered.len()]
+    } else {
+        covered
+    }
+}
+
+/// Whether the display at `anchor`, or any if it is on none, is free of full-screen apps.
+fn on_desktop(inputs: &PauseInputs<'_>, anchor: Option<(i32, i32)>) -> bool {
+    let full = full_screen(inputs);
+    let at = anchor.and_then(|(x, y)| {
+        let at = [f64::from(x), f64::from(y)];
+        inputs.monitors.iter().position(|m| m.contains(at))
+    });
+    match at {
+        Some(display) => !full[display],
+        None => full.contains(&false),
+    }
+}
+
 fn evaluate_pause(inputs: &PauseInputs<'_>) -> PauseDecision {
     let count = inputs.monitors.len();
     if count == 0 {
@@ -477,24 +505,12 @@ fn evaluate_pause(inputs: &PauseInputs<'_>) -> PauseDecision {
             && !inputs.system.power.pause_for_thermal();
         return PauseDecision::paused(count, state, poll);
     }
-    if inputs.system.notification.is_presentation() {
-        return PauseDecision::paused(count, PanelState::FullScreen, true);
-    }
-
-    let covered = system::covered_monitors(inputs.foreground, inputs.monitors);
-    let any_covered = covered.iter().any(|&c| c);
-    let all_fullscreen = !any_covered
-        && (inputs.system.notification.is_d3d_fullscreen()
-            || (inputs.system.notification.is_busy()
-                && !inputs.foreground_verified_non_fullscreen));
-    let any_enabled_covered = covered
-        .iter()
-        .zip(&off)
-        .any(|(&is_covered, &is_off)| !is_off && is_covered);
-    let active: Vec<bool> = covered
+    let full = full_screen(inputs);
+    let poll_fullscreen = full.iter().zip(&off).any(|(&full, &off)| full && !off);
+    let active: Vec<bool> = full
         .into_iter()
         .zip(off)
-        .map(|(is_covered, is_off)| !is_off && !all_fullscreen && !is_covered)
+        .map(|(full, off)| !full && !off)
         .collect();
     let any_active = active.iter().any(|&a| a);
     let state = if !any_active {
@@ -507,7 +523,7 @@ fn evaluate_pause(inputs: &PauseInputs<'_>) -> PauseDecision {
     PauseDecision {
         active,
         tracking_active: any_active,
-        poll_fullscreen: any_enabled_covered || all_fullscreen,
+        poll_fullscreen,
         state,
     }
 }
@@ -743,6 +759,7 @@ fn build_panel_model(
     can_remove: bool,
     has_home: bool,
     can_undo_remove: bool,
+    can_hide_else: bool,
     else_hidden: bool,
     local_minutes: impl FnOnce(u64) -> u64,
 ) -> Panel {
@@ -753,7 +770,7 @@ fn build_panel_model(
         can_remove,
         has_home,
         can_undo_remove,
-        can_hide_else: true,
+        can_hide_else,
         else_hidden,
     };
     Panel::new(settings, context, local_minutes)
@@ -2935,6 +2952,42 @@ mod tests {
     }
 
     #[test]
+    fn everything_else_can_be_hidden_from_a_display_without_a_full_screen_app() {
+        use NotificationState::{AcceptsNotifications, Busy, PresentationMode};
+        let monitors = [
+            Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            Rect::new(1920.0, 0.0, 2560.0, 1440.0),
+        ];
+        let (left, right) = (Some((900, 1070)), Some((2000, 1430)));
+        let window = Rect::new(100.0, 100.0, 800.0, 600.0);
+        for (notification, foreground, verified, free) in [
+            (AcceptsNotifications, window, true, [true, true, true]),
+            // A stale answer of the shell alone counts only while the front window is unknown.
+            (Busy, window, true, [true, true, true]),
+            (Busy, window, false, [false, false, false]),
+            (Busy, monitors[0], false, [false, true, true]),
+            (PresentationMode, window, true, [false, false, false]),
+        ] {
+            let inputs = PauseInputs {
+                user_paused: true,
+                on_break: false,
+                game_active: false,
+                system: SystemState {
+                    notification,
+                    ..SystemState::default()
+                },
+                foreground: Some(foreground),
+                foreground_verified_non_fullscreen: verified,
+                monitors: &monitors,
+                monitor_keys: &[],
+                screens_off: &[],
+            };
+            let found = [left, right, None].map(|anchor| on_desktop(&inputs, anchor));
+            assert_eq!(found, free, "{notification:?} {foreground:?}");
+        }
+    }
+
+    #[test]
     fn pause_rules_stop_all_monitors_on_global_signals_and_pause_tracking() {
         let monitors = [
             Rect::new(0.0, 0.0, 1920.0, 1080.0),
@@ -3376,6 +3429,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -3405,6 +3459,7 @@ mod tests {
             false,
             true,
             false,
+            true,
             false,
             |ms| {
                 assert_eq!(ms, 30 * 60_000);
@@ -3531,6 +3586,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |ms| {
                 assert_eq!(ms, spring_end_ms);
@@ -3581,6 +3637,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |ms| {
                 assert_eq!(ms, fall_end_ms);
@@ -5107,6 +5164,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -7814,6 +7872,7 @@ mod tests {
             false,
             true,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -7828,6 +7887,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -8395,6 +8455,7 @@ mod tests {
             true,
             true,
             true,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -8418,6 +8479,7 @@ mod tests {
             false,
             false,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -8435,6 +8497,7 @@ mod tests {
             true,
             true,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
@@ -8449,6 +8512,7 @@ mod tests {
             true,
             true,
             false,
+            true,
             false,
             |_| unreachable!(),
         );
