@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use effects_core::retry::{RetryBackoff, now_ns};
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
     WORKGROUP, has_heap,
@@ -456,14 +457,13 @@ pub fn stage_bindings<R: Copy + Eq + fmt::Debug>(
 
 /// Lazy state for an optional scene pass compiled and allocated on first use.
 ///
-/// Failed initialization is latched so a broken pass logs once and degrades without retrying
-/// shader compilation every frame.
+/// What the driver refuses is asked for again later, not every frame: it can compile shaders.
 #[derive(Debug, Default)]
 pub enum LazyPass<T> {
     #[default]
     Empty,
     Ready(T),
-    Failed,
+    Failed(RetryBackoff),
 }
 
 impl<T> LazyPass<T> {
@@ -474,7 +474,7 @@ impl<T> LazyPass<T> {
     pub const fn as_ref(&self) -> Option<&T> {
         match self {
             Self::Ready(pass) => Some(pass),
-            Self::Empty | Self::Failed => None,
+            Self::Empty | Self::Failed(_) => None,
         }
     }
 
@@ -483,19 +483,31 @@ impl<T> LazyPass<T> {
         name: &str,
         init: impl FnOnce() -> Result<T, String>,
     ) -> Option<&mut T> {
-        if matches!(self, Self::Empty) {
-            match init() {
-                Ok(pass) => *self = Self::Ready(pass),
-                Err(err) => {
-                    eprintln!("platform-win: {name} pass disabled: {err}");
-                    *self = Self::Failed;
-                }
-            }
+        if !self.is_ready() {
+            self.try_at(now_ns(), name, init);
         }
         match self {
             Self::Ready(pass) => Some(pass),
-            Self::Empty | Self::Failed => None,
+            Self::Empty | Self::Failed(_) => None,
         }
+    }
+
+    fn try_at(&mut self, now: u64, name: &str, init: impl FnOnce() -> Result<T, String>) {
+        let mut retry = match self {
+            Self::Failed(retry) => *retry,
+            _ => RetryBackoff::REFUSED,
+        };
+        if !retry.is_due(now) {
+            return;
+        }
+        *self = init().map_or_else(
+            |err| {
+                eprintln!("platform-win: no {name} for now: {err}");
+                retry.record_failure(now);
+                Self::Failed(retry)
+            },
+            Self::Ready,
+        );
     }
 }
 
@@ -1701,7 +1713,7 @@ mod tests {
     }
 
     #[test]
-    fn lazy_pass_initializes_once_and_latches_failures_without_retrying() {
+    fn lazy_pass_initializes_once_and_asks_again_later_after_a_failure() {
         let mut ok_pass = LazyPass::default();
         assert!(!ok_pass.is_ready());
         assert!(ok_pass.as_ref().is_none());
@@ -1741,6 +1753,11 @@ mod tests {
             None
         );
         assert_eq!(attempts, 1);
+        let LazyPass::Failed(retry) = &failed_pass else {
+            panic!("the refusal was forgotten");
+        };
+        failed_pass.try_at(retry.next_retry_ns().unwrap(), "broken", || Ok(1));
+        assert_eq!(failed_pass.as_ref(), Some(&1));
     }
 
     #[test]
@@ -1789,19 +1806,6 @@ mod tests {
     }
 
     #[test]
-    fn scoop_ring_waits_for_a_missed_copy_even_after_draining_all_slots() {
-        let mut ring = ScoopRing::new();
-        for _ in 0..SCOOP_RING {
-            ring.acquire_copy_slot().unwrap();
-        }
-        assert_eq!(ring.acquire_copy_slot(), None);
-        assert_eq!(ring.poll(|_| PollRead::Ready(100)), None);
-        assert_eq!(ring.poll(|_| unreachable!()), None);
-        ring.acquire_copy_slot().unwrap();
-        assert_eq!(ring.poll(|_| PollRead::Ready(140)), Some(140));
-    }
-
-    #[test]
     fn a_failed_read_never_moves_its_snow_to_the_next_cut() {
         let idle = *Snow::new(256.0, 128.0, DENSITIES[0].1, 30.0).step(&[], &[]);
         let mut ring = ScoopRing::new();
@@ -1812,6 +1816,19 @@ mod tests {
         assert_eq!(ring.poll(|_| PollRead::Ready(101)), Some(101));
         ring.acquire_copy_slot().unwrap();
         assert_eq!(ring.poll(|_| PollRead::Ready(122)), Some(21));
+    }
+
+    #[test]
+    fn scoop_ring_waits_for_a_missed_copy_even_after_draining_all_slots() {
+        let mut ring = ScoopRing::new();
+        for _ in 0..SCOOP_RING {
+            ring.acquire_copy_slot().unwrap();
+        }
+        assert_eq!(ring.acquire_copy_slot(), None);
+        assert_eq!(ring.poll(|_| PollRead::Ready(100)), None);
+        assert_eq!(ring.poll(|_| unreachable!()), None);
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Ready(140)), Some(140));
     }
 
     #[test]

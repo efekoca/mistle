@@ -85,6 +85,7 @@ pub(crate) struct Scene {
     tree: Cell<Option<tree::Frame>>,
     tree_gifts: Cell<effects_core::tree::TreeGifts>,
     tree_gpu: Lazy<tree::Resources>,
+    unseen: Cell<effects_core::objects::Unseen>,
     aurora: Render,
     cozy: Render,
     water_detail: Render,
@@ -166,6 +167,7 @@ impl Scene {
             tree: Cell::default(),
             tree_gifts: Cell::default(),
             tree_gpu: Lazy::default(),
+            unseen: Cell::default(),
             aurora: render("aurora_vs", "aurora_fs")?,
             cozy: render("cozy_vs", "cozy_fs")?,
             water_detail: render("water_detail_vs", "water_detail_fs")?,
@@ -212,6 +214,17 @@ impl Scene {
         // write this counter has ended, so the four-byte read is safe.
         let total = unsafe { self.scooped.contents().cast::<u32>().read() };
         Some(total.wrapping_sub(self.scooped_read.replace(total)))
+    }
+
+    /// What the last frame had to leave out.
+    pub fn unseen(&self) -> effects_core::objects::Unseen {
+        self.unseen.get()
+    }
+
+    fn miss(&self, note: impl FnOnce(&mut effects_core::objects::Unseen)) {
+        let mut unseen = self.unseen.get();
+        note(&mut unseen);
+        self.unseen.set(unseen);
     }
 
     pub fn set_heap_generation(&self, generation: u64) {
@@ -458,6 +471,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
+        self.unseen.take();
         let stage = self.stage.get();
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, false);

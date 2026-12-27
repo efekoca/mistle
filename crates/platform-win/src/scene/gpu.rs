@@ -3,6 +3,7 @@
 use std::ffi::{CString, c_void};
 use std::ptr;
 
+use effects_core::objects::Unseen;
 use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
 use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -546,6 +547,7 @@ pub struct Scene {
     cozy_box_gpu: LazyPass<tree::SpritePass>,
     tree: Option<tree::Frame>,
     tree_gpu: LazyPass<tree::Pass>,
+    unseen: Unseen,
     scoop_staging: [ID3D11Buffer; SCOOP_RING],
     scoop_ring: ScoopRing,
     peak_staging: [ID3D11Buffer; PEAK_RING],
@@ -654,6 +656,7 @@ impl Scene {
             cozy_box_gpu: LazyPass::default(),
             tree: None,
             tree_gpu: LazyPass::default(),
+            unseen: Unseen::default(),
             scoop_staging,
             scoop_ring: ScoopRing::new(),
             peak_staging,
@@ -914,6 +917,11 @@ impl Scene {
     #[cfg(test)]
     pub(super) fn current_slot(&self) -> usize {
         self.current
+    }
+
+    /// What the last frame had to leave out.
+    pub fn unseen(&self) -> Unseen {
+        self.unseen
     }
 
     pub fn set_heap_generation(&mut self, generation: u64) {
@@ -1245,13 +1253,27 @@ impl Scene {
     }
 
     fn draw_box(&mut self, frame: effects_render::atlas::CozyBox, after_cat: bool) {
-        if let Some(pass) = self.cozy_box_gpu.get_or_init("cozy box", || {
+        let Some(pass) = self.cozy_box_gpu.get_or_init("cozy box", || {
             tree::SpritePass::cozy_box(&self.shared.device, &self.shared.context)
-        }) {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(&self.shared, frame.layers(after_cat));
-        }
+        }) else {
+            self.unseen.cozy_box = true;
+            return;
+        };
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        pass.draw(&self.shared, frame.layers(after_cat));
+    }
+
+    fn draw_tree(&mut self, frame: tree::Frame) {
+        let Some(pass) = self.tree_gpu.get_or_init("tree", || {
+            tree::Pass::new(&self.shared.device, &self.shared.context)
+        }) else {
+            self.unseen.tree = true;
+            return;
+        };
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        pass.draw(&self.shared, frame);
     }
 
     fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
@@ -1354,6 +1376,7 @@ impl Scene {
         let ran_granular = self.simulate(params, copies, next);
 
         self.shared.begin_transparent_pass(rtv, width, height);
+        self.unseen = Unseen::default();
 
         let stage = self.stage;
         if let Some(path) = stage
@@ -1392,14 +1415,8 @@ impl Scene {
         if ran_granular && let Some(pass) = self.granular.as_ref() {
             pass.draw(&self.shared, next);
         }
-        if let Some(frame) = self.tree
-            && let Some(pass) = self.tree_gpu.get_or_init("tree", || {
-                tree::Pass::new(&self.shared.device, &self.shared.context)
-            })
-        {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(&self.shared, frame);
+        if let Some(frame) = self.tree {
+            self.draw_tree(frame);
         }
         let dressed = snowman::is_active(params.ball_count, self.snowmen)
             && if let Some(pass) = self.snowman_gpu.get_or_init("snowman", || {
@@ -1456,6 +1473,7 @@ impl Scene {
         if !inside {
             drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
         }
+        self.unseen.cat = cat.is_some() && !drew_cat;
         let in_paws = if drew_cat { grasp } else { 0 };
         self.draw_balls(
             params,

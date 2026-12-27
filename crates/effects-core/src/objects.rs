@@ -45,6 +45,14 @@ pub struct HitArea {
     pub kind: HitKind,
 }
 
+/// What stands here but could not be drawn, as when memory is short. It takes no clicks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unseen {
+    pub cat: bool,
+    pub tree: bool,
+    pub cozy_box: bool,
+}
+
 /// Balls on one screen at most; mirrors `BALLS` in snow.wgsl.
 pub const BALLS: usize = 24;
 /// Balls in a snowman at most.
@@ -550,6 +558,7 @@ pub struct Desk {
     tree: tree::Placement,
     cozy_box: cozy_box::Placement,
     cat: cat::Placement,
+    unseen: Unseen,
     width: f64,
     floor: f64,
     next_id: u64,
@@ -593,6 +602,7 @@ impl Desk {
             tree: tree::Placement::default(),
             cozy_box: cozy_box::Placement::default(),
             cat: cat::Placement::default(),
+            unseen: Unseen::default(),
             width,
             floor: height,
             next_id: 0,
@@ -1362,6 +1372,10 @@ impl Desk {
 
     pub fn dragging_tree(&self) -> bool {
         matches!(self.hold, Some(Hold::Tree(_)))
+    }
+
+    pub fn set_unseen(&mut self, unseen: Unseen) {
+        self.unseen = unseen;
     }
 
     /// Small interactive hit panel region under `at`, what is drawn last first.

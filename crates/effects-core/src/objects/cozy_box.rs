@@ -195,7 +195,7 @@ impl Desk {
     }
 
     pub fn cozy_box_hit(&self, at: [f64; 2]) -> Option<Rect> {
-        let [x, y] = self.cozy_box_base()?;
+        let [x, y] = self.cozy_box_base().filter(|_| !self.unseen.cozy_box)?;
         // Inset the sloped rim and base. Leave the contact shadow click-through.
         for (top, bottom, left, right) in [
             (35., 32., -16., -11.),

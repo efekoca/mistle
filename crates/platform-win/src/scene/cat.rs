@@ -446,7 +446,6 @@ impl BindPlan {
 mod sys {
     use std::ptr;
 
-    use effects_core::CatCoat;
     use effects_render::COLS;
     use effects_render::cat::{BedFrame, Cat};
     use windows::Win32::Graphics::Direct3D11::{
@@ -466,6 +465,7 @@ mod sys {
         compile_graphics_with_base_instance, create_dynamic_cbuffer, create_dynamic_index_buffer,
         create_dynamic_raw_srv_buffer, create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
     };
+    use crate::scene::plan::LazyPass;
 
     pub(crate) struct Pass {
         plan: BindPlan,
@@ -475,7 +475,7 @@ mod sys {
         vertices: ID3D11Buffer,
         vertices_srv: ID3D11ShaderResourceView,
         indices: ID3D11Buffer,
-        texture: Option<CaptureTexture>,
+        texture: LazyPass<CaptureTexture>,
         bed_staging: [ID3D11Buffer; BED_RING],
         bed_ring: BedRing,
         bed_scratch: Box<[[u32; COLS]; BED_ROWS]>,
@@ -541,7 +541,7 @@ mod sys {
                 vertices,
                 vertices_srv,
                 indices,
-                texture: None,
+                texture: LazyPass::Empty,
                 bed_staging,
                 bed_ring: BedRing::new(),
                 bed_scratch: Box::new([[0u32; COLS]; BED_ROWS]),
@@ -562,21 +562,7 @@ mod sys {
         }
 
         pub(crate) fn clear_texture(&mut self) {
-            self.texture = None;
-        }
-
-        fn capture_srv(
-            &mut self,
-            shared: &Shared,
-            coat: CatCoat,
-            index: usize,
-            pixels: &[u8],
-        ) -> Result<ID3D11ShaderResourceView, String> {
-            let texture = match &mut self.texture {
-                Some(texture) => texture,
-                None => self.texture.insert(CaptureTexture::new(&shared.device)?),
-            };
-            texture.frame(&shared.context, coat, index, pixels)
+            self.texture = LazyPass::Empty;
         }
 
         pub(crate) fn draw(
@@ -593,7 +579,11 @@ mod sys {
             let Some((index, pixels)) = drawing.preview_frame() else {
                 return false;
             };
-            let atlas_srv = match self.capture_srv(shared, coat, index, pixels) {
+            let make = || CaptureTexture::new(&shared.device);
+            let Some(texture) = self.texture.get_or_init("cat texture", make) else {
+                return false;
+            };
+            let atlas_srv = match texture.frame(&shared.context, coat, index, pixels) {
                 Ok(srv) => srv,
                 Err(err) => {
                     super::CAPTURES.fail(&err);

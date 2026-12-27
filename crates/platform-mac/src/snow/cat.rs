@@ -238,10 +238,11 @@ impl Scene {
             enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
         }
         let pipeline = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
-        let Some(cat) = self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs")) else {
-            return false;
-        };
-        let Some(texture) = r.textures.texture(&self.library, index, pixels) else {
+        let (Some(cat), Some(texture)) = (
+            self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs")),
+            r.textures.texture(&self.library, index, pixels),
+        ) else {
+            self.miss(|unseen| unseen.cat = true);
             return false;
         };
         // Metal copies the small quads into this command buffer. No

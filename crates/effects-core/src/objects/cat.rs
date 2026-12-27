@@ -285,7 +285,8 @@ impl Desk {
     }
 
     pub fn cat_hit(&self, at: [f64; 2]) -> Option<Rect> {
-        self.cat.target.as_ref()?.hit_rect(at)
+        let target = self.cat.target.as_ref()?;
+        target.hit_rect(at).filter(|_| !self.unseen.cat)
     }
 
     pub fn holding_cat(&self) -> bool {
@@ -333,7 +334,7 @@ impl Desk {
         let Some(target) = &self.cat.target else {
             return false;
         };
-        if target.hit_rect(at).is_none() {
+        if self.cat_hit(at).is_none() {
             return false;
         }
         let mut drag = Drag::new(at, seen, target.anchor);
@@ -370,7 +371,7 @@ impl Desk {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::objects::{Desks, HitKind, NEW_RADIUS};
+    use crate::objects::{Desks, HitKind, NEW_RADIUS, Unseen};
     use crate::{ObjectLayer, Window};
 
     /// A cat that fills the points `shape` picks, seen from the ground under the picture.
@@ -393,6 +394,44 @@ pub(super) mod tests {
             corner: [anchor[0] - 56., anchor[1] - 55.],
             axes: [[1., 0.], [0., 1.]],
         }
+    }
+
+    #[test]
+    fn what_could_not_be_drawn_takes_no_clicks() {
+        let mut desk = Desk::new(1600., 500., &[]);
+        desk.set_tree(true, false);
+        desk.set_cozy_box(true);
+        desk.step_on_desktop(1. / 30., None, &[]);
+        desk.set_cat(Some(sample_target([400., 480.])));
+        let [tree_x, tree_y] = desk.tree_base().unwrap();
+        let [box_x, box_y] = desk.cozy_box_base().unwrap();
+        let on = [
+            [400., 448.],
+            [tree_x, tree_y - 60.],
+            [box_x + 10., box_y - 12.],
+        ];
+        let taken = |desk: &mut Desk| {
+            on.map(|at| {
+                let hit = desk.hit_area(at, &[], None, ObjectLayer::Front, false);
+                let taken = desk.grab(at, 0.);
+                desk.cancel_drag(0.);
+                assert_eq!(hit.is_some(), taken);
+                taken
+            })
+        };
+        assert_eq!(taken(&mut desk), [true; 3]);
+        for (i, name) in ["cat", "tree", "box"].into_iter().enumerate() {
+            desk.set_unseen(Unseen {
+                cat: i == 0,
+                tree: i == 1,
+                cozy_box: i == 2,
+            });
+            let mut expected = [true; 3];
+            expected[i] = false;
+            assert_eq!(taken(&mut desk), expected, "{name}");
+        }
+        desk.set_unseen(Unseen::default());
+        assert_eq!(taken(&mut desk), [true; 3]);
     }
 
     fn sample_target(anchor: [f64; 2]) -> CatTarget {

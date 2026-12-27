@@ -364,7 +364,7 @@ impl Desk {
             42, 48, 40, 42, 39, 42, 43, 48, 54, 60, // 120..160
             47, 31, 11, 11, 11, 11, 11, 11, 11, 10, // 160..200
         ];
-        let [x, bottom] = self.tree_base()?;
+        let [x, bottom] = self.tree_base().filter(|_| !self.unseen.tree)?;
         let scale = self.tree_scale();
         // Use the same screen coordinate for each shared edge. Fractional scales can
         // otherwise leave a dead row when the pointer falls exactly between two bands.

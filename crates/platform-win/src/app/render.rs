@@ -1743,6 +1743,7 @@ impl RenderState {
                         None
                     };
                     desk.set_cat(cat_target);
+                    desk.set_unseen(scene.unseen());
                     let under = local_pointer.and_then(|at| {
                         mon.snow.params().desktop_hover(
                             desk,
@@ -1802,6 +1803,7 @@ impl RenderState {
                     if cat_owner == Some(screen_index) {
                         if status == PresentStatus::Presented
                             && mon.active_gate.load(Acquire)
+                            && !scene.unseen().cat
                             && let Some(resident) = &scene.cat
                         {
                             crate::purr::OUTPUT.update::<crate::purr::Windows>(resident.cat.purr());

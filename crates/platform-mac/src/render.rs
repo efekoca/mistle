@@ -360,6 +360,7 @@ impl Ticker {
             };
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
+                desk.set_unseen(s.scene.unseen());
                 pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, snow.params()))
             });
             tell_hover(s, under, frame, now);
@@ -381,7 +382,7 @@ impl Ticker {
             COUNTERS.paused_frames.fetch_add(1, Relaxed);
         }
         if let Some(sample) = s.scene.cat_purr() {
-            if s.can_start() {
+            if s.can_start() && !s.scene.unseen().cat {
                 crate::purr::OUTPUT.update::<crate::purr::Mac>(sample);
             } else {
                 crate::purr::OUTPUT.stop();

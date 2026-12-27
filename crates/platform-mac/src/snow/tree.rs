@@ -235,18 +235,23 @@ impl Scene {
     }
 
     pub(super) fn draw_tree(&self, enc: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
-        let Some(frame) = self.tree.get() else {
-            return;
-        };
-        let Some(gpu) = self.tree_gpu.get_or(|| Resources::new(&self.library)) else {
-            return;
-        };
+        if let Some(frame) = self.tree.get()
+            && self.draw_tree_frame(enc, frame).is_none()
+        {
+            self.miss(|unseen| unseen.tree = true);
+        }
+    }
+
+    fn draw_tree_frame(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        frame: Frame,
+    ) -> Option<()> {
+        let gpu = self.tree_gpu.get_or(|| Resources::new(&self.library))?;
         let gifts = self.tree_gifts.get();
         let mut cache = gpu.cache.borrow_mut();
         let Cache { atlas, batch } = &mut *cache;
-        let Some(atlas) = atlas.get_or(|| tree_texture(&self.library, gifts)) else {
-            return;
-        };
+        let atlas = atlas.get_or(|| tree_texture(&self.library, gifts))?;
         let batch = match batch {
             Some(batch) if batch.layout == frame.layout => batch,
             slot => slot.insert(frame.layout.build(gifts)),
@@ -257,6 +262,7 @@ impl Scene {
             [sprites[i].glow, sprites[i + BULBS].glow] = lights::glow(&tree, reduced, i, frame.now);
         }
         draw_sprites(enc, &gpu.pipeline, atlas, &batch.sprites, batch.count);
+        Some(())
     }
 
     pub fn set_cozy_box(&self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
@@ -275,6 +281,7 @@ impl Scene {
     ) {
         let slot = self.cozy_box_gpu.borrow();
         let Some(gpu) = slot.get_or(|| BoxResources::new(&self.library)) else {
+            self.miss(|unseen| unseen.cozy_box = true);
             return;
         };
         let layers = frame.layers(after_cat);
