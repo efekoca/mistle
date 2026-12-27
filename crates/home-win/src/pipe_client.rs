@@ -455,7 +455,7 @@ fn run_session(
     let mut read_pending = false;
     let mut reconnect_grace: Option<Duration> = None;
 
-    'session: loop {
+    'session: while !shutdown.is_signaled() {
         // Flush any queued writes before blocking if wake is already signaled.
         if wake.is_signaled() {
             let _ = wake.reset();
