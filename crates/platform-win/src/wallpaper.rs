@@ -307,6 +307,13 @@ fn can_show(path: &str, themes: Option<&Path>) -> bool {
             && Path::new(path).metadata().is_ok_and(there)
 }
 
+/// Whether the drive or share of `path` is there without the picture.
+#[cfg(any(windows, test))]
+fn is_lost(path: &str, themes: Option<&Path>) -> bool {
+    let root = Path::new(path).ancestors().last();
+    root.is_some_and(Path::is_dir) && !can_show(path, themes)
+}
+
 #[cfg(any(windows, test))]
 fn is_windows_copy(path: &str, themes: &Path) -> bool {
     let (path, themes) = (
@@ -322,8 +329,11 @@ fn is_windows_copy(path: &str, themes: &Path) -> bool {
 /// Where Windows keeps its copies of the pictures.
 #[cfg(windows)]
 fn themes_folder() -> Option<PathBuf> {
-    let roaming = std::env::var_os("APPDATA")?;
-    Some(Path::new(&roaming).join(r"Microsoft\Windows\Themes"))
+    use windows::Win32::UI::Shell::FOLDERID_RoamingAppData;
+
+    let roaming = (std::env::var_os("APPDATA").map(PathBuf::from))
+        .or_else(|| crate::known_folder(&FOLDERID_RoamingAppData))?;
+    Some(roaming.join(r"Microsoft\Windows\Themes"))
 }
 
 fn path_to_win_string(path: &Path) -> Option<String> {
@@ -2555,6 +2565,16 @@ mod tests {
         assert!(
             can_show("", None) && can_show(dir.0.join("Themes/mine.jpg").to_str().unwrap(), None)
         );
+    }
+
+    #[test]
+    fn a_picture_is_lost_only_where_its_drive_is_there_without_it() {
+        let dir = TempDir::new("is-lost");
+        let mine = dir.0.join("mine.jpg");
+        let lost = |file: &Path| is_lost(file.to_str().unwrap(), None);
+        assert!(lost(&mine) && !lost(Path::new(r"Q:\mine.jpg")));
+        std::fs::write(&mine, "jpeg").unwrap();
+        assert!(!lost(&mine));
     }
 
     #[test]

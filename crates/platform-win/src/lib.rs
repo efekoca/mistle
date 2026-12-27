@@ -55,11 +55,16 @@ fn settings_in(known_folder: Option<&Path>, env_local_app_data: Option<&Path>) -
 
 #[cfg(windows)]
 fn known_local_app_data() -> Option<PathBuf> {
+    known_folder(&windows::Win32::UI::Shell::FOLDERID_LocalAppData)
+}
+
+#[cfg(windows)]
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
 
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
     struct CoTaskMem(*mut std::ffi::c_void);
     impl Drop for CoTaskMem {
@@ -71,12 +76,12 @@ fn known_local_app_data() -> Option<PathBuf> {
         }
     }
 
-    // SAFETY: `FOLDERID_LocalAppData` is a valid known-folder GUID; the returned buffer is freed
-    // by `CoTaskMem` via `CoTaskMemFree`.
-    let raw = match unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) } {
+    // SAFETY: `id` is a valid known-folder GUID; the returned buffer is freed by `CoTaskMem` via
+    // `CoTaskMemFree`.
+    let raw = match unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) } {
         Ok(ptr) => ptr,
         Err(e) => {
-            eprintln!("SHGetKnownFolderPath(FOLDERID_LocalAppData): {e}");
+            eprintln!("SHGetKnownFolderPath({id:?}): {e}");
             return None;
         }
     };

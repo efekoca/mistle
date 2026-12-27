@@ -2,27 +2,26 @@
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use effects_core::wallpaper::schedule::TimeOfDay;
 use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
 };
 use windows::core::{PCWSTR, PWSTR};
 
 use super::{
-    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path, named,
-    themes_folder,
+    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path, is_lost,
+    named, themes_folder,
 };
 use crate::geometry::PixelRect;
 
@@ -94,16 +93,13 @@ fn encode_wide_z(text: &str) -> Result<Vec<u16>, String> {
     Ok(text.encode_utf16().chain([0]).collect())
 }
 
-/// Whether `path` lies on a drive of this PC that is there. It never waits for a network.
-fn is_on_local_drive(path: &str) -> bool {
-    let path = clean_win_path(path);
-    let [drive, b':', b'\\', ..] = path.as_bytes() else {
-        return false;
-    };
-    let root = [(*drive).into(), b':'.into(), b'\\'.into(), 0u16];
-    // SAFETY: `root` is a NUL-terminated UTF-16 buffer.
-    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
-    matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE) && Path::new(&path[..3]).is_dir()
+/// What `look` finds, unless it takes longer than `LOOK`.
+fn soon<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    /// A share that is away can take half a minute to say so.
+    const LOOK: Duration = Duration::from_secs(2);
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || tell.send(look()));
+    told.recv_timeout(LOOK).ok()
 }
 
 /// Windows takes about half a second to put a picture up, and a third to take it down.
@@ -290,7 +286,8 @@ impl Backend for DesktopWallpaperBackend {
     }
 
     fn is_lost(&self, path: &str) -> bool {
-        is_on_local_drive(path) && !self.can_show(path)
+        let (path, themes) = (path.to_owned(), self.themes.clone());
+        soon(move || is_lost(&path, themes.as_deref())).unwrap_or(false)
     }
 }
 
