@@ -59,6 +59,11 @@ const privacyItems = (cat) => [
     title: "Idle time",
     detail: `Used to time Hesper’s visits and keep ${cat} calm while you work.`,
   },
+  {
+    icon: "microphone",
+    title: "Microphone status",
+    detail: `Checked only while the purr is on, so ${cat} stays quiet during calls. Mistle never listens.`,
+  },
 ];
 
 export function renderGeneralTab({

@@ -577,6 +577,7 @@ struct PrivacySection: View {
         ("battery", "Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
         ("timer", "Local time", "Used for time-of-day winter scenes."),
         ("idle", "Idle time", "Used to time Hesper’s visits and keep \(cat) calm while you work."),
+        ("microphone", "Microphone status", "Checked only while the purr is on, so \(cat) stays quiet during calls. Mistle never listens."),
     ] }
 
     var body: some View {
