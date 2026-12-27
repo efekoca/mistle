@@ -579,8 +579,39 @@ struct Screens {
     rig: Rig,
     current: RefCell<Arrangement>,
     number: Cell<u64>,
-    retry: Cell<RetryBackoff>,
-    waiting: Cell<bool>,
+    later: RefCell<Later>,
+}
+
+/// One later try at most, however often the screens change until then.
+struct Later {
+    backoff: RetryBackoff,
+    due: Option<u64>,
+}
+
+impl Default for Later {
+    fn default() -> Self {
+        Self {
+            backoff: RetryBackoff::REFUSED,
+            due: None,
+        }
+    }
+}
+
+impl Later {
+    /// When the next try is due and in how long, unless one is waited for.
+    fn after_failure(&mut self, now: u64) -> Option<(u64, Duration)> {
+        if self.due.is_some() {
+            return None;
+        }
+        let delay = Duration::from_nanos(self.backoff.record_failure(now));
+        self.due = self.backoff.next_retry_ns();
+        Some((self.due?, delay))
+    }
+
+    /// Whether the try of that time is still wanted, which it is once.
+    fn is_wanted(&mut self, due: u64) -> bool {
+        self.due.take_if(|next| *next == due).is_some()
+    }
 }
 
 impl Screens {
@@ -591,6 +622,7 @@ impl Screens {
         let now = arrangement(mtm);
         let number = self.number.get();
         if *self.current.borrow() == now {
+            self.later.take();
             let (areas, work_areas) = areas(mtm);
             windows::set_areas(number, areas);
             render::set_work_areas(work_areas);
@@ -602,7 +634,7 @@ impl Screens {
             self.try_later(mtm);
             return;
         };
-        self.retry.set(RetryBackoff::REFUSED);
+        self.later.take();
         let number = number + 1;
         self.number.set(number);
         self.current.replace(now);
@@ -615,22 +647,19 @@ impl Screens {
         control::screens_changed(mtm);
     }
 
-    /// Once for all the changes that come until then.
     fn try_later(self: &Rc<Self>, mtm: MainThreadMarker) {
-        if self.waiting.replace(true) {
+        let Some((due, delay)) = self.later.borrow_mut().after_failure(now_ns()) else {
             return;
-        }
-        let mut retry = self.retry.get();
-        let delay = Duration::from_nanos(retry.record_failure(now_ns()));
-        self.retry.set(retry);
+        };
         eprintln!("Could not prepare the snow. Trying again in {delay:?}.");
         let screens = MainThreadBound::new(self.clone(), mtm);
         let when = DispatchTime::try_from(delay).expect("short delay");
         let _ = DispatchQueue::main().after(when, move || {
             let mtm = MainThreadMarker::new().expect("main queue");
             let screens = screens.get(mtm);
-            screens.waiting.set(false);
-            screens.refresh(mtm);
+            if screens.later.borrow_mut().is_wanted(due) {
+                screens.refresh(mtm);
+            }
         });
     }
 }
@@ -645,8 +674,7 @@ fn follow_screens(
         rig,
         current: RefCell::new(initial),
         number: Cell::new(0),
-        retry: Cell::new(RetryBackoff::REFUSED),
-        waiting: Cell::new(false),
+        later: RefCell::default(),
     });
     if screens.current.borrow().is_empty() {
         // Metal refused the snow at launch.
@@ -690,6 +718,25 @@ mod tests {
     #[test]
     fn no_metal_device_prevents_overlay_startup() {
         assert!(Rig::new(None).is_none());
+    }
+
+    #[test]
+    fn displays_that_came_up_leave_no_old_try_behind() {
+        let mut later = Later::default();
+        let mut now = 0;
+        for _ in 0..5 {
+            now = later.after_failure(now).unwrap().0;
+            assert!(later.is_wanted(now) && !later.is_wanted(now));
+        }
+        let (old, delay) = later.after_failure(now).unwrap();
+        assert_eq!(delay, Duration::from_secs(60));
+        assert_eq!(later.after_failure(now), None, "a second try for one wait");
+
+        later = Later::default();
+        let (next, delay) = later.after_failure(now + 1).unwrap();
+        assert_eq!(delay, Duration::from_secs(2));
+        assert!(!later.is_wanted(old));
+        assert!(later.is_wanted(next));
     }
 
     #[test]
