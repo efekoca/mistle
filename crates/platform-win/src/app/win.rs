@@ -38,14 +38,14 @@ use windows::Win32::System::Time::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW,
-    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW, PostQuitMessage,
-    RegisterWindowMessageW, ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage,
-    USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE,
-    WM_TIMER, WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE,
+    GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, KillTimer, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW,
+    PostQuitMessage, RegisterWindowMessageW, ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer,
+    TranslateMessage, USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION,
+    WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
 };
 use windows::core::{PCWSTR, PWSTR, s, w};
 
@@ -165,7 +165,11 @@ struct EventHook(Vec<HWINEVENTHOOK>);
 
 impl EventHook {
     fn foreground() -> Option<Self> {
-        let events = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND];
+        let events = [
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_SWITCHEND,
+            EVENT_SYSTEM_MINIMIZEEND,
+        ];
         Self::install(&events, foreground_event_proc, 0, 0)
     }
 
@@ -217,14 +221,17 @@ impl Drop for EventHook {
 unsafe extern "system" fn foreground_event_proc(
     _: HWINEVENTHOOK,
     event: u32,
-    _: HWND,
+    hwnd: HWND,
     _: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
-    refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
-    if hide::follow(TIMER_HIDE_FOLLOW, true) {
+    let restored = (event == EVENT_SYSTEM_MINIMIZEEND).then_some(hwnd);
+    if restored.is_none() {
+        refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
+    }
+    if hide::follow(TIMER_HIDE_FOLLOW, true, restored) {
         show_else();
     }
 }
@@ -2872,7 +2879,7 @@ unsafe extern "system" fn control_wnd_proc(
             TIMER_HESPER_POLL => poll_hesper_surprise(),
             TIMER_HIDE_FOLLOW => {
                 apply_timer(hwnd, TIMER_HIDE_FOLLOW, None);
-                if hide::follow(TIMER_HIDE_FOLLOW, false) {
+                if hide::follow(TIMER_HIDE_FOLLOW, false, None) {
                     show_else();
                 }
             }

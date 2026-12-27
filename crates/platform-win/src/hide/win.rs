@@ -35,6 +35,7 @@ const SLIDE: Duration = Duration::from_secs(5);
 struct Away {
     control: HWND,
     since: Instant,
+    restored: HWND,
     /// The windows that were on show, the front one first.
     windows: Vec<HWND>,
     /// The desktop of the Explorer that minimised them.
@@ -87,6 +88,7 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     AWAY.set(Some(Away {
         control,
         since: Instant::now(),
+        restored: HWND::default(),
         windows,
         shell: unsafe { GetShellWindow() },
         looks: 0,
@@ -99,9 +101,19 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
 /// Whether an app that came to the front ends it. A window that was minimised may still be on its
 /// way up, and an app may not show its first one yet, so `timer` asks `control` to look again.
 /// `switched` tells that another window has just come to the front.
-pub(crate) fn follow(timer: usize, switched: bool) -> bool {
+pub(crate) fn follow(timer: usize, switched: bool, restored: Option<HWND>) -> bool {
     let control = AWAY.with_borrow_mut(|away| {
-        let away = away.as_mut().filter(|a| a.since.elapsed() > SETTLE)?;
+        let away = away.as_mut()?;
+        // The foreground and restore events can arrive in either order. During minimisation
+        // only a window that came back up can distinguish a switch from one left on screen.
+        if let Some(hwnd) = restored {
+            away.restored = hwnd;
+        }
+        if (restored.is_some() || away.since.elapsed() <= SETTLE)
+            && (away.restored.is_invalid() || unsafe { GetForegroundWindow() } != away.restored)
+        {
+            return None;
+        }
         if switched {
             away.looks = LOOKS;
         }
@@ -222,7 +234,7 @@ mod tests {
     #[test]
     fn looking_for_icons_and_apps_changes_nothing() {
         let _ = (icons(), tracking::app_windows(), tracking::app_in_front());
-        assert!(!active() && !follow(0, true) && taskbar_leaving().is_none());
+        assert!(!active() && !follow(0, true, None) && taskbar_leaving().is_none());
         end();
     }
 }
