@@ -129,6 +129,12 @@ function Format-Manifest {
     return $rendered
 }
 
+# Mistle reads the exact name, while PowerShell takes any case for the same.
+function Test-JsonProperty {
+    param($Object, [string]$Name)
+    return @($Object.PSObject.Properties | Where-Object { $_.Name -ceq $Name }).Count -eq 1
+}
+
 function Get-ValidatedWallpapers {
     param([AllowEmptyString()][string]$Dir)
 
@@ -160,23 +166,25 @@ function Get-ValidatedWallpapers {
         }
 
         try {
-            $schedule = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json
+            $schedule = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json -NoEnumerate
         }
         catch {
             throw "Failed to parse wallpaper schedule '$($jsonFile.FullName)': $_"
         }
 
         # Mistle reads these types strictly, while PowerShell would convert them on the way.
-        if (-not ($schedule -is [pscustomobject]) -or ($null -eq $schedule.PSObject.Properties['frames']) -or -not ($schedule.frames -is [array])) {
+        if (-not ($schedule -is [pscustomobject]) -or -not (Test-JsonProperty $schedule 'frames') -or -not ($schedule.frames -is [array])) {
             throw "Wallpaper schedule '$($jsonFile.FullName)' is missing a 'frames' array."
         }
-        if (($null -ne $schedule.PSObject.Properties['scene']) -and ($null -ne $schedule.scene)) {
+        if ((Test-JsonProperty $schedule 'scene') -and ($null -ne $schedule.scene)) {
             if (-not ($schedule.scene -is [string]) -or ($schedule.scene -cne $scene)) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' declares scene '$($schedule.scene)' instead of '$scene'."
             }
         }
         foreach ($side in 'width', 'height') {
-            $size = if ($null -ne $schedule.PSObject.Properties[$side]) { $schedule.$side } else { $null }
+            $size = $null
+            # The output of an if would lose the brackets of [1].
+            if (Test-JsonProperty $schedule $side) { $size = $schedule.$side }
             if (($null -ne $size) -and (-not ($size -is [int] -or $size -is [long]) -or ($size -le 0) -or ($size -gt 4294967295))) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has a $side that is not a positive whole number."
             }
@@ -189,7 +197,7 @@ function Get-ValidatedWallpapers {
 
         $seenTimes = [System.Collections.Generic.HashSet[int]]::new()
         foreach ($frame in $frames) {
-            if (-not ($frame -is [pscustomobject]) -or ($null -eq $frame.PSObject.Properties['file']) -or ($null -eq $frame.PSObject.Properties['from'])) {
+            if (-not ($frame -is [pscustomobject]) -or -not (Test-JsonProperty $frame 'file') -or -not (Test-JsonProperty $frame 'from')) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has a frame entry missing 'file' or 'from'."
             }
             if (-not ($frame.file -is [string]) -or -not ($frame.from -is [string])) {

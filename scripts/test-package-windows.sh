@@ -47,12 +47,19 @@ done
 version 0.1.0
 refuses "refuses versions below 1.0.0" -Store
 
-# PowerShell reads both of these, but Mistle doesn't.
+# PowerShell reads all of these, but Mistle doesn't.
 good=$(cat "$tmp/target/windows-wallpapers/fjord-1x1.json")
-schedule '{"frames":{"file":"day.jpg","from":"06:00"}}'
-refuses "missing a 'frames' array"
-schedule '{"width":"1","frames":[{"file":"day.jpg","from":"06:00"}]}'
-refuses "width that is not a positive whole number"
+frames='[{"file":"day.jpg","from":"06:00"}]'
+for bad in '{"frames":{"file":"day.jpg","from":"06:00"}}' "{\"Frames\":$frames}" "[{\"frames\":$frames}]"; do
+    schedule "$bad"
+    refuses "missing a 'frames' array"
+done
+for width in '"1"' '[1]'; do
+    schedule "{\"width\":$width,\"frames\":$frames}"
+    refuses "width that is not a positive whole number"
+done
+schedule '{"frames":[{"File":"day.jpg","from":"06:00"}]}'
+refuses "missing 'file' or 'from'"
 schedule "$good"
 
 version 1.2.3
