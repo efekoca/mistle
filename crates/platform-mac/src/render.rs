@@ -789,7 +789,7 @@ impl ScreenRender {
         let size = self.snow.borrow().params().screen.map(f64::from);
         let dock = *self.dock.lock().unwrap();
         self.visit_windows(true)
-            .is_some_and(|windows| Visit::clear_path(size, dock, &windows))
+            .is_some_and(|windows| self.visit.borrow().clear_path(size, dock, &windows))
     }
 }
 

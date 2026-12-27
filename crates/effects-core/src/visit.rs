@@ -36,6 +36,10 @@ const FADE: f64 = 0.45;
 const NOTICED: f64 = 3.;
 /// How far ahead of the greeting the cat sits that Hesper strokes.
 pub(crate) const GAP: f64 = 72.32;
+/// How far from the left end of the lane the cat has to sit for Hesper to fit in beside it, and
+/// for the visit to begin at a gate.
+pub(crate) const MEETING: f64 = BACK + GAP;
+pub(crate) const ENTRANCE: f64 = MEETING + SPEED;
 /// Hesper needs this much way to change step for a cat that has moved.
 const AHEAD: f64 = 3. * CYCLE;
 
@@ -103,6 +107,7 @@ impl Lane {
                     right,
                     y: d.y,
                     dock: true,
+                    beside: false,
                 });
             }
         }
@@ -111,12 +116,45 @@ impl Lane {
             right: width,
             y: height,
             dock: false,
+            beside: false,
         })
     }
 
+    /// The floor to the left or to the right of the Dock.
+    fn beside([width, height]: [f64; 2], dock: Option<Rect>, left: bool) -> Option<Self> {
+        let d = shelf(dock, height)?;
+        let (left, right) = if left {
+            (0., d.x)
+        } else {
+            (d.x + d.width, width)
+        };
+        Some(Self {
+            left,
+            right,
+            y: height,
+            dock: false,
+            beside: true,
+        })
+    }
+
+    /// The same ground with the Dock as it is now.
+    fn now(self, size: [f64; 2], dock: Option<Rect>) -> Option<Self> {
+        if self.beside {
+            // It keeps its ends when the Dock goes away.
+            Some(Self::beside(size, dock, self.left == 0.).unwrap_or(self))
+        } else {
+            Self::walkable(size, dock)
+        }
+    }
+
     fn band(&self) -> Rect {
-        // Leave room for the hat even on a full bed of snow.
-        let height = HEIGHT + if self.dock { 12. } else { 22. };
+        // Leave room for the hat even on a full bed of snow. Beside the Dock windows end as low as
+        // its top.
+        let height = match self {
+            Self { beside: true, .. } => HEIGHT,
+            Self { dock: true, .. } => HEIGHT + 12.,
+            _ => HEIGHT + 22.,
+        };
         Rect::new(
             self.left,
             self.y - height + FIT_EPSILON,
@@ -380,6 +418,7 @@ pub enum Arrival {
 
 /// Settles the stop before the first step. Only the cat is followed after that.
 pub struct Plan {
+    size: [f64; 2],
     lane: Lane,
     stop: f64,
     destination: Destination,
@@ -398,7 +437,6 @@ impl Plan {
         arrival: Arrival,
     ) -> Option<Self> {
         let lane = Lane::walkable(size, dock)?;
-        let covered = matches!(arrival, Arrival::Surprise { .. }) && !lane.clear(windows);
         let front = objects.is_some_and(|(_, layer)| layer == ObjectLayer::Front);
         let before = if front { &[] } else { windows };
         let (stop, destination) =
@@ -411,26 +449,44 @@ impl Plan {
             } else {
                 return None;
             };
-        Some(Self {
+        let mut plan = Self {
+            size,
             lane,
             stop,
             destination,
             arrival,
-            covered,
+            covered: false,
             front,
-        })
+        };
+        plan.look_for(windows);
+        Some(plan)
     }
 
-    /// Goes to a cat that can wait on the lane, and keeps out of the way of any other.
+    /// Only a surprise minds the windows in its way.
+    fn look_for(&mut self, windows: &[Window]) {
+        self.covered =
+            matches!(self.arrival, Arrival::Surprise { .. }) && !self.lane.clear(windows);
+    }
+
+    /// Goes to a cat that can wait on the lane or on the floor beside the Dock, and keeps out of
+    /// the way of any other.
     pub fn meet(mut self, cat: CatPlace, windows: &[Window], dock: Option<Rect>) -> Self {
-        let level = (cat.space.y + cat.space.height - self.lane.y).abs() < 1.;
-        let stop = cat.seat.map(|x| x - GAP);
         let before = if self.front { &[] } else { windows };
-        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, before, dock)) {
-            (self.stop, self.destination) = (stop, Destination::Cat);
-            return self;
-        }
-        self.avoid(cat.space, windows, dock)
+        let left = dock.is_some_and(|d| cat.space.x < d.x);
+        let lanes = [Some(self.lane), Lane::beside(self.size, dock, left)];
+        let met = cat.seat.map(|x| x - GAP).and_then(|stop| {
+            let waits = |lane: &Lane| {
+                (cat.space.y + cat.space.height - lane.y).abs() < 1.
+                    && lane.room_for_cat(stop, before, dock)
+            };
+            Some((lanes.into_iter().flatten().find(waits)?, stop))
+        });
+        let Some((lane, stop)) = met else {
+            return self.avoid(cat.space, windows, dock);
+        };
+        (self.lane, self.stop, self.destination) = (lane, stop, Destination::Cat);
+        self.look_for(windows);
+        self
     }
 
     /// Reserve the cat's last stride without treating it as a covering window.
@@ -488,7 +544,7 @@ impl Plan {
             elapsed: 0.,
             // The star and gates extend beyond the band checked for windows.
             staged: !automatic
-                && lane.dock
+                && (lane.dock || lane.beside)
                 && star_path::fits(lane.length(), lane.y)
                 && stop - lane.left >= BACK + SPEED
                 && lane.right - stop >= FRONT + SPEED,
@@ -523,8 +579,12 @@ impl Visit {
         }
     }
 
-    pub fn on_dock(&self) -> Option<bool> {
-        self.0.as_ref().map(|t| t.track.lane.dock)
+    /// Whether Hesper's way leads past `x` on top of the Dock, or on the floor.
+    pub fn passes(&self, x: f64, dock: bool) -> bool {
+        self.0.as_ref().is_some_and(|t| {
+            let lane = t.track.lane;
+            lane.dock == dock && (!lane.beside || (lane.left..=lane.right).contains(&x))
+        })
     }
 
     /// Screen-space bounding box of Hesper while visible on the lane.
@@ -600,8 +660,10 @@ impl Visit {
         }
     }
 
-    pub fn clear_path(size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> bool {
-        Lane::walkable(size, dock).is_some_and(|lane| lane.clear(windows))
+    /// Whether no window is in the way of the visit under way.
+    pub fn clear_path(&self, size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> bool {
+        let lane = self.0.as_ref().and_then(|t| t.track.lane.now(size, dock));
+        lane.is_some_and(|lane| lane.clear(windows))
     }
 
     pub fn end(&mut self) {
@@ -642,7 +704,8 @@ impl Visit {
     ) -> Option<Frame> {
         let trip = self.0.as_mut()?;
         // Follow the surface without restarting the gait.
-        let followed = Lane::walkable(size, dock).is_some_and(|lane| trip.track.follow(lane, dt));
+        let ground = trip.track.lane.now(size, dock);
+        let followed = ground.is_some_and(|lane| trip.track.follow(lane, dt));
         let lane = trip.track.lane;
         if !followed
             || trip.stop - BACK < lane.left - 1.
@@ -1292,12 +1355,17 @@ mod tests {
         let near_dock = window(300., 120., 900., 742.);
         let above = window(200., 100., 800., 500.);
         let beside = window(0., 33., 450., 879.);
-        assert!(!Visit::clear_path(size, dock, &[zoomed]));
-        assert!(!Visit::clear_path(size, dock, &[left_half]));
-        assert!(!Visit::clear_path(size, dock, &[near_dock]));
-        assert!(Visit::clear_path(size, dock, &[above]));
-        assert!(Visit::clear_path(size, dock, &[beside]));
-        assert!(!Visit::clear_path(size, None, &[above, zoomed]));
+        let clear = |dock, windows: &[Window]| {
+            let mut visit = Visit::default();
+            visit.start(size, dock, &[]);
+            visit.clear_path(size, dock, windows)
+        };
+        assert!(!clear(dock, &[zoomed]));
+        assert!(!clear(dock, &[left_half]));
+        assert!(!clear(dock, &[near_dock]));
+        assert!(clear(dock, &[above]));
+        assert!(clear(dock, &[beside]));
+        assert!(!clear(None, &[above, zoomed]));
     }
 
     #[test]

@@ -221,7 +221,7 @@ pub(super) fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
         let state = s.step();
         if states.last() != Some(&state) {
             states.push(state);
-            assert!(states.len() < 16, "{states:?}");
+            assert!(states.len() < 20, "{states:?}");
         }
         let parts = s.parts();
         for (now, then) in parts.iter().zip(last) {

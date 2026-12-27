@@ -372,6 +372,125 @@ mod tests {
         }
     }
 
+    /// A 14-inch laptop whose Dock leaves room on both sides, and a window down to its top.
+    const LAPTOP: [f64; 2] = [1512., 982.];
+    const SHORT: Rect = Rect::new(335., 913., 842., 69.);
+
+    fn zoomed(bottom: f64) -> [Window; 1] {
+        [Window {
+            id: 1,
+            frame: Rect::new(0., 33., 1512., bottom - 33.),
+            seen: 0.,
+        }]
+    }
+
+    fn on_the_floor(seat: f64) -> CatPlace {
+        CatPlace {
+            space: Rect::new(seat - 48., 930., 96., 52.),
+            seat: Some(seat),
+        }
+    }
+
+    #[test]
+    fn hesper_comes_to_a_cat_on_the_floor_beside_the_dock() {
+        let dock = Some(SHORT);
+        let desk = Desk::new(LAPTOP[0], LAPTOP[1], &[]);
+        let end = SHORT.x + SHORT.width;
+        for (seat, met) in [
+            (110., false),
+            (111., true),
+            (256., true),
+            (334., true),
+            (end + 110., false),
+            (end + 111., true),
+            (1464., true),
+        ] {
+            for arrival in [Arrival::Invited, Arrival::Surprise { preferred: false }] {
+                for (layer, bottom, room) in [
+                    (ObjectLayer::Behind, SHORT.y, true),
+                    (ObjectLayer::Behind, 940., false),
+                    (ObjectLayer::Front, 940., true),
+                ] {
+                    let windows = zoomed(bottom);
+                    let objects = Some((&desk, layer));
+                    let plan = Plan::new(LAPTOP, dock, &windows, objects, arrival).unwrap();
+                    let plan = plan.meet(on_the_floor(seat), &windows, dock);
+                    assert_eq!(plan.destination == Destination::Cat, met && room, "{seat}");
+                    if !(met && room) {
+                        assert!(plan.lane.dock);
+                        continue;
+                    }
+                    let ends = if seat < SHORT.x {
+                        [0., SHORT.x]
+                    } else {
+                        [end, LAPTOP[0]]
+                    };
+                    let lane = plan.lane;
+                    assert_eq!(([lane.left, lane.right], lane.y), (ends, LAPTOP[1]));
+                    // A window that ends at the Dock is not in the way of a surprise there.
+                    let surprise = matches!(arrival, Arrival::Surprise { .. });
+                    assert_eq!(plan.covered, surprise && bottom > SHORT.y);
+                    let visit = plan.start();
+                    assert_eq!(visit.clear_path(LAPTOP, dock, &windows), bottom == SHORT.y);
+                    for (x, dock, passed) in [
+                        (seat, false, true),
+                        (seat, true, false),
+                        (LAPTOP[0] - seat, false, false),
+                    ] {
+                        assert_eq!(visit.passes(x, dock), passed, "{seat} {x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn beside_the_dock_a_visit_runs_its_whole_course() {
+        for (seat, ends) in [(256., [0., 335.]), (1360., [1177., 1512.])] {
+            // The Dock takes one more app, and goes away, while Hesper is there.
+            for change in [None, Some(50.), Some(f64::INFINITY)] {
+                let plan = Plan::new(LAPTOP, Some(SHORT), &[], None, Arrival::Invited).unwrap();
+                let mut visit = plan.meet(on_the_floor(seat), &[], Some(SHORT)).start();
+                let (mut strokes, mut gates, mut last, mut frames) = (0, [0_f32; 2], f32::MIN, 0);
+                while visit.running() {
+                    frames += 1;
+                    assert!(frames < 60 * 60);
+                    let dock = match change {
+                        Some(more) if strokes > 0 => (more < 100.).then(|| {
+                            let (x, width) = (SHORT.x - more / 2., SHORT.width + more);
+                            Rect::new(x, SHORT.y, width, SHORT.height)
+                        }),
+                        _ => Some(SHORT),
+                    };
+                    visit.welcome(cat(&visit, seat, true), &[], dock);
+                    let frame = visit.step(1. / 60., LAPTOP, dock, false);
+                    strokes += usize::from(visit.strokes());
+                    if let Some(stage) = visit.stage() {
+                        gates = [0, 1].map(|i| gates[i].max(stage.gates[i]));
+                        assert_eq!(stage.ground, 982.);
+                    }
+                    let Some(frame) = frame else { continue };
+                    assert!(!frame.on_dock && frame.anchor[1] == 982.);
+                    // Hesper starts whole strides before the lane and leaves right behind it.
+                    let way = ends[0] - FRONT - 2. * CYCLE..ends[1] + 25. + BACK;
+                    assert!(
+                        way.contains(&f64::from(frame.anchor[0])),
+                        "{:?}",
+                        frame.anchor
+                    );
+                    assert!(strokes > 0 || frame.anchor[0] >= last);
+                    last = frame.anchor[0];
+                    let near = |a: f32, b: f64| (f64::from(a) - b).abs() <= 25.;
+                    assert!(near(frame.clip[0], ends[0]) && near(frame.clip[1], ends[1]));
+                }
+                assert!(
+                    strokes > 60 && gates == [1.; 2],
+                    "{seat} {change:?} {strokes} {gates:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_window_behind_the_cat_keeps_nobody_away() {
         // A 14-inch laptop with a browser down to the Dock.
@@ -413,7 +532,7 @@ mod tests {
             assert!(away.destination != Destination::Cat);
             assert!(away.start().guest().is_none());
         }
-        // Neither a cat on the floor beside the Dock nor a place behind a window will do.
+        // Neither a cat below the Dock nor a place behind a window will do.
         let window = |x| Window {
             id: 1,
             frame: Rect::new(x, 0., 40., 240.),

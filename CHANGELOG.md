@@ -6,6 +6,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 Small fixes for Kiri and Hesper.
 
+- Hesper comes to Kiri on the ground beside the Dock. When the Dock leaves enough room at the side of the screen, Kiri lives there, and Hesper used to walk past on top of the Dock without stopping.
 - Hesper pets Kiri in front of a window too, and stops at a snowman there. With objects in front of windows, any window that reached down to the Dock used to send Hesper straight past.
 - Kiri also naps in the Cozy Box while you work. Before, the cat went in by itself only when you had left the mouse and the keyboard alone for a while.
 - When an app quits and the Dock gets shorter, Kiri no longer gets stuck at its end.

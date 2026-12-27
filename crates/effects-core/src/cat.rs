@@ -14,6 +14,7 @@ mod shove;
 mod tests;
 mod timing;
 
+use crate::visit::{ENTRANCE, MEETING};
 use State::*;
 use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
@@ -325,6 +326,7 @@ pub struct CatSchedule {
     /// Where a ball stops her: too heavy, or with nowhere left to roll.
     limits: [f64; 2],
     turn_margin: f64,
+    on_lane: bool,
     dock: bool,
     turn_from: State,
     stand_from: State,
@@ -394,6 +396,7 @@ impl CatSchedule {
             span: [0.; 2],
             limits: [f64::NEG_INFINITY, f64::INFINITY],
             turn_margin: 0.,
+            on_lane: false,
             dock: false,
             turn_from: Sit,
             stand_from: Sit,
@@ -431,12 +434,15 @@ impl CatSchedule {
     }
 
     /// Start beyond the left edge and walk in, before the first update.
-    /// Returns the start, or `None` when a Dock leaves no room to stroll beside it.
+    /// Returns the start, or `None` when a Dock leaves no room beside it for strolls and a visitor.
     pub fn arrive(&mut self, surface: Surface) -> Option<f64> {
         let margin = self.timing.edge_margin;
-        let ([left, right], _) = surface.span(surface.floor[0], margin);
+        let ([left, right], dock) = surface.span(surface.floor[0], margin);
         let last = right - margin;
-        if last - left - margin < self.timing.stroll_distance() {
+        let stroll = self.timing.stroll_distance();
+        let beside = !dock && right < surface.floor[1];
+        let room = if beside { MEETING + stroll } else { margin };
+        if last - left - room < stroll {
             return None;
         }
         let quarter = surface.floor[0] * 0.75 + surface.floor[1] * 0.25;
@@ -1043,6 +1049,21 @@ impl CatSchedule {
         clear && !self.nap.inside && fits([a, b], to, margin)
     }
 
+    /// Whether visitors pass along her ground.
+    pub fn set_on_lane(&mut self, on_lane: bool) {
+        self.on_lane = on_lane;
+    }
+
+    /// Room for a stroll of her own. Hesper comes from the left, so there it ends early enough for
+    /// a visit, unless that would leave her too little ground.
+    fn room_to_stroll(&self, distance: f64) -> bool {
+        let to = self.x + self.facing.sign() * distance;
+        let [left, right] = self.span;
+        let spare = right - left - self.timing.edge_margin - 2. * self.timing.stroll_distance();
+        let visited = self.on_lane && !self.retreating() && to < self.x;
+        self.room(distance) && !(visited && to - left < ENTRANCE.min(spare))
+    }
+
     fn still_arriving(&self) -> bool {
         self.arrival.is_some() && !self.passed() && self.room(self.timing.stroll_distance())
     }
@@ -1197,10 +1218,10 @@ impl CatSchedule {
                         self.enter(StandToSit);
                     }
                 }
-                Stop if !self.stopping && !self.room(self.timing.stroll_distance()) => {
+                Stop if !self.stopping && !self.room_to_stroll(self.timing.stroll_distance()) => {
                     self.stroll()
                 }
-                Turn if !self.stopping && self.room(self.timing.stroll_distance()) => {
+                Turn if !self.stopping && self.room_to_stroll(self.timing.stroll_distance()) => {
                     self.enter(Start)
                 }
                 _ => self.enter(StandToSit),
@@ -1216,10 +1237,11 @@ impl CatSchedule {
                     self.stopping = true;
                 }
                 let headed = self.arrival.is_some() || self.chasing() || self.nap.sleepy;
+                let on = 2. * self.timing.cycle_distance + self.timing.ramp_distance;
                 if self.stopping
                     || self.nears_box()
-                    || self.now >= self.walk_until && !headed
-                    || !self.room(2. * self.timing.cycle_distance + self.timing.ramp_distance)
+                    || !headed && (self.now >= self.walk_until || !self.room_to_stroll(on))
+                    || !self.room(on)
                 {
                     self.enter(Stop);
                 } else {
@@ -1301,9 +1323,9 @@ impl CatSchedule {
             return;
         }
         let stride = self.timing.stroll_distance();
-        self.enter(if self.room(stride) {
+        self.enter(if self.room_to_stroll(stride) {
             Start
-        } else if self.can_turn() && self.room(-stride) {
+        } else if self.can_turn() && self.room_to_stroll(-stride) {
             Turn
         } else {
             StandToSit

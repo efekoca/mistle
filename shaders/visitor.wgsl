@@ -88,16 +88,17 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
         return vec4f(0.0);
     }
     var edge = 1.0;
+    let walks = params.boots.w > 0.0;
+    let slot = select(DOCK, u32(params.boots.w) - 1u, walks);
     if in.feather < 0.0 {
-        let cut = gate_cut(in.world.y - params.surface[DOCK].y);
+        let cut = gate_cut(in.world.y - params.surface[slot].y);
         let d = min(in.world.x - in.clip.x, in.clip.y - in.world.x);
         edge = saturate(0.5 + (d - cut) * (3.0 / VISITOR_SCALE) / pixel);
     } else if in.feather > 0.0 {
         edge = dock_edge(in.world.x, in.clip, in.feather);
     }
     // The boots sink into a pile that is already drawn.
-    if params.boots.w > 0.0 {
-        let slot = u32(params.boots.w) - 1u;
+    if walks {
         let buried = bank(slot, in.world, px).cover;
         edge *= 1.0 - buried * uncovered(in.world, params.surface[slot].order, params.window_corner.x, px);
     }

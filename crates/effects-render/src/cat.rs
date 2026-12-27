@@ -436,7 +436,7 @@ impl Passing {
         out: &mut [Event],
     ) -> usize {
         // A visitor leaves the cat in the box alone.
-        let visiting = lane.is_some() && !boxed && visit.on_dock() == lane;
+        let visiting = !boxed && lane.is_some_and(|dock| visit.passes(cat_x, dock));
         let raised = visiting && visit.lantern_raised();
         let plowing = lane.is_some() && plow.on_dock() == lane;
         let mut n = 0;
@@ -901,6 +901,7 @@ impl Cat {
         let mut events = [Event::HesperEnd; 16];
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
+        self.schedule.set_on_lane(lane.is_some());
         let mut n = self
             .passing
             .events(lane, boxed, cat_x, visit, plow, &mut events);

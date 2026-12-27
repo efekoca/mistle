@@ -56,6 +56,7 @@ fn lane([width, height]: [f64; 2], dock: Option<Rect>) -> Lane {
             right: (d.x + d.width).min(width),
             y: d.y,
             dock: true,
+            beside: false,
         }
     } else {
         Lane {
@@ -63,6 +64,7 @@ fn lane([width, height]: [f64; 2], dock: Option<Rect>) -> Lane {
             right: width,
             y: height,
             dock: false,
+            beside: false,
         }
     }
 }

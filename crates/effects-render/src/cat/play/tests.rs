@@ -189,18 +189,19 @@ fn captured_paws_stay_on_one_snow_column_for_each_stance() {
     });
     for (fps, facing) in cases() {
         for reduced in [false, true] {
-            let mut g = Game::empty(
-                fps,
-                CatTiming {
-                    sit_to_loaf: [500; 2],
-                    loaf_to_lie_down: [50; 2],
-                    sleep_to_wake: [100; 2],
-                    walk_stroll: [2200; 2],
-                    rise_percent: 100,
-                    stroll_percent: 100,
-                    ..Default::default()
-                },
-            );
+            let timing = || CatTiming {
+                sit_to_loaf: [500; 2],
+                loaf_to_lie_down: [50; 2],
+                sleep_to_wake: [100; 2],
+                walk_stroll: [2200; 2],
+                rise_percent: 100,
+                stroll_percent: 100,
+                ..Default::default()
+            };
+            let mut g = Game::empty(fps, timing());
+            // Room for the walk on either side.
+            g.cat.schedule = CatSchedule::new(17, 288., timing());
+            g.cat.drawing.uniforms.anchor[0] = 288.;
             g.snow.set_reduce_motion(reduced);
             g.cat
                 .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));

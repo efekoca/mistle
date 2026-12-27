@@ -1031,7 +1031,8 @@ impl RenderState {
                             }
                             self.global_snapshot.project(&mon.monitor, &mut mon.local);
                             let size = mon.snow.params().screen.map(f64::from);
-                            if !Visit::clear_path(size, mon.taskbar, &mon.local.windows) {
+                            let windows = &mon.local.windows;
+                            if !mon.visit.clear_path(size, mon.taskbar, windows) {
                                 if mon.can_run() {
                                     mon.visit.end();
                                 } else {

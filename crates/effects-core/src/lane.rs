@@ -1,4 +1,5 @@
-//! The strip a snowplow or a visitor crosses: the top of the bottom Dock, or the floor.
+//! The strip a snowplow or a visitor crosses: the top of the bottom Dock, the floor, or for a
+//! visitor the floor on one side of the Dock.
 
 use crate::objects::{settle, support_moved};
 
@@ -8,6 +9,8 @@ pub(crate) struct Lane {
     pub right: f64,
     pub y: f64,
     pub dock: bool,
+    /// The floor between the Dock and one side of the screen.
+    pub beside: bool,
 }
 
 impl Lane {
@@ -79,12 +82,14 @@ mod tests {
         right: 1100.,
         y: 916.,
         dock: true,
+        beside: false,
     };
     const FLOOR: Lane = Lane {
         left: 0.,
         right: 1512.,
         y: 982.,
         dock: false,
+        beside: false,
     };
 
     #[test]
