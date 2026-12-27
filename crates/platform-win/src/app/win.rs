@@ -116,6 +116,7 @@ const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 const TASKBAR_RETURN: Duration = Duration::from_secs(1);
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
 const HESPER_POLL_INTERVAL_MS: u32 = 1_000;
+const HESPER_RETURN_INTERVAL_MS: u32 = 150;
 const DEFERRED_DRAIN_LIMIT: usize = 16;
 
 const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
@@ -339,7 +340,7 @@ struct App {
     render_events: mpsc::Receiver<RenderEvent>,
     current_event: Event,
     covered_visit: bool,
-    hesper_poll_active: bool,
+    hesper_poll_ms: Option<u32>,
     tracker: Tracker,
     tracking_base: (u64, u64),
     tracking_active: bool,
@@ -419,9 +420,14 @@ impl App {
         let want = self.store.is_saving()
             && (self.store.settings.hesper_auto() || self.covered_visit)
             && self.event_available();
-        if want != self.hesper_poll_active {
-            self.hesper_poll_active = want;
-            self.set_timer(TIMER_HESPER_POLL, want.then_some(HESPER_POLL_INTERVAL_MS));
+        let interval = want.then_some(if self.covered_visit {
+            HESPER_RETURN_INTERVAL_MS
+        } else {
+            HESPER_POLL_INTERVAL_MS
+        });
+        if interval != self.hesper_poll_ms {
+            self.hesper_poll_ms = interval;
+            self.set_timer(TIMER_HESPER_POLL, interval);
         }
     }
 
@@ -1262,7 +1268,7 @@ impl App {
         ] {
             self.set_timer(id, None);
         }
-        self.hesper_poll_active = false;
+        self.hesper_poll_ms = None;
         self.silence_gates();
         drop(self.hit.take());
         self.render.stop();
@@ -2680,7 +2686,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             render_events,
             current_event: Event::Idle,
             covered_visit: false,
-            hesper_poll_active: false,
+            hesper_poll_ms: None,
             tracker,
             tracking_base,
             tracking_active: initial_decision.tracking_active,
