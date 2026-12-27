@@ -71,7 +71,8 @@ struct Changes(HANDLE);
 unsafe impl Send for Changes {}
 
 impl Changes {
-    fn first(folder: &HSTRING) -> Result<Self, String> {
+    fn first(folder: Option<&HSTRING>) -> Result<Self, String> {
+        let folder = folder.ok_or("APPDATA is not set")?;
         unsafe {
             FindFirstChangeNotificationW(
                 folder,
@@ -106,21 +107,16 @@ pub struct Watch {
 impl Watch {
     /// Calls `on_change` from its own thread after the desktop picture may have changed.
     pub fn start(on_change: impl Fn() + Send + 'static) -> Result<Self, String> {
-        let roaming = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
-        Self::start_in(
-            &Path::new(&roaming).join(r"Microsoft\Windows\Themes"),
-            read_fit,
-            on_change,
-        )
+        Self::start_in(super::themes_folder().as_deref(), read_fit, on_change)
     }
 
     fn start_in(
-        folder: &Path,
+        folder: Option<&Path>,
         fit: impl Fn() -> Fit + Send + 'static,
         on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
-        let folder = HSTRING::from(folder.as_os_str());
-        let changes = Changes::first(&folder)
+        let folder = folder.map(|folder| HSTRING::from(folder.as_os_str()));
+        let changes = Changes::first(folder.as_ref())
             .inspect_err(|err| eprintln!("Only the wallpaper's fit is watched for now: {err}"))
             .ok();
         let stop = Arc::new(Event::new()?);
@@ -128,7 +124,7 @@ impl Watch {
         let thread = thread::Builder::new()
             .name("mistle-wallpaper-watch".to_owned())
             .spawn(move || {
-                if let Err(err) = run(&folder, changes, &thread_stop, fit, on_change) {
+                if let Err(err) = run(folder.as_ref(), changes, &thread_stop, fit, on_change) {
                     eprintln!("Desktop wallpaper watch stopped: {err}");
                 }
             })
@@ -157,7 +153,7 @@ impl Drop for Watch {
 
 /// Without `changes` the folder is tried again at every look.
 fn run(
-    folder: &HSTRING,
+    folder: Option<&HSTRING>,
     mut changes: Option<Changes>,
     stop: &Event,
     fit: impl Fn() -> Fit,
@@ -231,7 +227,7 @@ mod tests {
             move || [chosen.load(Relaxed); 8]
         };
         let (tx, rx) = mpsc::channel();
-        let watch = Watch::start_in(&folder.0, fit, move || tx.send(()).unwrap()).unwrap();
+        let watch = Watch::start_in(Some(&folder.0), fit, move || tx.send(()).unwrap()).unwrap();
         let heard_once = || {
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
             let quiet = Duration::from_millis(u64::from(LOOK_MS) + 500);
@@ -254,6 +250,21 @@ mod tests {
     }
 
     #[test]
+    fn the_fit_is_watched_without_a_folder() {
+        let chosen = Arc::new(AtomicU16::new(4));
+        let fit = {
+            let chosen = Arc::clone(&chosen);
+            move || [chosen.load(Relaxed); 8]
+        };
+        let (tx, rx) = mpsc::channel();
+        let _watch = Watch::start_in(None, fit, move || tx.send(()).unwrap()).unwrap();
+        let look = Duration::from_millis(u64::from(LOOK_MS) + 500);
+        assert_eq!(rx.recv_timeout(look), Err(RecvTimeoutError::Timeout));
+        chosen.store(6, Relaxed);
+        rx.recv_timeout(look).unwrap();
+    }
+
+    #[test]
     fn the_fit_is_read_from_the_registry() {
         let fit = read_fit();
         let digits = fit.iter().take_while(|&&c| c != 0);
@@ -266,7 +277,7 @@ mod tests {
         fs::remove_dir(&folder.0).unwrap();
         let (tx, rx) = mpsc::channel();
         let fit = || Fit::default();
-        let _watch = Watch::start_in(&folder.0, fit, move || tx.send(()).unwrap()).unwrap();
+        let _watch = Watch::start_in(Some(&folder.0), fit, move || tx.send(()).unwrap()).unwrap();
         let look = Duration::from_millis(u64::from(LOOK_MS) + 500);
         assert_eq!(rx.recv_timeout(look), Err(RecvTimeoutError::Timeout));
 
