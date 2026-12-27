@@ -151,6 +151,28 @@ test("removing the memory in another client ends only its weather preview", asyn
   }
 });
 
+test("composition keys belong to the input method in custom breaks and recipes", async () => {
+  const { renderSnowTab } = await import("../ui/js/views/snow-tab.js");
+  const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const commands = [];
+  const code = "1234567890123456";
+  const props = {
+    state: { ...example, recipe: code, recipe_trial: null, break_max_minutes: 60, break_until_ms: null },
+    uiState: { customBreakOpen: true, customBreakInput: "15", recipeInput: code },
+    visible: false, postcard: new PostcardController(() => {}),
+    requestRender() {}, send: (command) => commands.push(command),
+  };
+  for (const [render, id] of [[renderSnowTab, "break-custom-input"], [renderObjectsTab, "recipe-input"]]) {
+    const input = render(props).map((root) => button(id, root)).find(Boolean);
+    for (const key of ["Escape", "Enter"]) {
+      input.listeners.keydown({ key, isComposing: true, preventDefault: assert.fail });
+    }
+    if (render === renderSnowTab) assert.equal(props.uiState.customBreakOpen, true);
+    input.listeners.keydown({ key: "Enter", isComposing: false, preventDefault() {} });
+  }
+  assert.deepEqual(commands, [{ type: "start_break", minutes: 15 }, { type: "preview_recipe", code }]);
+});
+
 test("one oversized grapheme stays in the cat name field", async () => {
   const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
   const commands = [];

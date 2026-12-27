@@ -1718,7 +1718,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
       }
     },
     onKeyDown: (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         tryInput();
       }

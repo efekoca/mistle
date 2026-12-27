@@ -238,6 +238,7 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
         }
       },
       onKeyDown: (e) => {
+        if (e.isComposing) return;
         if (e.key === "Enter") {
           e.preventDefault();
           submitCustom();
