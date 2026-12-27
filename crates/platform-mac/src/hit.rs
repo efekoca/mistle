@@ -614,9 +614,10 @@ fn moment(event: &NSEvent, mtm: MainThreadMarker) -> ([f64; 2], f64) {
     ([at.x, at.y], seen)
 }
 
-/// The time of an event by the clock of the drags, which events made by programs may lack.
+/// The time of an event by the clock of the drags, however late it is handled. Events made by
+/// programs may lack it.
 fn happened(event: f64, now: f64) -> f64 {
-    if (0.0..1.0).contains(&(now - event)) {
+    if event > 0. && event <= now {
         event
     } else {
         now
@@ -704,7 +705,13 @@ mod tests {
 
     #[test]
     fn an_event_counts_from_when_it_happened_if_it_says_so() {
-        for (event, seen) in [(99.7, 99.7), (100., 100.), (0., 100.), (100.2, 100.)] {
+        for (event, seen) in [
+            (98., 98.),
+            (99.7, 99.7),
+            (100., 100.),
+            (0., 100.),
+            (100.2, 100.),
+        ] {
             assert_eq!(happened(event, 100.), seen);
         }
     }
