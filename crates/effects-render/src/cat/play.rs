@@ -60,15 +60,21 @@ impl Drawing {
         self.contact.lift = bed.cat_lift(&self.uniforms, snow);
     }
 
+    /// How far the snow under her lifts her, as long as its reading is fresh.
+    pub(super) fn fresh_lift(&self, bed: &Bed, snow: &Snow) -> f32 {
+        let u = &self.uniforms;
+        if u.slot < SLOTS as u32 && bed.fresh(snow, u.slot as usize) {
+            bed.cat_lift(u, snow)
+        } else {
+            0.
+        }
+    }
+
     /// Real 3D head center in screen points, including the fresh snow bed lift.
     pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
         self.preview_frame()?;
         let u = &self.uniforms;
-        let lift = if u.slot < SLOTS as u32 && bed.fresh(snow, u.slot as usize) {
-            bed.cat_lift(u, snow)
-        } else {
-            0.
-        };
+        let lift = self.fresh_lift(bed, snow);
         let [x, y] = self.contact.spine[0];
         Some([u.anchor[0] + x, u.anchor[1] + y - lift].map(f64::from))
     }

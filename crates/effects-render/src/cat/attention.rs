@@ -35,6 +35,9 @@ pub(super) struct Sample {
     pub screen: [f64; 2],
     pub pointer: Option<[f64; 2]>,
     pub head: Option<[f64; 2]>,
+    /// How much of the head's height is the snow under her. It is read only once the pointer is
+    /// near, so it can jump without a movement of hers.
+    pub lift: f64,
     pub waiting_first_frame: bool,
     pub pointer_visible: bool,
     pub eligible: bool,
@@ -59,13 +62,15 @@ enum Phase {
         since_ms: u64,
         origin: [f64; 2],
         far: [f64; 2],
-        head_anchor: [f64; 2],
+        /// Where the head was without the snow under her.
+        pose: [f64; 2],
     },
 }
 
 pub(super) struct Attention {
     phase: Phase,
     last_pointer: Option<[f64; 2]>,
+    last_lift: f64,
     cooldown_until: Option<u64>,
 }
 
@@ -74,6 +79,7 @@ impl Default for Attention {
         Self {
             phase: Phase::Fresh,
             last_pointer: None,
+            last_lift: 0.0,
             cooldown_until: None,
         }
     }
@@ -137,6 +143,9 @@ impl Attention {
             return None;
         };
 
+        let lifted = |lift: f64| [head[0], head[1] + s.lift - lift];
+        let pose = lifted(0.0);
+        let before = lifted(std::mem::replace(&mut self.last_lift, s.lift));
         let inside = in_target(p, head, s.screen);
         let far_out = outside_rearm(p, head, s.screen);
         let enter_outside = |at: [f64; 2]| Phase::Outside {
@@ -158,7 +167,7 @@ impl Attention {
                         since_ms: s.now_ms,
                         origin: prev_p,
                         far: prev_p,
-                        head_anchor: head,
+                        pose,
                     };
                 } else {
                     self.phase = Phase::NeedExit;
@@ -196,13 +205,14 @@ impl Attention {
                         still_anchor,
                         still_since_ms,
                     };
-                } else if s.pointer_visible && prev.is_some_and(|q| !in_target(q, head, s.screen)) {
+                } else if s.pointer_visible && prev.is_some_and(|q| !in_target(q, before, s.screen))
+                {
                     self.phase = Phase::Dwell {
                         anchor: p,
                         since_ms: s.now_ms,
                         origin: rest,
                         far,
-                        head_anchor: head,
+                        pose,
                     };
                 } else {
                     self.phase = Phase::NeedExit;
@@ -214,13 +224,13 @@ impl Attention {
                 mut since_ms,
                 origin,
                 far,
-                head_anchor,
+                pose: posed,
             } => {
                 if !inside {
                     self.phase = enter_outside(p);
                     return None;
                 }
-                if !s.pointer_visible || dist(head, head_anchor) > JITTER_RADIUS {
+                if !s.pointer_visible || dist(pose, posed) > JITTER_RADIUS {
                     self.phase = Phase::NeedExit;
                     return None;
                 }
@@ -232,7 +242,7 @@ impl Attention {
                         since_ms,
                         origin,
                         far,
-                        head_anchor,
+                        pose: posed,
                     };
                     return None;
                 }
@@ -286,6 +296,7 @@ mod tests {
             screen: SCREEN,
             pointer,
             head: Some(HEAD),
+            lift: 0.0,
             waiting_first_frame: false,
             pointer_visible: pointer.is_some(),
             eligible: true,
@@ -720,6 +731,32 @@ mod tests {
             }
         }
         assert_eq!(loaf_blinks, 1);
+    }
+
+    #[test]
+    fn the_first_reading_of_the_snow_under_her_does_not_undo_an_approach() {
+        // Over the lifted head, and above it, where only the snow brings her within reach.
+        for (deep, up) in [(10u32, 7.0), (22, 42.0)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let (visit, plow) = (Visit::default(), Plow::default());
+            cat.step(&snow, WORK, &visit, &plow);
+            let bare = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            snow.set_pointer(0.0, [bare[0] + 150.0, bare[1]]);
+            cat.step(&snow, WORK, &visit, &plow);
+            let rows = [[deep * crate::FIXED as u32; COLS], [0; COLS]];
+            for i in 1..=25 {
+                snow.set_pointer(f64::from(i) / 30.0, [bare[0], bare[1] - up]);
+                if i > 2 {
+                    cat.set_bed(&rows, (&snow).into());
+                }
+                cat.step(&snow, WORK, &visit, &plow);
+            }
+            let shown = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            assert!(bare[1] - shown[1] > JITTER_RADIUS, "{bare:?} {shown:?}");
+            assert!(cat.attention.cooldown_until.is_some(), "{deep} pt of snow");
+        }
     }
 
     #[test]
