@@ -20,7 +20,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAccessibilityImageRole, NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
+use objc2_core_graphics::{CGEvent, CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
@@ -360,18 +360,18 @@ define_class!(
         }
 
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
-            pointer(Phase::Down);
+        fn mouse_down(&self, event: &NSEvent) {
+            pointer(Phase::Down, Some(event));
         }
 
         #[unsafe(method(mouseDragged:))]
-        fn mouse_dragged(&self, _event: &NSEvent) {
-            pointer(Phase::Drag);
+        fn mouse_dragged(&self, event: &NSEvent) {
+            pointer(Phase::Drag, Some(event));
         }
 
         #[unsafe(method(mouseUp:))]
-        fn mouse_up(&self, _event: &NSEvent) {
-            pointer(Phase::Up);
+        fn mouse_up(&self, event: &NSEvent) {
+            pointer(Phase::Up, Some(event));
         }
     }
 );
@@ -403,6 +403,8 @@ struct Hit {
     target: Option<Target>,
     /// Start of the press, so a delayed button check belongs to just that press.
     pressed: Option<f64>,
+    /// Where the pointer was at the last event of the press.
+    last: [f64; 2],
 }
 
 thread_local! {
@@ -425,6 +427,7 @@ pub(crate) fn install(mtm: MainThreadMarker) {
             view,
             target: None,
             pressed: None,
+            last: [0.; 2],
         })
     });
 }
@@ -597,26 +600,52 @@ fn watch_button(start: f64, was_up: bool) {
         }
         let up = NSEvent::pressedMouseButtons() & 1 == 0;
         if up && was_up {
-            pointer(Phase::Lost);
+            pointer(Phase::Lost, None);
         } else {
             watch_button(start, up);
         }
     });
 }
 
+/// Where the pointer was at the event, in window list coordinates, and when. A busy main thread
+/// handles events late, when the pointer has gone on.
+fn moment(event: &NSEvent, mtm: MainThreadMarker) -> ([f64; 2], f64) {
+    let at = match event.CGEvent() {
+        Some(event) => CGEvent::location(Some(&event)),
+        None => {
+            let at = NSEvent::mouseLocation();
+            CGPoint::new(at.x, main_height(mtm) - at.y)
+        }
+    };
+    let seen = happened(event.timestamp(), CACurrentMediaTime());
+    ([at.x, at.y], seen)
+}
+
+/// The time of an event by the clock of the drags, which events made by programs may lack.
+fn happened(event: f64, now: f64) -> f64 {
+    if (0.0..1.0).contains(&(now - event)) {
+        event
+    } else {
+        now
+    }
+}
+
 /// Hands the pointer to the desk of the object the panel is over.
-fn pointer(phase: Phase) {
+fn pointer(phase: Phase, event: Option<&NSEvent>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
         let Some(target) = hit.target.clone() else {
             return;
         };
-        let at = NSEvent::mouseLocation();
         let s = target.screen;
-        // AppKit's y is up from the main screen's bottom; the window list's is down from its top.
-        let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
-        let now = CACurrentMediaTime();
+        let mtm = hit.panel.mtm();
+        // After a lost release the pointer may be anywhere.
+        let (local, now) = event.map_or((hit.last, CACurrentMediaTime()), |event| {
+            let ([x, y], now) = moment(event, mtm);
+            ([x - s.x, y - s.y], now)
+        });
+        let moved = local != std::mem::replace(&mut hit.last, local);
         let mut toy = false;
         let mut check_undo = false;
         desk(
@@ -632,12 +661,7 @@ fn pointer(phase: Phase) {
                     d.drag(local, now);
                 }
                 Phase::Up | Phase::Lost if hit.pressed.is_some() => {
-                    toy = d.moved_balls();
-                    // After a lost release the pointer may be anywhere.
-                    if d.holding_cat() && matches!(phase, Phase::Up) {
-                        d.drag(local, now);
-                    }
-                    d.release(now);
+                    (toy, check_undo) = d.release_at(moved.then_some(local), now);
                     hit.pressed = None;
                 }
                 _ => {}
@@ -683,6 +707,13 @@ mod tests {
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
         CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
+    }
+
+    #[test]
+    fn an_event_counts_from_when_it_happened_if_it_says_so() {
+        for (event, seen) in [(99.7, 99.7), (100., 100.), (0., 100.), (100.2, 100.)] {
+            assert_eq!(happened(event, 100.), seen);
+        }
     }
 
     #[test]

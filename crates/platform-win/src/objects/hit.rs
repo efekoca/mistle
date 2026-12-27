@@ -654,13 +654,7 @@ fn handle_message(
             let (toy, check_undo) =
                 ctx.store
                     .desk(&target.key, target.monitor.size_points(), |d, _, _, _| {
-                        let moved = d.moved_balls();
-                        if let Some(at) = local.filter(|&at| at != last) {
-                            d.drag(at, now);
-                        }
-                        let toy = d.moved_balls();
-                        d.release(now);
-                        (toy, toy && !moved)
+                        d.release_at(local.filter(|&at| at != last), now)
                     });
             if check_undo && ctx.store.discard_edited_removal() {
                 (ctx.on_undo_discarded)();

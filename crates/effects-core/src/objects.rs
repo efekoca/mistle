@@ -1565,6 +1565,18 @@ impl Desk {
         self.finish_drag(seen, true);
     }
 
+    /// Lets go at `at`, if the drag has not been there yet. Says whether balls were moved, and
+    /// whether only with this last stretch.
+    pub fn release_at(&mut self, at: Option<[f64; 2]>, seen: f64) -> (bool, bool) {
+        let before = self.moved_balls();
+        if let Some(at) = at {
+            self.drag(at, seen);
+        }
+        let moved = self.moved_balls();
+        self.release(seen);
+        (moved, moved && !before)
+    }
+
     pub fn cancel_drag(&mut self, seen: f64) {
         self.finish_drag(seen, false);
     }
@@ -4299,6 +4311,43 @@ mod tests {
                 u_balls, r_balls,
                 "lift={lift} must be bit-for-bit identical"
             );
+        }
+    }
+
+    #[test]
+    fn the_last_stretch_of_a_drag_counts_even_without_a_move_of_its_own() {
+        let mut desk = Desk::new(800.0, 500.0, &[]);
+        desk.set_tree(true, true);
+        desk.step_on_desktop(1.0, None, &[]);
+        let [x, y] = desk.tree_base().unwrap();
+        assert!(desk.grab([x, y - 10.0], 0.0));
+        desk.drag([230.0, y - 10.0], 0.1);
+        assert_eq!(
+            desk.release_at(Some([260.0, y - 10.0]), 0.2),
+            (false, false)
+        );
+        desk.step_on_desktop(1.0, None, &[]);
+        assert_eq!(desk.tree_base(), Some([260.0, y]));
+
+        desk.set_tree(false, true);
+        assert!(desk.add(600.0));
+        let ball = desk.balls().next().unwrap();
+        let at = |x: f64| [x, ball.y];
+        // A click, a flick that the release alone reports, and one that moved before.
+        for (drag, up, says) in [
+            (None, None, (false, false)),
+            (None, Some(at(610.0)), (true, true)),
+            (Some(at(620.0)), Some(at(630.0)), (true, false)),
+        ] {
+            let x = desk.balls().next().unwrap().x;
+            assert!(desk.grab(at(x), 1.0));
+            if let Some(drag) = drag {
+                desk.drag(drag, 1.5);
+            }
+            assert_eq!(desk.release_at(up, 3.0), says);
+            let x = up.map_or(x, |up| up[0]);
+            assert_eq!(desk.balls().next().unwrap().x, x);
+            desk.step(5.0);
         }
     }
 
