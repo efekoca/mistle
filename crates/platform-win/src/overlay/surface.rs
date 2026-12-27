@@ -455,8 +455,8 @@ impl Surface {
     /// Fades the overlay out. It can go on presenting frames meanwhile.
     pub fn fade_out(&mut self, now_ns: u64) -> Result<(), Error> {
         let fade = self.fade_to(0.0, now_ns);
-        let effect = self.effect(fade)?;
-        self.put_up(Some((fade, effect)))
+        self.attach(fade)?;
+        self.put_up(Some(fade))
     }
 
     /// Brings the overlay back after [`Self::hide`] or [`Self::fade_out`]. Call it before every
@@ -474,8 +474,8 @@ impl Surface {
             }
             _ => {
                 let fade = self.fade_to(1.0, now_ns);
-                match self.effect(fade) {
-                    Ok(effect) => self.put_up(Some((fade, effect))),
+                match self.attach(fade) {
+                    Ok(()) => self.put_up(Some(fade)),
                     Err(err) if err.device_loss().is_some() => Err(err),
                     Err(err) => {
                         eprintln!("The overlay comes back without a fade: {err}");
@@ -499,7 +499,8 @@ impl Surface {
         }
     }
 
-    fn effect(&self, Fade { from, to, .. }: Fade) -> Result<IDCompositionEffect, Error> {
+    /// Gives the overlay the effect that runs the fade once it is put up.
+    fn attach(&self, Fade { from, to, .. }: Fade) -> Result<(), Error> {
         self.dcomp
             .with(|dcomp| unsafe {
                 let animation = dcomp.CreateAnimation()?;
@@ -507,17 +508,18 @@ impl Surface {
                 animation.End(Fade::SECONDS.into(), to)?;
                 let effect = dcomp.CreateEffectGroup()?;
                 effect.SetOpacity(&animation)?;
-                effect.cast()
+                self.visual.0.SetEffect(&effect)
             })
             .map_err(|err| map_dcomp_error("DirectComposition fade", err))
     }
 
-    /// Shows the overlay, with the effect that runs its fade or without one.
-    fn put_up(&mut self, fade: Option<(Fade, IDCompositionEffect)>) -> Result<(), Error> {
-        let (fade, effect) = fade.unzip();
+    /// Shows the overlay, with the fade that is attached or without one.
+    fn put_up(&mut self, fade: Option<Fade>) -> Result<(), Error> {
         self.dcomp
             .with(|dcomp| unsafe {
-                self.visual.0.SetEffect(effect.as_ref())?;
+                if fade.is_none() {
+                    self.visual.0.SetEffect(None::<&IDCompositionEffect>)?;
+                }
                 self.visual.0.SetContent(self.swap_chain.raw())?;
                 dcomp.Commit()
             })

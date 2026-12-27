@@ -1039,7 +1039,8 @@ impl App {
         if send_to_render && !self.recovering && self.last_sent_active.as_ref() != Some(&next) {
             self.last_sent_active = Some(next.clone());
             let (active, fades) = next;
-            self.fades_until = Instant::now() + Duration::from_nanos(Fade::NS);
+            // A busy render thread can begin it later.
+            self.fades_until = Instant::now() + Duration::from_nanos(2 * Fade::NS);
             let look = fades.contains(&true).then_some(FADE_LOOK_INTERVAL_MS);
             self.set_timer(TIMER_FADE_LOOK, look);
             self.render.send(RenderCommand::SetActive { active, fades });
