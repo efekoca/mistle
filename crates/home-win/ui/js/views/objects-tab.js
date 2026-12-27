@@ -1814,11 +1814,11 @@ function renderCatName(cat, uiState, send) {
     dataset: { focusId: "cat-name" },
     placeholder: cat.placeholder,
     disabled: !cat.enabled,
-    value: uiState.catNameDraft ?? (cat.name === cat.placeholder ? "" : cat.name),
+    value: uiState.catNameDraft?.text ?? (cat.name === cat.placeholder ? "" : cat.name),
     "aria-label": "Cat Name",
     "aria-describedby": "cat-name-count cat-name-error",
     onInput() {
-      uiState.catNameDraft = input.value;
+      uiState.catNameDraft = { text: input.value, sent: false };
       validate();
     },
     onKeyDown(event) {
@@ -1831,7 +1831,7 @@ function renderCatName(cat, uiState, send) {
       // A state refresh replaces the input and restores focus in the same turn.
       queueMicrotask(() => {
         if (!input.isConnected && document.activeElement?.id === "cat-name") return;
-        commit();
+        if (!uiState.catNameDraft?.sent) commit();
       });
     },
   });
@@ -1854,10 +1854,14 @@ function renderCatName(cat, uiState, send) {
     if (uiState.catNameDraft == null) return;
     const name = validate();
     if (name == null) return;
-    uiState.catNameDraft = null;
     input.value = name === cat.placeholder ? "" : name;
     validate();
-    if ((name || cat.placeholder) !== cat.name) send({ type: "set_cat_name", name });
+    if ((name || cat.placeholder) === cat.name) {
+      uiState.catNameDraft = null;
+    } else {
+      uiState.catNameDraft = { text: input.value, sent: true };
+      send({ type: "set_cat_name", name });
+    }
   }
 
   validate();

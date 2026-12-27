@@ -221,7 +221,47 @@ test("one oversized grapheme stays in the cat name field", async () => {
   input.listeners.input();
   input.listeners.keydown({ key: "Enter", preventDefault() {} });
   assert.equal(commands.length, 0);
-  assert.equal(uiState.catNameDraft, input.value);
+  assert.equal(uiState.catNameDraft.text, input.value);
+});
+
+test("a submitted cat name stays in its field until the agent answers", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const milo = {
+    cat_enabled: true, cat_name: "Milo", cat_default_name: "Kiri", cat_name_limit: 24, cat_coat: "ginger",
+  };
+  const field = () => button("cat-name");
+  const type = (text) => {
+    field().value = text;
+    field().listeners.input();
+  };
+  const enter = () => field().listeners.keydown({ key: "Enter", preventDefault() {} });
+  const update = (fields) => {
+    state({ ...milo, ...fields });
+    tick();
+    return field().value;
+  };
+  state(milo);
+  tick();
+  button("tab:objects").listeners.click();
+  tick();
+
+  type("Luna");
+  enter();
+  assert.deepEqual(sent.at(-1).command, { type: "set_cat_name", name: "Luna" });
+  // A pause from the tray was already on its way.
+  assert.equal(update({ paused: true }), "Luna");
+  // An edit made meanwhile survives the answer to the earlier name.
+  type("Luna B");
+  assert.equal(update({ cat_name: "Luna" }), "Luna B");
+  enter();
+  assert.equal(update({ cat_name: "Luna B" }), "Luna B");
+  assert.equal(update({ cat_name: "Kiri" }), "");
+
+  type("Boris");
+  enter();
+  host({ type: "agent_message", message: { type: "error", message: "Couldn’t save your settings." } });
+  tick();
+  assert.equal(field().value, "");
 });
 
 /** Records the round flakes of every canvas, whose pictures load at once unless `slow` names them. */

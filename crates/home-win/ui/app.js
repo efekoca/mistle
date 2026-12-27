@@ -905,6 +905,11 @@ onHostMessage((msg) => {
         lastStateJson = stateJson;
         store.state = inner;
         if (inner.applied?.type === "reset_tree_positions") confirmTreeReset();
+        // A submitted name stays in its field until the agent has it.
+        const catName = store.uiState.catNameDraft;
+        if (catName?.sent && (catName.text || inner.cat_default_name) === inner.cat_name) {
+          store.uiState.catNameDraft = null;
+        }
         let nextFocusId = null;
         if (prevChanging && !nextChanging && store.uiState.pendingGalleryFocusId) {
           if (store.activeTab === "wallpaper") {
@@ -915,6 +920,7 @@ onHostMessage((msg) => {
         notifyModals();
         scheduleRender(nextFocusId);
       } else if (inner.type === "error") {
+        if (store.uiState.catNameDraft?.sent) store.uiState.catNameDraft = null;
         if (
           Date.now() < (store.uiState.pendingRecipeTryUntil || 0) &&
           store.activeTab === "objects" &&
