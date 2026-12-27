@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use effects_core::cat::{CatTiming, IdleSample};
+use effects_core::hesper_schedule;
 use effects_core::ipc::server::Client;
 use effects_core::objects::PlacementError;
 use effects_core::panel::Event;
@@ -159,6 +160,8 @@ pub(super) struct Surprise {
 
 /// As on the Mac: later than this the user may be back.
 const SURPRISE_MAX_AGE: Duration = Duration::from_millis(500);
+/// Whether the power allows them, ahead of the configuration that waits in the queue.
+static SURPRISES: AtomicBool = AtomicBool::new(false);
 
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
@@ -281,6 +284,7 @@ impl RenderThread {
         msg_device_lost: u32,
         msg_render_event: u32,
     ) -> Result<(Self, mpsc::Receiver<RenderEvent>), String> {
+        SURPRISES.store(config.surprises, Release);
         let clock = Clock::new(config.fps).map_err(|err| format!("frame clock setup: {err}"))?;
         let wake = Arc::new(WakeEvent::new()?);
         let thread_wake = Arc::clone(&wake);
@@ -365,6 +369,10 @@ impl RenderThread {
     }
 
     pub fn send(&self, cmd: RenderCommand) {
+        if let RenderCommand::UpdateConfig(config) | RenderCommand::InstallGpu { config, .. } = &cmd
+        {
+            SURPRISES.store(config.surprises, Release);
+        }
         // Keep layout-relative updates with the windows they describe.
         if let Some(layout) = self.pending.lock().as_mut() {
             match cmd {
@@ -1054,7 +1062,8 @@ impl RenderState {
     fn still_wanted(&self, surprise: Option<&Surprise>) -> bool {
         surprise.is_none_or(|offer| {
             offer.read_at.elapsed() <= SURPRISE_MAX_AGE
-                && self.config.surprises
+                && SURPRISES.load(Acquire)
+                && system_idle_duration().is_some_and(|idle| !hesper_schedule::returned(idle))
                 && !self.desktop.holding()
                 && self.desktop.hesper_due(
                     Duration::from_secs_f64(since_start()),
