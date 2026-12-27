@@ -23,6 +23,11 @@ impl DisplayKeys {
         self.0.is_empty()
     }
 
+    /// The connection that goes by the plain `key`, once another screen had the same one.
+    pub fn primary(&self, key: &str) -> Option<u32> {
+        self.0.get(key).copied()
+    }
+
     pub fn resolve(&mut self, before: &[Display], now: &[Display]) -> Vec<String> {
         let mut keys = Vec::with_capacity(now.len());
         for (i, &d) in now.iter().enumerate() {
