@@ -205,7 +205,8 @@ pub fn clamp_restored_normal_rect(
 }
 
 /// Computes the expanded wallpaper preview `(client_width, client_height)` in physical pixels
-/// for a monitor work area `(work_w, work_h)` at `dpi`, matching Mac `WallpaperPreview.previewSize`.
+/// for a monitor work area `(work_w, work_h)` at `dpi`. It is always 16:9, like the pictures,
+/// while the Mac's preview has the shape of the display.
 pub fn expanded_preview_client_size(work_w: i32, work_h: i32, dpi: u32) -> (i32, i32) {
     let max_w = i64::from(scale_dip(PREVIEW_MAX_WIDTH_DIP, dpi));
     let avail_w = i64::from(work_w) - i64::from(scale_dip(PREVIEW_WORK_MARGIN_X_DIP, dpi));
@@ -2344,7 +2345,7 @@ mod tests {
     }
 
     #[test]
-    fn expanded_preview_client_size_matches_mac_formula_across_displays() {
+    fn expanded_preview_is_16_to_9_and_fits_every_display() {
         // 1080p work area at 100% DPI hits the 1280px cap (1280x720 + 76px control bar).
         assert_eq!(expanded_preview_client_size(1920, 1040, 96), (1280, 796));
         // 1366x728 laptop at 100% DPI is height-limited: (728 - 156) * 16 / 9 = 1016.
