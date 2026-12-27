@@ -1346,6 +1346,8 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     "div",
     {
       className: "postcard-stage",
+      tabIndex: -1,
+      dataset: { focusId: "postcard-stage" },
       role: "img",
       "aria-label": `Postcard preview, ${sceneTitle}`,
     },

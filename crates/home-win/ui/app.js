@@ -504,7 +504,7 @@ function renderApp() {
         onPreviewPostcard: () =>
           previewTabFromTour("objects", {
             scrollSelector: ".postcard-stage",
-            focusId: "tour-try-postcard",
+            focusId: "postcard-stage",
           }),
         onExploreObjects: () => navigateFromTourToTab("objects"),
         onSendCommand: sendAgentCommand,

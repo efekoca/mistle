@@ -247,3 +247,21 @@ test("minimizing Home ends the tour flurry once and restoring does not restart i
   assert.deepEqual(sent.slice(before).map((msg) => msg.command.type), ["preview", "end_preview"]);
   assert.equal(button("tour-try-flurry").attributes["aria-pressed"], "false");
 });
+
+test("Open Postcard moves focus to the preview below the tour", (t) => {
+  let focused;
+  t.mock.method(app, "querySelector", (selector) => {
+    const id = selector.match(/^\[data-focus-id="(.+)"\]$/)?.[1];
+    return id && button(id);
+  });
+  t.mock.method(FakeNode.prototype, "focus", function () { focused = this; });
+  host({ type: "host_info", start_tour: true });
+  state({ recipe_trial: null, applied: null });
+  tick();
+  button("tour-dot:3").listeners.click();
+  tick();
+  button("tour-try-postcard").listeners.click();
+  tick();
+  assert.equal(focused.className, "postcard-stage");
+  assert.equal(focused.attributes.tabIndex, "-1");
+});
