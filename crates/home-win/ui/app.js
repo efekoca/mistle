@@ -376,9 +376,8 @@ function renderApp() {
   // Capture focus & scroll state before replacing content
   const prevScrollEl = root.querySelector(".scroll-body");
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
-  // With the keyboard in use, its control stays in view instead.
-  const byPointer = prevScrollTop > 0 && !prevScrollEl.querySelector(":focus-visible");
-  const held = byPointer ? prevScrollEl.querySelector("[data-focus-id]:hover") : null;
+  const inUse = (selector) => (prevScrollTop > 0 ? prevScrollEl.querySelector(selector) : null);
+  const held = inUse(":focus-visible") ?? inUse("[data-focus-id]:hover");
   const heldTop = held?.getBoundingClientRect().top;
   const activeEl = document.activeElement;
   const inApp = Boolean(activeEl && root.contains(activeEl));
@@ -626,7 +625,7 @@ function renderApp() {
 
   const toTop = pendingScrollTop || store.activeTab !== lastRenderedTab;
   scrollBody.scrollTop = toTop ? 0 : prevScrollTop;
-  // What the pointer is on stays under it when something above comes or goes.
+  // The control in use, by keyboard or pointer, stays in place when something above comes or goes.
   const heldNow = held && !toTop ? findByFocusId(scrollBody, held.dataset.focusId) : null;
   if (heldNow) scrollBody.scrollTop += heldNow.getBoundingClientRect().top - heldTop;
   pendingScrollTop = false;

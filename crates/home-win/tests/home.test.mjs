@@ -459,19 +459,23 @@ test("a reset tree is confirmed only once the agent has saved it", (t) => {
   assert.ok(!app.textContent.includes("Position reset."));
 });
 
-test("a control stays under the pointer when a line above it comes and goes", (t) => {
+test("the control in use stays in place when a line above it comes and goes", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const page = () => [...app].find((el) => el.className === "scroll-body");
   const hasLine = () => app.textContent.includes("Position reset.");
-  const top = () => 900 + (hasLine() ? 23 : 0) - page().scrollTop;
-  let keyboard = false;
+  const [above, below] = ["tree-reset-pos", "obj-layer:moving"];
+  let pointer = below;
+  let keyboard = null;
   t.mock.method(FakeNode.prototype, "querySelector", function (selector) {
     if (selector === ".scroll-body") return page();
-    if (selector === "[data-focus-id]:hover") return button("obj-layer:moving", this);
-    if (selector === ":focus-visible") return keyboard ? button("tree-reset-pos", this) : null;
-    return button(selector.match(/^\[data-focus-id="(.+)"\]$/)?.[1], this);
+    const used = { "[data-focus-id]:hover": pointer, ":focus-visible": keyboard }[selector];
+    const id = used ?? selector.match(/^\[data-focus-id="(.+)"\]$/)?.[1];
+    return id ? button(id, this) : null;
   });
-  FakeNode.prototype.getBoundingClientRect = () => ({ top: top() });
+  FakeNode.prototype.getBoundingClientRect = function () {
+    const line = hasLine() && this.dataset.focusId === below ? 23 : 0;
+    return { top: 900 + line - page().scrollTop };
+  };
   t.after(() => { delete FakeNode.prototype.getBoundingClientRect; });
 
   state({ objects_error: null, applied: null });
@@ -488,9 +492,11 @@ test("a control stays under the pointer when a line above it comes and goes", (t
   };
   comesAndGoes(600, 623);
   comesAndGoes(0, 0);
-  // Otherwise the control that has the keyboard could leave the view.
-  keyboard = true;
+  // The keyboard goes before the pointer, wherever that rests.
+  keyboard = above;
   comesAndGoes(600, 600);
+  [pointer, keyboard] = [above, below];
+  comesAndGoes(600, 623);
 });
 
 test("gifts changed in the tour count only once the agent has saved them", () => {
