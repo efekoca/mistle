@@ -1458,7 +1458,12 @@ impl RenderState {
             self.global_snapshot.clone_from(&guard);
         }
 
-        let (cat_owner, idle_sample) = if self.config.cat_enabled {
+        // A cat whose display still waits for its surface comes back there and nowhere else.
+        let cat_waits = self.kept_cat.as_ref().is_some_and(|kept| {
+            let mut missing = self.refused.iter().map(|(_, m)| m);
+            missing.any(|m| m.enabled && m.key == kept.key)
+        });
+        let (cat_owner, idle_sample) = if self.config.cat_enabled && !cat_waits {
             let current_cat = self.monitors.iter().position(|m| {
                 m.scene.as_ref().is_some_and(Scene::has_cat)
                     || self.kept_cat.as_ref().is_some_and(|kept| kept.key == m.key)
