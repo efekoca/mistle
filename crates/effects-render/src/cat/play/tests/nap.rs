@@ -108,6 +108,48 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 #[test]
+fn the_lane_end_of_a_leap_moves_with_the_dock() {
+    for (state, frames) in [(Hop, 37), (HopOut, 75)] {
+        for height in [145., 40., 0.] {
+            let mut s = Scene::drowsy(Facing::Right, 30, 828., Some(DOCK_RECT));
+            s.until(state);
+            for _ in 0..frames {
+                s.step();
+            }
+            let dock = Rect::new(DOCK_RECT.x, SCREEN[1] - height, DOCK_RECT.width, height);
+            s.g.snow.set_dock((height > 0.).then_some(dock));
+            let mut at = s.at();
+            for _ in 0..30 {
+                s.step();
+                let next = s.at();
+                assert!(
+                    distance(at, next) < 27.,
+                    "{state:?} {height} {at:?} -> {next:?}"
+                );
+                at = next;
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_the_box_between_frames_keeps_the_leap_on_screen() {
+    for steps in [73, 30] {
+        let mut s = Scene::boxed(30, None, HopOut);
+        for _ in 0..steps {
+            s.step();
+        }
+        s.hold_box([SCREEN[0] - 46., SCREEN[1]]);
+        s.g.desk.release(1.);
+        for _ in 0..150 {
+            let state = s.step();
+            let [x, y] = s.at();
+            assert!(x <= SCREEN[0], "at {steps} frames in {state:?} {x} {y}");
+        }
+    }
+}
+
+#[test]
 fn a_narrower_display_during_hop_out_keeps_the_landing_on_screen() {
     for steps in [0, 60, 74, 78, 90] {
         let mut s = Scene::boxed(30, None, HopOut);

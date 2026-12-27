@@ -60,14 +60,18 @@ impl Cat {
         self.behind_box
     }
 
-    pub(super) fn see_box(&mut self, desk: &Desk) {
+    pub(super) fn see_box(&mut self, desk: &Desk, between_frames: bool) {
         let was = std::mem::replace(&mut self.nest, Nest::new(desk));
-        if self.schedule.over_rim()
-            && let (Some(was), Some(now)) = (was, &mut self.nest)
-            && (desk.dragging_cozy_box() || was.taken != [0.; 2])
-        {
-            now.taken = [0, 1].map(|i| now.base[i] - was.base[i]);
-            now.base = was.base;
+        if let (Some(was), Some(now)) = (was, &mut self.nest) {
+            // A whole drag can fit between frames. Keep the lane end of the leap where it was.
+            let moved = between_frames && now.base != was.base;
+            now.rests &= !moved;
+            if self.schedule.over_rim()
+                && (moved || desk.dragging_cozy_box() || was.taken != [0.; 2])
+            {
+                now.taken = [0, 1].map(|i| now.base[i] - was.base[i]);
+                now.base = was.base;
+            }
         }
     }
 
@@ -101,7 +105,7 @@ impl Cat {
     /// The box has moved on since she was drawn.
     pub(super) fn ride_along(&mut self, desk: &Desk) {
         let was = self.nest;
-        self.see_box(desk);
+        self.see_box(desk, false);
         let Some((was, now)) = was.zip(self.nest).filter(|_| self.schedule.in_box()) else {
             return;
         };
