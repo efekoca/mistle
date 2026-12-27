@@ -24,7 +24,7 @@ import {
   pushMp4FrameSlot,
   releaseSharedBuffer,
 } from "./bridge.js";
-import { POSTCARD_ASPECTS, isNightClock, normalizeTreeGifts } from "./constants.js";
+import { POSTCARD_ASPECTS, TREE_GIFT_STYLES, isNightClock, normalizeTreeGifts } from "./constants.js";
 import { drawTreeDesign } from "./tree-render.js";
 
 export const POSTCARD_DURATION = 6;
@@ -713,6 +713,27 @@ function makeOffscreen(w, h) {
   return c;
 }
 
+export function postcardTreeLayout(spec, portrait) {
+  let scale = 1.4 * Math.sqrt(spec.treeSize / 100);
+  if (!spec.balls.length) return { scale, center: 640 };
+
+  // Include overhanging gifts in the space between the crop and the snowman.
+  let minX = 0;
+  let maxX = 130;
+  if (!spec.tree.plain && spec.treeGifts?.enabled) {
+    for (const item of spec.treeGifts.items) {
+      const half = TREE_GIFT_STYLES.find((style) => style.id === item.style).width / 2;
+      minX = Math.min(minX, item.x - half);
+      maxX = Math.max(maxX, item.x + half);
+    }
+  }
+  const left = portrait ? 448 : 0;
+  const right = 677;
+  scale = Math.min(scale, (right - left) / (maxX - minX));
+  const center = Math.min(right - (maxX - 65) * scale, Math.max(565, left + (65 - minX) * scale));
+  return { scale, center };
+}
+
 export class PostcardRenderer {
   constructor(scene, aspectId, preview = false) {
     const aspect = POSTCARD_ASPECTS.find((a) => a.id === aspectId) || POSTCARD_ASPECTS[0];
@@ -753,8 +774,7 @@ export class PostcardRenderer {
     drawSnowGround(ctx, spec.time === "night");
 
     if (spec.tree && treeAtlas) {
-      const scale = 1.4 * Math.sqrt(spec.treeSize / 100);
-      const center = spec.balls.length === 0 ? 640 : 565;
+      const { scale, center } = postcardTreeLayout(spec, this.width < this.height);
       drawContactShadow(ctx, center, 657, 67 * scale);
       ctx.save();
       ctx.translate(center - 65 * scale, 657 - 200 * scale);
