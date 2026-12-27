@@ -21,7 +21,7 @@ use objc2_metal::{
     MTLRenderPipelineState, MTLResourceOptions, MTLSize, MTLStoreAction,
 };
 
-use crate::lazy::Lazy;
+use crate::lazy::{Lazy, Refusals};
 use crate::overlay::{FORMAT, Texture};
 use crate::stats::COUNTERS;
 
@@ -68,6 +68,7 @@ pub(crate) struct Scene {
     cat_quad: RefCell<Option<cat::Quad>>,
     cat_pipeline: Lazy<Render>,
     cat_ball: Lazy<Render>,
+    cat_bed: Refusals,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
     visitor_gpu: Lazy<visitor::Resources>,
@@ -150,6 +151,7 @@ impl Scene {
             cat_quad: RefCell::default(),
             cat_pipeline: Lazy::default(),
             cat_ball: Lazy::default(),
+            cat_bed: Refusals::default(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
             visitor_gpu: Lazy::default(),
@@ -311,7 +313,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&bare), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&bare), 0, 11);
         }
-        assert!(self.draw_cat(&enc, &self.piles()));
+        assert!(self.draw_cat(&enc, &self.piles()).is_some());
         enc.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
@@ -489,7 +491,7 @@ impl Scene {
         self.draw_tree(&enc);
         let cozy_box = self.cozy_box.get();
         let inside = cozy_box.is_some_and(|frame| frame.inside);
-        let mut drew_cat = false;
+        let mut drew_cat = None;
         if let Some(frame) = cozy_box {
             self.draw_box(&enc, frame, false);
             if inside {
@@ -532,7 +534,7 @@ impl Scene {
         if !inside {
             drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
         }
-        draw_balls(params.held_balls & !grasp);
+        draw_balls((params.held_balls | grasp) & !drew_cat.unwrap_or(0));
         if let (Some(gpu), Some(clumps)) = (shards, &shatter.clumps) {
             gpu.draw_clumps(&enc, clumps);
         }
@@ -560,7 +562,7 @@ impl Scene {
         if !active() {
             return self.defer(init, params, copies, shatter.deposits.as_ref());
         }
-        if drew_cat {
+        if drew_cat.is_some() {
             self.copy_cat_bed(&commands, &self.heights[1 - current], params);
         }
         self.copy_peaks(
@@ -570,7 +572,7 @@ impl Scene {
             self.heap_generation.get(),
         );
         self.commit(&commands, current, params);
-        if drew_cat {
+        if drew_cat.is_some() {
             self.cat.borrow_mut().as_mut().unwrap().submitted(&commands);
         }
         if let Some(gpu) = snowmen.or(acc_atlas) {

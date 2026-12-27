@@ -119,7 +119,8 @@ impl Scene {
         let mut resident = self.cat.borrow_mut();
         if resident.is_none() {
             let rows = size_of::<[[u32; COLS]; 2]>();
-            let Some(bed) = shared_buffer(&self.library.device(), rows) else {
+            let device = self.library.device();
+            let Some(bed) = self.cat_bed.ask(|| shared_buffer(&device, rows)) else {
                 return;
             };
             let mut cat = create();
@@ -201,6 +202,11 @@ impl Scene {
         r.writer = Some((commands.clone(), frame));
     }
 
+    #[cfg(test)]
+    pub(crate) fn refuse_ball_in_paws(&mut self) {
+        self.cat_ball = Lazy::refused();
+    }
+
     /// The ball between her paws, which `draw_cat` draws there.
     pub(super) fn cat_grasp(&self) -> Option<usize> {
         let resident = self.cat.borrow();
@@ -209,27 +215,22 @@ impl Scene {
         drawing.ball_layer().map(|(i, _)| i)
     }
 
+    /// Tells which balls it has drawn between her paws, or `None` if she isn't there.
     pub(super) fn draw_cat(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         bed: &Buffer,
-    ) -> bool {
+    ) -> Option<u32> {
         #[cfg(test)]
         if let Some(quad) = self.cat_quad.borrow().as_ref() {
             self.draw_cat_quad(enc, bed, quad);
-            return false;
+            return None;
         }
         let mut resident = self.cat.borrow_mut();
-        let Some(r) = resident.as_deref_mut() else {
-            return false;
-        };
-        let Some(drawing) = r.cat.visible() else {
-            return false;
-        };
+        let r = resident.as_deref_mut()?;
+        let drawing = r.cat.visible()?;
         let vertices = drawing.vertices();
-        let Some((index, pixels)) = drawing.preview_frame() else {
-            return false;
-        };
+        let (index, pixels) = drawing.preview_frame()?;
         let uniforms = NonNull::from(&drawing.uniforms).cast();
         let size = size_of_val(&drawing.uniforms);
         unsafe {
@@ -238,17 +239,19 @@ impl Scene {
             enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
         }
         let pipeline = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
-        let (Some(cat), Some(texture)) = (
-            self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs")),
-            r.textures.texture(&self.library, index, pixels),
-        ) else {
+        let cat = self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs"));
+        let textures = &mut r.textures;
+        let Some((cat, texture)) =
+            cat.and_then(|cat| Some((cat, textures.texture(&self.library, index, pixels)?)))
+        else {
             self.miss(|unseen| unseen.cat = true);
-            return false;
+            return None;
         };
         // Metal copies the small quads into this command buffer. No
         // geometry owned by an earlier submission can be modified here.
         let ball = drawing.ball_layer().map(|(i, _)| i);
         assert!(matches!(vertices.len(), 8 | CAT_MAX_VERTICES));
+        let mut in_paws = 0;
         let mut quad = [Vertex::default(); CAT_MAX_VERTICES];
         quad[..vertices.len()].copy_from_slice(vertices);
         enc.setRenderPipelineState(cat);
@@ -271,10 +274,11 @@ impl Scene {
                         i,
                     );
                     enc.setRenderPipelineState(cat);
+                    in_paws = 1 << i;
                 }
                 enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 8, 4);
             }
         }
-        true
+        Some(in_paws)
     }
 }

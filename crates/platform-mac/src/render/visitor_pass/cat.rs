@@ -83,6 +83,13 @@ fn a_grasped_ball_follows_the_cat_through_layer_changes() {
             assert!(pixels.iter().all(|&c| c == 0));
         }
     }
+
+    stage.scene.refuse_ball_in_paws();
+    stage.draw(&[]);
+    let whole = stage.target.front_pixels().1;
+    let snowy = |pixels: &[u8]| pixels.chunks_exact(4).filter(|p| p[0] > 200).count();
+    let [before, after] = [&clear, &whole].map(|p| snowy(p));
+    assert!(after.abs_diff(before) < before / 20, "{before} {after}");
 }
 
 #[test]
