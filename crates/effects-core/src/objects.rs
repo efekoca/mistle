@@ -1640,6 +1640,7 @@ impl Desk {
         b.r = r;
         b.x = b.x.clamp(r, (self.width - r).max(r));
         object.stack();
+        self.check_support |= roller.ball == 0 && !self.holding_balls(roller.id);
         self.unsaved = true;
     }
 
@@ -2543,7 +2544,7 @@ mod tests {
             desk.add(700.0);
             desk.step_on_desktop(DT, dock, &[]);
             assert!(desk.grab([x, y], 0.0));
-            desk.drag([x + 60.0, y], 0.2);
+            desk.drag([x + 92.0, y], 0.2);
             desk.release(0.3);
             assert!(desk.step_on_desktop(DT, dock, &[]));
             assert_eq!(desk.foreground_balls(), 0b10);
@@ -2552,6 +2553,11 @@ mod tests {
             assert_eq!(desk.foreground_balls(), 0);
             desk.gain(100.0);
             assert!(desk.balls().last().unwrap().r > NEW_RADIUS);
+            desk.step_on_desktop(DT, dock, &[]);
+            let b = desk.balls().last().unwrap();
+            if y == 492.0 {
+                assert!(b.x + b.r <= 200., "{b:?}");
+            }
         }
     }
 
@@ -2949,7 +2955,9 @@ mod tests {
         assert_eq!(ball.y, 500.0 - NEW_RADIUS);
         assert!((ball.spin - 200.0 / NEW_RADIUS).abs() < 1e-9);
         // 200 pt of 2 pt deep snow.
+        desk.step_on_desktop(DT, None, &[]);
         desk.gain(400.0);
+        assert!(!desk.check_support);
         let grown = desk.balls().next().unwrap();
         let r = (NEW_RADIUS.powi(2) + PACK * 400.0 / std::f64::consts::PI).sqrt();
         assert!((grown.r - r).abs() < 1e-9);
