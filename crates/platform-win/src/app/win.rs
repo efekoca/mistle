@@ -431,6 +431,15 @@ impl App {
         }
     }
 
+    fn enabled_screens(&self) -> Vec<(String, [f64; 2])> {
+        self.resolved_monitors
+            .monitors
+            .iter()
+            .filter(|m| !self.store.settings.screens_off.contains(&m.key))
+            .map(|m| (m.key.clone(), m.monitor.size_points()))
+            .collect()
+    }
+
     fn enabled_for_overlays(&self) -> Vec<bool> {
         self.monitor_keys
             .iter()
@@ -798,14 +807,7 @@ impl App {
                 return self.desktop.clear(SnowballScope::Screen(&key), *confirmed);
             }
             Command::UndoRemoveSnowballs => {
-                let enabled: Vec<(String, [f64; 2])> = self
-                    .resolved_monitors
-                    .monitors
-                    .iter()
-                    .filter(|m| !self.store.settings.screens_off.iter().any(|k| k == &m.key))
-                    .map(|m| (m.key.clone(), m.monitor.size_points()))
-                    .collect();
-                let restored = self.desktop.undo_on(&enabled)?;
+                let restored = self.desktop.undo_on(&self.enabled_screens())?;
                 self.publish_with_restored(Some(restored));
                 return Ok(());
             }
@@ -2268,7 +2270,9 @@ fn build_panel() -> Panel {
                     .monitors
                     .iter()
                     .any(|m| app.desktop.removal_counts(&m.key).is_some());
-            let can_undo_remove = !app.desktop.undo_counts().is_empty();
+            let removed = app.desktop.undo_counts();
+            let can_undo_remove =
+                (app.enabled_screens().iter()).any(|(key, _)| removed.contains_key(key));
             (
                 app.store.settings.clone(),
                 app.status(),
