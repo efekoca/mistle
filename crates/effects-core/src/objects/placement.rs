@@ -71,6 +71,8 @@ impl Motion {
         if *below < 0.0 {
             *below = settle(*below, down, 0.0, dt);
         } else {
+            // A support that returns mid-fall stops the descent.
+            *down = down.min(0.);
             glide(below, down, dt);
         }
     }

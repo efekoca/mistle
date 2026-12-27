@@ -540,6 +540,21 @@ mod tests {
     }
 
     #[test]
+    fn the_returning_dock_stops_a_fall_before_the_tree_sinks_below_the_screen() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.tree.saved_x = Some(400.);
+        desk.set_tree(true, true);
+        desk.step_on_desktop(DT, Some(Rect::new(200., 359., 400., 141.)), &[]);
+        for _ in 0..11 {
+            desk.step_on_desktop(DT, None, &[]);
+        }
+        for _ in 0..30 {
+            desk.step_on_desktop(DT, Some(Rect::new(200., 475., 400., 25.)), &[]);
+            assert!(desk.tree_base().unwrap()[1] <= 500.);
+        }
+    }
+
+    #[test]
     fn a_dock_that_leaves_lets_the_tree_fall_where_it_stood() {
         let dock = Rect::new(200.0, 420.0, 400.0, 80.0);
         // On the Dock, and pushed aside by its right end.
