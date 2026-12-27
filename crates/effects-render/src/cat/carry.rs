@@ -237,7 +237,7 @@ impl Cat {
     }
 
     fn may_greet(&self, snow: &Snow) -> bool {
-        let (Some((_, at)), Some(drawing)) = (snow.pointer, self.visible()) else {
+        let (Some(at), Some(drawing)) = (snow.pointer_here(), self.visible()) else {
             return false;
         };
         let lift = max_lift(drawing, snow);
@@ -246,7 +246,7 @@ impl Cat {
     }
 
     pub fn pointer_near(&self, snow: &Snow) -> bool {
-        let (Some((_, at)), Some(drawing)) = (snow.pointer, self.visible()) else {
+        let (Some(at), Some(drawing)) = (snow.pointer_here(), self.visible()) else {
             return false;
         };
         // A crouching tail or falling paw can reach past the space set aside for a visitor.

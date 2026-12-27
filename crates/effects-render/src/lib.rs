@@ -841,6 +841,14 @@ impl Snow {
         self.pointer = Some((seen, at));
     }
 
+    /// Where the pointer is, unless that is another screen.
+    pub(crate) fn pointer_here(&self) -> Option<[f64; 2]> {
+        let screen = self.params.screen.map(f64::from);
+        self.pointer
+            .map(|(_, at)| at)
+            .filter(|&at| gather::on_screen(at, screen))
+    }
+
     /// The pointer sweeps nothing until it is set again: it is carrying an object.
     pub fn hide_pointer(&mut self) {
         (self.pointer, self.pointer_last) = (None, None);

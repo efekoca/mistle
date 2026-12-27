@@ -183,6 +183,7 @@ pub fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
 }
 
 impl Params {
+    /// What a press at `at` takes hold of. Over a neighbouring display it belongs to that one.
     pub fn desktop_hover(
         &self,
         desk: &Desk,
@@ -191,11 +192,19 @@ impl Params {
         dock: Option<Rect>,
         layer: ObjectLayer,
     ) -> Option<HitArea> {
-        let area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
+        let [width, height] = self.screen.map(f64::from);
+        if !on_screen(at, [width, height]) {
+            return None;
+        }
+        let mut area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
         // CatTarget already clips the fade, except on a moving or just-closed window.
         if area.kind != HitKind::Cat && layer != ObjectLayer::Front && faded_at(self, at) {
             return None;
         }
+        let r = &mut area.rect;
+        let [right, bottom] = [(r.x + r.width).min(width), (r.y + r.height).min(height)];
+        let [left, top] = [r.x, r.y].map(|side| side.max(0.));
+        *r = Rect::new(left, top, right - left, bottom - top);
         Some(area)
     }
 }
@@ -603,6 +612,23 @@ impl Snow {
 mod tests {
     use super::*;
     use effects_core::DENSITIES;
+
+    #[test]
+    fn a_ball_at_the_edge_leaves_the_clicks_beside_it_to_the_next_display() {
+        let (snow, mut desk) = setup();
+        assert!(desk.add(0.));
+        let hover = |at| {
+            let layer = ObjectLayer::Behind;
+            snow.params().desktop_hover(&desk, at, &[], None, layer)
+        };
+        let ball = hover([NEW_RADIUS, 499.9]).unwrap().rect;
+        assert_eq!([ball.x, ball.y + ball.height], [0., 500.]);
+        let middle = 500. - NEW_RADIUS;
+        assert_eq!(hover([0.5, middle]).unwrap().rect, ball);
+        for beside in [[NEW_RADIUS, 500.], [NEW_RADIUS, 501.], [-0.5, middle]] {
+            assert_eq!(hover(beside), None);
+        }
+    }
 
     fn setup() -> (Snow, Desk) {
         let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);

@@ -3107,6 +3107,11 @@ pub(super) mod tests {
             assert!(target.hit_rect(at).is_some());
             assert!(cat.pointer_near(&snow));
         }
+        // The display below begins right under her feet.
+        for (y, near) in [(143.9, true), (144., false)] {
+            snow.set_pointer(0., [frame.x, y]);
+            assert_eq!(cat.pointer_near(&snow), near);
+        }
     }
 
     #[test]
