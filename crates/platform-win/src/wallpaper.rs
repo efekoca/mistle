@@ -295,6 +295,12 @@ fn same_folder_of_other_version(a: &str, b: &str) -> bool {
     packaged(a).is_some_and(|package| packaged(b) == Some(package))
 }
 
+/// Windows can name its own copy of a picture whose file is gone.
+fn is_windows_copy(wallpaper_path: &str) -> bool {
+    let path = norm_win_path(wallpaper_path);
+    path.contains(r"\themes\transcoded") || path.contains(r"\themes\cachedfiles\")
+}
+
 fn path_to_win_string(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     (!text.is_empty() && !text.contains('\0')).then(|| clean_win_path(text))
@@ -587,14 +593,14 @@ struct Matches {
 }
 
 impl Matches {
-    fn missed_picture(&self, monitors: &[MonitorTarget], previous: &Previous) -> bool {
-        monitors.iter().enumerate().any(|(i, target)| {
-            previous.get(&target.key).is_some()
-                && !self
-                    .pairs
-                    .iter()
-                    .any(|&(ti, di)| ti == i && self.desktop[di].wallpaper.is_some())
-        })
+    /// The monitors whose picture Windows did not name.
+    fn unread<'a>(&self, monitors: &'a [MonitorTarget]) -> impl Iterator<Item = &'a str> {
+        let read = |i| {
+            (self.pairs.iter()).any(|&(ti, di)| ti == i && self.desktop[di].wallpaper.is_some())
+        };
+        (monitors.iter().enumerate())
+            .filter(move |&(i, _)| !read(i))
+            .map(|(_, target)| target.key.as_str())
     }
 
     /// The records still to restore, and the keys already showing their latest one: Mistle put it
@@ -758,6 +764,45 @@ impl<B: Backend> Manager<B> {
         Ok((writes, earliest_change(changes)))
     }
 
+    /// The picture that came up on a monitor after `known` was read there. A slow change of
+    /// another monitor leaves time for one.
+    fn newer_pick(&self, monitor_id: &str, folder: &str, known: &str) -> Option<String> {
+        let monitors = self.backend.monitors().ok()?;
+        let now = (monitors.into_iter().find(|m| m.id == monitor_id)?).wallpaper?;
+        let same = now.is_empty() || norm_win_path(&now) == norm_win_path(known);
+        (!same && !is_our_wallpaper(&now, folder) && !is_windows_copy(&now)).then_some(now)
+    }
+
+    /// Puts up a planned picture and returns the one it replaced. A newer pick stays where ours
+    /// was. Anywhere else it becomes the one to bring back.
+    fn put_up(
+        &self,
+        w: &Write,
+        folder: &str,
+        previous: &mut Previous,
+        persist: impl FnMut(&Previous) -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
+        let pick = self.newer_pick(&w.monitor_id, folder, &w.previous);
+        if let Some(pick) = &pick {
+            if w.remember.is_none() {
+                return Ok(None);
+            }
+            let mut next = previous.clone();
+            next.take(&w.key);
+            next.push(&w.key, pick);
+            self.save_previous(previous, next, persist)?;
+        }
+        self.backend
+            .set_wallpaper(&w.monitor_id, &w.target)
+            .inspect_err(|err| {
+                eprintln!(
+                    "IDesktopWallpaper::SetWallpaper failed for {}: {err}",
+                    w.key
+                );
+            })?;
+        Ok(Some(pick.unwrap_or_else(|| w.previous.clone())))
+    }
+
     fn fill(&self, previous: &Previous) {
         if previous.1.is_some()
             && let Err(err) = self.backend.set_position(DWPOS_FILL_VAL)
@@ -887,18 +932,17 @@ impl<B: Backend> Manager<B> {
         }
         self.save_previous(previous, checkpoint, |prev| persist(prev, false))?;
 
-        let mut applied = 0;
+        let mut applied = Vec::new();
         let mut first_err = None;
         for w in &writes {
-            if let Err(err) = self.backend.set_wallpaper(&w.monitor_id, &w.target) {
-                eprintln!(
-                    "IDesktopWallpaper::SetWallpaper failed for {}: {err}",
-                    w.key
-                );
-                first_err = Some(err);
-                break;
+            match self.put_up(w, &m.folder, previous, |prev| persist(prev, false)) {
+                Ok(Some(replaced)) => applied.push((w, replaced)),
+                Ok(None) => {}
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
             }
-            applied += 1;
         }
 
         if first_err.is_none() {
@@ -906,8 +950,14 @@ impl<B: Backend> Manager<B> {
         }
         if let Some(err) = first_err {
             let mut failed_rollback = Vec::new();
-            for w in writes[..applied].iter().rev() {
-                if let Err(rb_err) = self.backend.set_wallpaper(&w.monitor_id, &w.previous) {
+            for (w, replaced) in applied.iter().rev() {
+                if self
+                    .newer_pick(&w.monitor_id, &m.folder, replaced)
+                    .is_some()
+                {
+                    continue;
+                }
+                if let Err(rb_err) = self.backend.set_wallpaper(&w.monitor_id, replaced) {
                     eprintln!("IDesktopWallpaper rollback failed for {}: {rb_err}", w.key);
                     failed_rollback.push(w.key.as_str());
                 }
@@ -933,7 +983,7 @@ impl<B: Backend> Manager<B> {
         if !writes.is_empty() {
             self.fill(previous);
         }
-        self.retry_sync = m.missed_picture(monitors, previous);
+        self.retry_sync = m.unread(monitors).next().is_some();
         Ok(next_due)
     }
 
@@ -965,10 +1015,17 @@ impl<B: Backend> Manager<B> {
 
         // Advance the healthy displays, but retry any known picture we could not read.
         let mut failure = m
-            .missed_picture(monitors, previous)
+            .unread(monitors)
+            .any(|key| previous.get(key).is_some())
             .then(|| "Could not read a scheduled wallpaper.".to_owned());
         let mut changed = false;
         for w in &writes {
+            if self
+                .newer_pick(&w.monitor_id, &m.folder, &w.previous)
+                .is_some()
+            {
+                continue;
+            }
             match self.backend.set_wallpaper(&w.monitor_id, &w.target) {
                 Ok(()) => changed = true,
                 Err(err) => failure = Some(err),
@@ -1007,7 +1064,10 @@ impl<B: Backend> Manager<B> {
                 outcome.deferred_keys.push(key);
                 continue;
             };
-            if !is_our_wallpaper(current, &m.folder) {
+            let id = &m.desktop[di].id;
+            if !is_our_wallpaper(current, &m.folder)
+                || self.newer_pick(id, &m.folder, current).is_some()
+            {
                 outcome.untouched_keys.push(key);
                 continue;
             }
@@ -1015,7 +1075,7 @@ impl<B: Backend> Manager<B> {
                 outcome.missing_originals.push(key);
                 continue;
             }
-            match self.backend.set_wallpaper(&m.desktop[di].id, original) {
+            match self.backend.set_wallpaper(id, original) {
                 Ok(()) => {
                     pending.take(&key);
                     outcome.restored_keys.push(key);
@@ -1084,6 +1144,7 @@ mod tests {
         fail_rules: RefCell<Vec<(String, Option<String>)>>,
         writes: RefCell<Vec<(String, String)>>,
         positions_set: RefCell<Vec<u32>>,
+        picks: RefCell<Vec<[String; 3]>>,
     }
 
     impl MockBackend {
@@ -1094,7 +1155,22 @@ mod tests {
                 fail_rules: RefCell::new(Vec::new()),
                 writes: RefCell::new(Vec::new()),
                 positions_set: RefCell::new(Vec::new()),
+                picks: RefCell::new(Vec::new()),
             }
+        }
+
+        fn show(&self, id: &str, path: &str) {
+            let mut desktop = self.desktop.borrow_mut();
+            for m in desktop.iter_mut().filter(|m| m.id == id) {
+                m.wallpaper = Some(path.to_owned());
+            }
+        }
+
+        /// While Windows changes `during`, `path` comes up on `id`.
+        fn pick(&self, during: &str, id: &str, path: &str) {
+            self.picks
+                .borrow_mut()
+                .push([during, id, path].map(str::to_owned));
         }
 
         fn wp(&self, id: &str) -> Option<String> {
@@ -1121,6 +1197,13 @@ mod tests {
             self.writes
                 .borrow_mut()
                 .push((monitor_id.to_owned(), path.to_owned()));
+            self.picks.borrow_mut().retain(|[during, id, path]| {
+                let now = during == monitor_id;
+                if now {
+                    self.show(id, path);
+                }
+                !now
+            });
             if self
                 .fail_rules
                 .borrow()
@@ -1129,14 +1212,7 @@ mod tests {
             {
                 return Err(format!("mock failure on {monitor_id}"));
             }
-            if let Some(m) = self
-                .desktop
-                .borrow_mut()
-                .iter_mut()
-                .find(|m| m.id == monitor_id)
-            {
-                m.wallpaper = Some(path.to_owned());
-            }
+            self.show(monitor_id, path);
             Ok(())
         }
 
@@ -1731,6 +1807,105 @@ mod tests {
         mgr.advance_due(scene, &targets, hm(12, 1), &prev).unwrap();
         assert!(mgr.backend().wp("a").unwrap().ends_with("1920x1080-1.jpg"));
         assert_eq!(mgr.current_position(), Some(DWPOS_FILL_VAL));
+    }
+
+    #[test]
+    fn a_picture_that_comes_up_during_a_change_is_never_lost() {
+        let dir = TempDir::new("newer-pick");
+        let scene = "aurora-fjord";
+        write_scheduled(&dir.0, scene, 1920, 1080, &["06:30", "12:00"]);
+        let (a, b) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
+        let targets = [MonitorTarget::new("a", a), MonitorTarget::new("b", b)];
+        let originals = [
+            desk("a", Some(a), Some(r"C:\a.jpg")),
+            desk("b", Some(b), Some(r"C:\b.jpg")),
+        ];
+        let start = || {
+            let backend = MockBackend::new(originals.to_vec(), DWPOS_FILL_VAL);
+            Manager::new(Library::load(dir.0.clone()), backend)
+        };
+        let ours = |mgr: &Manager<MockBackend>| mgr.active_ownership(&targets);
+        let turn_on = |mgr: &mut Manager<MockBackend>, prev: &mut Previous, saves: bool| {
+            let (now, auto) = (hm(9, 0), WallpaperTime::Auto);
+            mgr.apply_with_commit(scene, &targets, now, auto, true, prev, |_, commit| {
+                (saves || !commit).then_some(()).ok_or("disk full".into())
+            })
+        };
+
+        // Turning on covers it, and turning off brings it back.
+        for (picked, back) in [
+            (r"C:\new.jpg", r"C:\new.jpg"),
+            (r"C:\Me\Themes\TranscodedWallpaper", r"C:\b.jpg"),
+        ] {
+            let (mut mgr, mut prev) = (start(), Previous::default());
+            mgr.backend().pick("a", "b", picked);
+            turn_on(&mut mgr, &mut prev, true).unwrap();
+            assert_eq!((ours(&mgr), prev.get("b")), (vec![true, true], Some(back)));
+            mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+                .unwrap();
+            assert_eq!(mgr.backend().wp("b").as_deref(), Some(back));
+        }
+
+        // Once ours is up, the user's choice stays through every later change.
+        let on = || {
+            let (mut mgr, mut prev) = (start(), Previous::default());
+            turn_on(&mut mgr, &mut prev, true).unwrap();
+            mgr.backend().pick("a", "b", r"C:\new.jpg");
+            (mgr, prev)
+        };
+        let kept =
+            |mgr: &Manager<MockBackend>| mgr.backend().wp("b").as_deref() == Some(r"C:\new.jpg");
+        let (mut mgr, prev) = on();
+        mgr.advance_due(scene, &targets, hm(12, 0), &prev).unwrap();
+        assert!(kept(&mgr) && ours(&mgr) == [true, false]);
+        let (mut mgr, mut prev) = on();
+        mgr.apply(scene, &targets, hm(12, 0), &mut prev, |_| Ok(()))
+            .unwrap();
+        assert!(kept(&mgr) && prev.get("b") == Some(r"C:\b.jpg"));
+        let (mut mgr, mut prev) = on();
+        let out = mgr
+            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+            .unwrap();
+        assert!(kept(&mgr) && out.untouched_keys == ["b"]);
+
+        // It also stays when a change that failed is taken back.
+        let (mut mgr, mut prev) = (start(), Previous::default());
+        mgr.backend().pick("b", "a", r"C:\new.jpg");
+        assert!(turn_on(&mut mgr, &mut prev, false).is_err());
+        let shown = ["a", "b"].map(|id| mgr.backend().wp(id).unwrap());
+        assert_eq!(shown, [r"C:\new.jpg", r"C:\b.jpg"]);
+        assert_eq!(prev, Previous::default());
+    }
+
+    #[test]
+    fn turning_on_tries_a_monitor_without_a_picture_again() {
+        let dir = TempDir::new("unread-monitor");
+        let scene = "aurora-fjord";
+        write_scheduled(&dir.0, scene, 1920, 1080, &["06:30", "12:00"]);
+        let (a, b) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
+        let targets = [MonitorTarget::new("a", a), MonitorTarget::new("b", b)];
+        for second in [vec![desk("b", Some(b), None)], vec![]] {
+            let mut desktop = vec![desk("a", Some(a), Some(r"C:\a.jpg"))];
+            desktop.extend(second);
+            let backend = MockBackend::new(desktop, DWPOS_FILL_VAL);
+            let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+            let mut prev = Previous::default();
+            let mut apply = |mgr: &mut Manager<MockBackend>, turning_on| {
+                let (now, night) = (hm(9, 0), WallpaperTime::Night);
+                let done = |_: &Previous| Ok(());
+                mgr.apply_for_mode(scene, &targets, now, night, turning_on, &mut prev, done)
+            };
+            assert_eq!(apply(&mut mgr, true), Ok(None));
+            assert!(mgr.retry_sync);
+
+            mgr.backend().desktop.borrow_mut().truncate(1);
+            let found = desk("b", Some(b), Some(r"C:\b.jpg"));
+            mgr.backend().desktop.borrow_mut().push(found);
+            apply(&mut mgr, false).unwrap();
+            assert!(!mgr.retry_sync);
+            assert_eq!(mgr.active_ownership(&targets), [true, true]);
+            assert_eq!(prev.get("b"), Some(r"C:\b.jpg"));
+        }
     }
 
     #[test]
