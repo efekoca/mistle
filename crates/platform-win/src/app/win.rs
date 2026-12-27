@@ -961,14 +961,12 @@ impl App {
     }
 
     /// Whether the display at `anchor` is free of full-screen apps, also one without an overlay.
-    fn on_desktop(&self, shown: &[WindowCandidate], anchor: Option<(i32, i32)>) -> bool {
-        let monitors = &self.resolved_monitors.monitors;
-        let displays: Vec<_> = monitors.iter().map(|m| m.monitor.frame.into()).collect();
+    fn on_desktop(&self, now: &Desktop, anchor: Option<(i32, i32)>) -> bool {
         let inputs = PauseInputs {
-            monitors: &displays,
+            monitors: &now.displays,
             ..self.pause_inputs()
         };
-        on_desktop(&inputs, shown, anchor)
+        on_desktop(&inputs, &now.windows, anchor)
     }
 
     fn update_foreground(&mut self, reading: ForegroundReading) -> ForegroundUpdate {
@@ -2316,15 +2314,29 @@ fn tray_anchor_or_cursor() -> Option<(i32, i32)> {
         .or_else(read_cursor_pos)
 }
 
-fn shown_apps() -> Vec<WindowCandidate> {
-    let windows = tracking::app_windows();
-    windows.into_iter().map(|(_, app)| app).collect()
+/// The displays and the apps' windows as they are. While the graphics card is away, the app can
+/// still hold an older layout.
+struct Desktop {
+    displays: Vec<Rect>,
+    windows: Vec<WindowCandidate>,
+}
+
+impl Desktop {
+    fn now() -> Self {
+        let windows = tracking::app_windows();
+        Self {
+            displays: (displays::monitors().iter())
+                .map(|m| m.frame.into())
+                .collect(),
+            windows: windows.into_iter().map(|(_, app)| app).collect(),
+        }
+    }
 }
 
 fn build_panel() -> Panel {
     // `WM_TIMER` is low-priority in Win32; expire an overdue break before rendering the menu.
     let anchor = tray_anchor_or_cursor();
-    let shown = shown_apps();
+    let desktop = Desktop::now();
     let (settings, status, event, event_available, can_remove, can_undo_remove, can_hide_else) =
         match try_with_app(|app| {
             if app
@@ -2357,7 +2369,7 @@ fn build_panel() -> Panel {
                 app.event_available(),
                 can_remove,
                 can_undo_remove,
-                app.on_desktop(&shown, anchor),
+                app.on_desktop(&desktop, anchor),
             )
         }) {
             BorrowApp::Ran(state) => state,
@@ -2477,10 +2489,10 @@ fn refused(refusals: &[(Action, &str)]) {
 
 fn hide_else() {
     let anchor = tray_anchor_or_cursor();
-    let shown = shown_apps();
+    let desktop = Desktop::now();
     let BorrowApp::Ran(Some((control, settings))) = try_with_app(|app| {
         // A full-screen app can have come up while the menu was open.
-        if hide::active() || !app.on_desktop(&shown, anchor) {
+        if hide::active() || !app.on_desktop(&desktop, anchor) {
             return None;
         }
         app.layout_shown = Some(app.layout.clone());
