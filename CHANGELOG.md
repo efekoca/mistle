@@ -2,7 +2,7 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
-## 1.0.3
+## 1.1.0
 
 Hesper pets Kiri, Hide Everything Else has a small bar, and Kiri gets away from the snowplow in more places.
 
