@@ -433,7 +433,7 @@ mod job_sync {
 mod win {
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
     use std::thread;
 
     use windows::Win32::Media::MediaFoundation::{
@@ -715,7 +715,13 @@ mod win {
     impl MfGuard {
         fn init() -> Result<Self, String> {
             // Both load on first use (see build.rs), and a call into a missing one would crash.
-            for dll in [w!("mfplat.dll"), w!("mfreadwrite.dll")] {
+            // They stay loaded, so later exports only ask again for one that was missing.
+            static LOADED: [OnceLock<()>; 2] = [const { OnceLock::new() }; 2];
+            for (dll, loaded) in [w!("mfplat.dll"), w!("mfreadwrite.dll")]
+                .into_iter()
+                .zip(&LOADED)
+                .filter(|(_, loaded)| loaded.get().is_none())
+            {
                 // SAFETY: A static name, looked up in the system folder only.
                 unsafe { LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(
                     |_| {
@@ -723,6 +729,7 @@ mod win {
                          Windows Settings and try again."
                     },
                 )?;
+                let _ = loaded.set(());
             }
             // SAFETY: Initializes Media Foundation on this worker thread.
             unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }
