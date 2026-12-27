@@ -602,7 +602,7 @@ impl Cat {
             }
             for window in view.windows {
                 let f = window.frame;
-                if self.climbable(snow, window) {
+                if snow.fade_window != Some(window.id) && self.climbable(window) {
                     let x = if side == Facing::Right {
                         f.x
                     } else {
@@ -632,9 +632,8 @@ impl Cat {
         best
     }
 
-    fn climbable(&self, snow: &Snow, window: &effects_core::Window) -> bool {
+    fn climbable(&self, window: &effects_core::Window) -> bool {
         crate::catches_snow(&window.frame)
-            && snow.fade_window != Some(window.id)
             && self
                 .window_perches
                 .as_ref()
@@ -668,11 +667,15 @@ impl Cat {
                 let foot = x - wall.side.sign() * t.half;
                 ([foot, y], t.branches.map(|h| y - h))
             }),
-            Edge::Window(id) => view.windows.iter().find(|w| w.id == id).map(|w| {
-                let f = w.frame;
-                let right = f64::from(u8::from(wall.side == Facing::Left)) * f.width;
-                ([f.x + right, f.y], [f.y + f.height, f.y])
-            }),
+            Edge::Window(id) => view
+                .windows
+                .iter()
+                .find(|w| w.id == id && self.climbable(w))
+                .map(|w| {
+                    let f = w.frame;
+                    let right = f64::from(u8::from(wall.side == Facing::Left)) * f.width;
+                    ([f.x + right, f.y], [f.y + f.height, f.y])
+                }),
             Edge::Screen => {
                 let [width, height] = snow.params().screen.map(f64::from);
                 Some(([width, height], [height, 0.]))
