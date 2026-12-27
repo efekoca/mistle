@@ -765,6 +765,13 @@ fn it_lets_go_when_the_edge_no_longer_reaches_it() {
     s.windows[0].frame.height = 400.;
     assert_eq!(s.step(), State::Land);
 
+    // The edge continues on the screen above this one.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.cling();
+    s.windows[0].frame.y = -550.;
+    assert_eq!(s.step(), State::Land);
+
     // The window is dragged down behind the bottom of the screen.
     let mut s = Scene::new(60, 600., None);
     s.window(Rect::new(900., 300., 500., 640.));

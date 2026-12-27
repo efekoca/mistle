@@ -651,7 +651,7 @@ impl Cat {
         let [edge, body] = [0., BODY].map(|out| wall.strip(out));
         let [width, _] = snow.params().screen.map(f64::from);
         let own = |id| wall.edge == Edge::Window(id);
-        (wall.edge == Edge::Screen || body.x >= 0. && body.x + body.width <= width)
+        (wall.edge == Edge::Screen || body.y >= 0. && body.x >= 0. && body.x + body.width <= width)
             && !view.dock.is_some_and(|d| d.intersects(&edge))
             && !view.windows.iter().enumerate().any(|(i, w)| {
                 !own(w.id)
