@@ -614,6 +614,10 @@ pub(crate) fn match_monitors(
 /// How long until another try where Windows did not name a picture, or refused one.
 pub const RETRY: Duration = Duration::from_secs(60);
 
+/// Goes among the records while the desktop's own solid colour is under our pictures. Windows has one
+/// for every monitor or for none, so it also holds for those that join or are away.
+pub(crate) const COLOUR: &str = "colour";
+
 /// The displays or the picture changed between two looks at the desktop.
 const CHANGED: &str = "The desktop changed. Please try again.";
 
@@ -627,7 +631,8 @@ pub struct RestoreOutcome {
     pub untouched_keys: Vec<String>,
     pub missing_originals: Vec<String>,
     pub failed_keys: Vec<String>,
-    settling: Option<Duration>,
+    /// How long until the last picture is up, if the solid colour has to wait for it.
+    pub settling: Option<Duration>,
 }
 
 impl RestoreOutcome {
@@ -718,16 +723,29 @@ impl Matches {
         (self.desktop.iter()).any(|m| m.wallpaper.as_deref() == Some(""))
     }
 
-    /// Whether the desktop would have its solid colour without ours. A monitor that has joined since
-    /// shows a picture only because ours turned them on.
-    fn covers_solid(&self, monitors: &[MonitorTarget], previous: &Previous) -> bool {
-        let mut recorded = (monitors.iter().enumerate())
-            .filter_map(|(i, target)| Some((previous.get(&target.key)?, self.shown(i))))
-            .peekable();
-        recorded.peek().is_some()
-            && recorded.all(|(original, now)| {
-                original.is_empty() && now.is_none_or(|now| self.is_ours(now))
-            })
+    /// Whether the desktop would have its solid colour without ours, which nobody has picked a
+    /// picture over since. `None` while Windows does not name one that could tell.
+    fn covers_solid(&self, monitors: &[MonitorTarget], previous: &Previous) -> Option<bool> {
+        if previous.get(COLOUR).is_none() {
+            return Some(false);
+        }
+        let mut read = true;
+        for (i, target) in monitors.iter().enumerate() {
+            let Some(original) = previous.get(&target.key) else {
+                continue;
+            };
+            match self.shown(i) {
+                Some(now) if self.is_picked(now, original) => return Some(false),
+                Some(_) => {}
+                None => read = false,
+            }
+        }
+        read.then_some(true)
+    }
+
+    /// Whether someone chose `now` where `original` was.
+    fn is_picked(&self, now: &str, original: &str) -> bool {
+        !self.is_ours(now) && norm_win_path(now) != norm_win_path(original)
     }
 
     /// The records still to restore, and the keys already showing their latest one: Mistle put it
@@ -758,8 +776,8 @@ struct Capture<'a> {
     by_hand: &'a [&'a str],
     /// Where Mistle itself brought the original back, which has covered it before.
     put_back: &'a [String],
-    /// Whether it is the solid colour that ours hides, whatever a monitor shows.
-    solid: bool,
+    /// Whether it is the solid colour that ours hides, whatever a monitor shows, if that is known.
+    solid: Option<bool>,
 }
 
 struct Write {
@@ -902,7 +920,8 @@ impl<B: Backend> Manager<B> {
                     if last_copy || c.by_hand.contains(&target.key.as_str()) {
                         continue;
                     }
-                    Some(if c.solid { "" } else { current }.to_owned())
+                    let Some(solid) = c.solid else { continue };
+                    Some(if solid { "" } else { current }.to_owned())
                 }
             };
 
@@ -1146,6 +1165,14 @@ impl<B: Backend> Manager<B> {
             return Err(CHANGED.into());
         }
         let (mut checkpoint, put_back) = m.pending(monitors, previous);
+        let covers_solid = if solid {
+            Some(true)
+        } else {
+            m.covers_solid(monitors, previous)
+        };
+        if solid || covers_solid == Some(false) {
+            checkpoint.take(COLOUR);
+        }
         let cleared_all = !previous.0.is_empty() && checkpoint.0.is_empty();
         let keys = monitors.iter().map(|target| target.key.as_str());
         // A record where ours is not up belongs to a picture chosen over ours or another desktop.
@@ -1159,13 +1186,16 @@ impl<B: Backend> Manager<B> {
         let capture = Capture {
             by_hand: &by_hand,
             put_back: &put_back,
-            solid: solid || m.covers_solid(monitors, previous),
+            solid: covers_solid,
         };
         let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(capture))?;
         for w in &writes {
             if let Some(orig) = &w.remember {
                 checkpoint.push(&w.key, orig);
             }
+        }
+        if solid && !writes.is_empty() {
+            checkpoint.push(COLOUR, "");
         }
         // Any fit but our Fill was chosen by the user since the last record.
         if (turning_on || !put_back.is_empty())
@@ -1213,6 +1243,9 @@ impl<B: Backend> Manager<B> {
                 self.retry = Some(RETRY);
             }
             let mut rollback = previous.clone();
+            if solid && failed.is_empty() {
+                rollback.take(COLOUR);
+            }
             for w in &writes {
                 if w.remember.is_some() && !failed.contains(&w.key) {
                     rollback.take(&w.key);
@@ -1232,6 +1265,13 @@ impl<B: Backend> Manager<B> {
         }
         self.retry = m.unread(monitors).next().map(|_| RETRY);
         Ok(next_due)
+    }
+
+    /// Whether someone has picked a picture over ours since it covered the solid colour.
+    pub fn colour_is_over(&self, monitors: &[MonitorTarget], previous: &Previous) -> bool {
+        previous.get(COLOUR).is_some()
+            && (self.query_matches(monitors))
+                .is_ok_and(|m| m.covers_solid(monitors, previous) == Some(false))
     }
 
     /// Updates only monitors currently showing our wallpaper when a scheduled frame switch is due.
@@ -1303,6 +1343,10 @@ impl<B: Backend> Manager<B> {
             let Some(original) = previous.get(&key) else {
                 continue;
             };
+            if key == COLOUR {
+                solid.push((key, String::new()));
+                continue;
+            }
             let Some(target) = monitors.iter().position(|target| target.key == key) else {
                 outcome.deferred_keys.push(key);
                 continue;
@@ -1334,7 +1378,7 @@ impl<B: Backend> Manager<B> {
             }
         }
         if !solid.is_empty() {
-            self.restore_solid(monitors, solid, &mut left, &mut outcome);
+            self.restore_solid(monitors, previous, solid, &mut left, &mut outcome);
         }
         // An unplugged monitor or another virtual desktop may keep a record for long. The pictures
         // that are back need their own fit now.
@@ -1358,6 +1402,7 @@ impl<B: Backend> Manager<B> {
     fn restore_solid(
         &self,
         monitors: &[MonitorTarget],
+        previous: &Previous,
         waiting: Vec<(String, String)>,
         left: &mut Previous,
         outcome: &mut RestoreOutcome,
@@ -1366,17 +1411,36 @@ impl<B: Backend> Manager<B> {
         let desktop = (outcome.settling.is_none())
             .then(|| self.query_matches(monitors).ok())
             .flatten()
-            .filter(|m| m.unread(monitors).next().is_none());
+            .filter(|m| m.unread(monitors).next().is_none())
+            .filter(|m| (m.desktop.iter()).all(|d| d.rect.is_none() || d.wallpaper.is_some()));
         let Some(m) = desktop else {
             outcome.unread_keys.extend(waiting.into_iter().map(|w| w.0));
             return;
         };
-        let theirs = (m.desktop.iter().filter(|d| d.rect.is_some()))
-            .filter_map(|d| d.wallpaper.as_deref())
-            .any(|now| !now.is_empty() && !m.is_ours(now));
+        // Over the solid colour, a monitor that ours never reached has its picture from Windows.
+        let joined = |di: usize| {
+            previous.get(COLOUR).is_some()
+                && (m.pairs.iter())
+                    .any(|&(ti, d)| d == di && previous.get(&monitors[ti].key).is_none())
+        };
+        let shows_ours = |d: &DesktopMonitor| d.wallpaper.as_deref().is_some_and(|w| m.is_ours(w));
+        let theirs = m.desktop.iter().enumerate().any(|(di, d)| {
+            let picture = d.rect.is_some() && d.wallpaper.as_deref() != Some("");
+            picture && !shows_ours(d) && !joined(di)
+        });
         let everywhere = (!theirs).then(|| self.backend.show_no_picture());
         for (key, id) in waiting {
-            let done = (everywhere.clone()).unwrap_or_else(|| self.backend.set_wallpaper(&id, ""));
+            let done = match &everywhere {
+                Some(done) => done.clone(),
+                None if key == COLOUR => Ok(()),
+                None if m.desktop.iter().any(|d| d.id == id && shows_ours(d)) => {
+                    self.backend.set_wallpaper(&id, "")
+                }
+                None => {
+                    outcome.untouched_keys.push(key);
+                    continue;
+                }
+            };
             if let Err(err) = done {
                 eprintln!("The solid colour did not come back on {key}: {err}");
                 outcome.failed_keys.push(key);
@@ -1406,6 +1470,8 @@ pub(crate) mod mock {
     /// Stands for the monitor in `pick` while Windows tells the fit, and while a picture settles.
     pub const FIT: &str = "fit";
     pub const SETTLE: &str = "settle";
+    /// The same just before the solid colour comes back.
+    pub const LAST_LOOK: &str = "last look";
 
     pub struct MockBackend {
         pub desktop: RefCell<Vec<DesktopMonitor>>,
@@ -1419,6 +1485,8 @@ pub(crate) mod mock {
         /// Those whose drive is not there either.
         pub away: RefCell<Vec<String>>,
         pub settling: Cell<Option<Duration>>,
+        /// How long every picture takes to come up.
+        pub settles: Cell<Option<Duration>>,
         pub unreachable: Cell<bool>,
     }
 
@@ -1434,6 +1502,7 @@ pub(crate) mod mock {
                 gone: RefCell::new(Vec::new()),
                 away: RefCell::new(Vec::new()),
                 settling: Cell::new(None),
+                settles: Cell::new(None),
                 unreachable: Cell::new(false),
             }
         }
@@ -1442,7 +1511,7 @@ pub(crate) mod mock {
             self.name(id, Some(path));
         }
 
-        fn name(&self, id: &str, path: Option<&str>) {
+        pub fn name(&self, id: &str, path: Option<&str>) {
             let mut desktop = self.desktop.borrow_mut();
             for m in desktop.iter_mut().filter(|m| m.id == id) {
                 m.wallpaper = path.map(str::to_owned);
@@ -1516,6 +1585,7 @@ pub(crate) mod mock {
             }
             let shown = if path.is_empty() { WINDOWS_OWN } else { path };
             self.show(monitor_id, shown);
+            self.settling.set(self.settles.get());
             Ok(())
         }
 
@@ -1528,6 +1598,7 @@ pub(crate) mod mock {
         }
 
         fn settling(&self) -> Option<Duration> {
+            self.come_up(LAST_LOOK);
             self.settling.get()
         }
 
@@ -1572,7 +1643,7 @@ mod tests {
 
     use effects_core::Settings;
 
-    use super::mock::{FIT, MockBackend, SETTLE, WINDOWS_OWN, desk};
+    use super::mock::{FIT, LAST_LOOK, MockBackend, SETTLE, WINDOWS_OWN, desk};
     use super::*;
 
     struct TempDir(PathBuf);
@@ -2238,7 +2309,7 @@ mod tests {
     struct Pair {
         mgr: Manager<MockBackend>,
         prev: Previous,
-        targets: [MonitorTarget; 2],
+        targets: Vec<MonitorTarget>,
         _dir: TempDir,
     }
 
@@ -2257,12 +2328,26 @@ mod tests {
                     MockBackend::new(desktop, DWPOS_FILL_VAL),
                 ),
                 prev: Previous::default(),
-                targets: [
+                targets: vec![
                     MonitorTarget::new("a", frames[0]),
                     MonitorTarget::new("b", frames[1]),
                 ],
                 _dir: dir,
             }
+        }
+
+        fn unplug(&mut self, id: &str) -> (DesktopMonitor, MonitorTarget) {
+            let desktop = &mut self.mgr.backend.desktop.borrow_mut();
+            let monitor = desktop.iter().position(|m| m.id == id).unwrap();
+            let target = self.targets.iter().position(|t| t.key == id).unwrap();
+            (desktop.remove(monitor), self.targets.remove(target))
+        }
+
+        fn plug_in(&mut self, unplugged: (DesktopMonitor, MonitorTarget), shows: Option<&str>) {
+            let (mut monitor, target) = unplugged;
+            monitor.wallpaper = shows.map(str::to_owned);
+            self.windows().desktop.borrow_mut().push(monitor);
+            self.targets.push(target);
         }
 
         fn apply(&mut self, turning_on: bool, saves: bool) -> Result<(), String> {
@@ -2307,23 +2392,44 @@ mod tests {
     fn a_solid_colour_comes_back_on_the_whole_desktop() {
         let mut two = Pair::new("solid", ["", ""]);
         two.turn_on();
-        assert_eq!(two.turn_off().restored_keys, ["a", "b"]);
+        assert_eq!(two.prev.keys(), ["a", "b", COLOUR]);
+        assert_eq!(two.turn_off().restored_keys, ["a", "b", COLOUR]);
         assert!(two.shows("", ""));
         assert_eq!(two.prev, Previous::default());
 
         // Also after the next launch, which finds the colour that quitting brought back.
-        let record = ("a".to_owned(), String::new());
-        two.prev.0.push(record);
+        for key in ["a", COLOUR] {
+            two.prev.push(key, "");
+        }
         two.apply(false, true).unwrap();
         assert_eq!(two.ours(), [true, true]);
         two.turn_off();
         assert!(two.shows("", ""));
+        assert_eq!(two.prev, Previous::default());
+
+        // Without the mark, a monitor that has no record shows a picture of its own.
+        two.turn_on();
+        two.prev.take(COLOUR);
+        two.prev.take("b");
+        two.windows().show("b", r"C:\mine.jpg");
+        two.turn_off();
+        assert!(two.shows(WINDOWS_OWN, r"C:\mine.jpg"));
+        two.windows().show("a", "");
+        two.windows().show("b", "");
 
         // A picture chosen by hand stays, and Windows fills the place beside it.
         two.turn_on();
         two.windows().show("b", r"C:\mine.jpg");
         two.turn_off();
         assert!(two.shows(WINDOWS_OWN, r"C:\mine.jpg"));
+
+        // So does one that comes up at the last moment.
+        let mut two = Pair::new("solid-late-pick", ["", ""]);
+        two.turn_on();
+        two.windows().pick(LAST_LOOK, "a", Some(r"C:\new.jpg"));
+        assert_eq!(two.turn_off().untouched_keys, ["a"]);
+        assert!(two.shows(r"C:\new.jpg", WINDOWS_OWN));
+        assert_eq!(two.prev.keys(), ["a"]);
     }
 
     #[test]
@@ -2333,7 +2439,7 @@ mod tests {
         // The second monitor joins after the colour was chosen, so it has no record.
         two.targets[1].key = "away".into();
         two.turn_on();
-        two.targets = [a, b];
+        two.targets = vec![a, b];
         two.windows().show("a", "");
         two.windows().show("b", "");
         two.apply(false, true).unwrap();
@@ -2355,7 +2461,7 @@ mod tests {
         two.windows().pick(SETTLE, "a", Some(r"C:\mine.jpg"));
         assert!(two.apply(true, false).is_err());
         assert_eq!(two.mgr.retry, Some(RETRY));
-        assert_eq!(two.prev.keys(), ["a", "b"]);
+        assert_eq!(two.prev.keys(), ["a", "b", COLOUR]);
         two.turn_off();
         assert!(two.shows(r"C:\mine.jpg", WINDOWS_OWN));
 
@@ -2391,9 +2497,9 @@ mod tests {
             hide(&mut two.windows().desktop.borrow_mut()[1]);
             let hidden = two.windows().desktop.borrow().clone();
             let out = two.turn_off();
-            assert_eq!((out.retry(), out.unread_keys.len()), (Some(RETRY), 2));
+            assert_eq!((out.retry(), out.unread_keys.len()), (Some(RETRY), 3));
             assert_eq!(*two.windows().desktop.borrow(), hidden);
-            assert_eq!(two.prev.keys(), ["a", "b"]);
+            assert_eq!(two.prev.keys(), ["a", "b", COLOUR]);
             two.windows().desktop.borrow_mut()[1] = before;
             assert_eq!(two.turn_off().retry(), None);
             assert!(two.shows("", ""));
@@ -2411,7 +2517,7 @@ mod tests {
 
         // Turned on again before that, winter just stays.
         two.turn_on();
-        assert_eq!(two.prev.keys(), ["a", "b"]);
+        assert_eq!(two.prev.keys(), ["a", "b", COLOUR]);
         two.windows().settling.set(None);
         assert_eq!(two.turn_off().retry(), None);
         assert!(two.shows("", ""));
@@ -2456,6 +2562,75 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_colour_outlives_a_change_of_every_monitor() {
+        // A closed laptop leaves its dock: the only monitor goes, and the panel comes for it.
+        let mut two = Pair::new("solid-undocked", ["", ""]);
+        let panel = two.unplug("b");
+        two.apply(true, true).unwrap();
+        let docked = two.unplug("a");
+        two.plug_in(panel, Some(WINDOWS_OWN));
+        two.apply(false, true).unwrap();
+        assert_eq!(two.mgr.active_ownership(&two.targets), [true]);
+        two.turn_off();
+        assert_eq!(two.windows().wp("b").as_deref(), Some(""));
+
+        // With the colour back, a picture on the panel was chosen there.
+        two.windows().show("b", r"C:\mine.jpg");
+        two.apply(false, true).unwrap();
+        assert_eq!(two.mgr.active_ownership(&two.targets), [true]);
+        two.turn_off();
+        assert_eq!(two.windows().wp("b").as_deref(), Some(r"C:\mine.jpg"));
+
+        // On a solid desktop the first monitor returns in the colour, and its record is used up.
+        two.windows().show("b", "");
+        two.plug_in(docked, Some(""));
+        two.turn_off();
+        assert_eq!(two.prev, Previous::default());
+    }
+
+    #[test]
+    fn a_joined_monitor_waits_while_the_colour_under_ours_is_in_doubt() {
+        let start = |name| {
+            let mut two = Pair::new(name, ["", ""]);
+            let joins = two.unplug("b");
+            two.apply(true, true).unwrap();
+            (two, joins)
+        };
+        // Someone picked a picture on the first monitor, but Windows does not name it now.
+        let (mut two, joins) = start("solid-doubt");
+        two.plug_in(joins, Some(r"C:\old.jpg"));
+        two.windows().name("a", None);
+        two.apply(false, true).unwrap();
+        assert_eq!(two.windows().wp("b").as_deref(), Some(r"C:\old.jpg"));
+        assert_eq!(two.mgr.retry, Some(RETRY));
+        assert!(!two.mgr.colour_is_over(&two.targets, &two.prev));
+        two.windows().show("a", r"C:\mine.jpg");
+        assert!(two.mgr.colour_is_over(&two.targets, &two.prev));
+        two.apply(false, true).unwrap();
+        assert_eq!(two.ours(), [false, true]);
+        assert!(!two.mgr.colour_is_over(&two.targets, &two.prev));
+        two.turn_off();
+        assert!(two.shows(r"C:\mine.jpg", r"C:\old.jpg"));
+
+        // The joined monitor itself is named only once winter is off again.
+        let (mut two, joins) = start("solid-late-name");
+        two.plug_in(joins, None);
+        two.apply(false, true).unwrap();
+        assert_eq!(two.turn_off().retry(), Some(RETRY));
+        two.windows().show("b", WINDOWS_OWN);
+        two.turn_off();
+        assert!(two.shows("", ""));
+
+        // Nor is anything taken down before the list of monitors is up to date.
+        let (mut two, joins) = start("solid-old-list");
+        two.plug_in(joins, None);
+        two.targets.pop();
+        let before = two.windows().desktop.borrow().clone();
+        assert_eq!(two.turn_off().retry(), Some(RETRY));
+        assert_eq!(*two.windows().desktop.borrow(), before);
+    }
+
+    #[test]
     fn a_record_is_used_up_once_and_only_when_its_picture_is_back() {
         // The first reading had the original there, but another desktop shows ours again.
         let mut two = Pair::new("record-kept", [r"C:\a.jpg", r"C:\b.jpg"]);
@@ -2480,7 +2655,7 @@ mod tests {
         two.turn_on();
         let full = |_: &Previous| Err("full".into());
         assert!(two.mgr.restore(&two.targets, &mut two.prev, full).is_err());
-        assert!(two.shows("", "") && two.prev.0.len() == 4);
+        assert!(two.shows("", "") && two.prev.0.len() == 5);
         two.turn_off();
         assert_eq!(two.prev.get("a"), Some(r"C:\a.jpg"));
         assert_eq!(two.prev.get("b"), Some(r"C:\b.jpg"));

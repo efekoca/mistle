@@ -1333,13 +1333,15 @@ fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
     targets: &[MonitorTarget],
-    persist: impl FnMut(&Settings) -> Result<(), String>,
+    mut persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
-    if exit.restores_wallpaper() {
-        // No later try is left for the solid colour.
-        if (settings.wallpaper_before.0.iter()).any(|(_, picture)| picture.is_empty()) {
-            manager.backend().settle();
-        }
+    if !exit.restores_wallpaper() {
+        return Ok(());
+    }
+    let outcome = restore_wallpaper_on_quit_with(manager, settings, targets, &mut persist)?;
+    // The solid colour waits until the last picture is up, and no later try is left for it.
+    if outcome.settling.is_some() {
+        manager.backend().settle();
         restore_wallpaper_on_quit_with(manager, settings, targets, persist)?;
     }
     Ok(())
@@ -2004,7 +2006,11 @@ impl StateInputs<'_> {
             undo_snowballs,
             restored_snowballs: self.restored_snowballs,
             crash_report_ms: self.crash_report_ms,
-            wallpaper_restore_keys: Some(s.wallpaper_before.keys()),
+            wallpaper_restore_keys: Some({
+                let mut keys = s.wallpaper_before.keys();
+                keys.retain(|key| key != wallpaper::COLOUR);
+                keys
+            }),
             applied: None,
         }
     }
@@ -2826,6 +2832,7 @@ mod tests {
         s.wallpaper = true;
         s.wallpaper_scene = Some("pine-valley".into());
         s.wallpaper_before.remember("screen", "private.jpg", false);
+        s.wallpaper_before.push(wallpaper::COLOUR, "");
         let state = StateInputs {
             status: PanelState::Break.status(true, false),
             wallpaper_scenes: &["pine-valley".into()],
@@ -6210,6 +6217,51 @@ mod tests {
         let quit = ExitKind::UserQuit;
         restore_wallpaper_on_exit_with(quit, &mut manager, &mut settings, targets, saved).unwrap();
         assert_eq!(manager.backend().wp("dev-a").as_deref(), Some(""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quitting_takes_winter_down_beside_a_picture_that_comes_back_first() {
+        use crate::wallpaper::mock::{MockBackend, WINDOWS_OWN, desk};
+        use crate::wallpaper::{Library, Manager};
+
+        let dir = std::env::temp_dir().join(format!("mistle-win-app-mixed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
+        let frames = [0, 1920].map(|x| PixelRect::new(x, 0, x + 1920, 1080));
+        let targets = [("a", frames[0]), ("b", frames[1])];
+        let desktop = targets.map(|(id, frame)| desk(id, Some(frame), Some("")));
+        let targets = targets.map(|(id, frame)| MonitorTarget::new(id, frame));
+        let mut manager = Manager::new(
+            Library::load(dir.clone()),
+            MockBackend::new(desktop.to_vec(), 0),
+        );
+        let mut settings = Settings {
+            wallpaper_scene: Some("pine-valley".into()),
+            ..Default::default()
+        };
+        let (morning, auto) = (TimeOfDay::from_hm(9, 0).unwrap(), WallpaperTime::Auto);
+        let saved = |_: &Settings| Ok(());
+        let set = |manager: &mut Manager<_>, settings: &mut _, on| {
+            let command = Command::SetWallpaper { on };
+            apply_wallpaper_command_with(
+                manager, settings, &command, &targets, morning, auto, saved,
+            )
+            .unwrap()
+        };
+
+        // The second monitor gets a picture of its own while the colour is under winter.
+        set(&mut manager, &mut settings, true);
+        manager.backend().show("b", r"C:\mine.jpg");
+        let rest = Some(Duration::from_millis(400));
+        manager.backend().settling.set(rest);
+        set(&mut manager, &mut settings, false);
+        set(&mut manager, &mut settings, true);
+        manager.backend().settles.set(rest);
+        let quit = ExitKind::UserQuit;
+        restore_wallpaper_on_exit_with(quit, &mut manager, &mut settings, &targets, saved).unwrap();
+        let shown = ["a", "b"].map(|id| manager.backend().wp(id).unwrap());
+        assert_eq!(shown, [WINDOWS_OWN, r"C:\mine.jpg"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

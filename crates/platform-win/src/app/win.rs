@@ -1732,7 +1732,12 @@ fn refresh_wallpaper_ownership() {
         WallpaperCheckout::Unavailable => return,
     };
     let ownership = query_job_ownership(&job);
+    let over = (job.manager).colour_is_over(&job.targets, &job.settings.wallpaper_before);
     return_wallpaper(job.manager, ownership, None, None);
+    // To be known before the monitors change and a joined one shows a picture as well.
+    if over {
+        sync_wallpaper();
+    }
 }
 
 fn apply_wallpaper_command_external(
