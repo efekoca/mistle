@@ -269,7 +269,7 @@ impl Play<'_> {
         let p = snow.params();
         cat.tree = desk.tree_flank();
         cat.see_box(desk, true);
-        // Front objects, unlike the cat, are never behind a window or its drag fade.
+        // In front of the windows neither the objects nor the cat are ever behind one.
         let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {
             desk.take_cat_command();
@@ -300,7 +300,7 @@ impl Play<'_> {
             && cat.drawing.contact.lift <= 7.5
         {
             let ground = cat.dock_y.unwrap_or(f64::from(p.screen[1]));
-            desk.snowman([x, ground], view)
+            desk.snowman([x, ground], play_view)
         } else {
             None
         };
@@ -310,7 +310,7 @@ impl Play<'_> {
         let input = cat.pointer_input(desk, snow, view, now);
         let lifted = if desk.holding_ball() && cat.perch.is_none() && !cat.covered {
             desk.held_snowman()
-                .filter(|b| view.visible([b.x, b.center_y()]))
+                .filter(|b| play_view.visible([b.x, b.center_y()]))
                 .map(|b| Event::Lifted {
                     x: b.x,
                     height: f64::from(cat.drawing.uniforms.anchor[1]) - b.center_y(),
@@ -342,7 +342,7 @@ impl Play<'_> {
                 cat.landing = None;
             }
             if cat.schedule.retreating() {
-                cat.retreat_limits(desk, view);
+                cat.retreat_limits(desk, play_view);
             }
             cat.step_at(snow, idle, (visit, plow), at.floor() as u64, signals, view);
             cat.elapsed_ms = at;
@@ -377,7 +377,7 @@ impl Play<'_> {
                 n += 1;
             }
             if burst.is_some() || cat.schedule.retreating() {
-                cat.retreat_limits(desk, view);
+                cat.retreat_limits(desk, play_view);
             }
             for e in [
                 burst.take(),
@@ -494,7 +494,7 @@ impl Play<'_> {
             );
             burst = desk.shatters()[before..]
                 .iter()
-                .find_map(|e| cat.shatter(e, view));
+                .find_map(|e| cat.shatter(e, play_view));
             hit = body.hit;
             cursor = until;
         }

@@ -195,3 +195,27 @@ fn a_snowman_lifted_and_dropped_beside_her_makes_her_flinch() {
         );
     }
 }
+
+#[test]
+fn a_window_behind_her_changes_nothing() {
+    let film = |behind: &[Window]| {
+        let mut s = scene(30, None, Facing::Right, 26., 80.);
+        s.windows.extend_from_slice(behind);
+        s.until(Rub);
+        let b = s.g.desk.balls().next().unwrap();
+        assert!(s.g.desk.grab([b.x, b.y], 0.));
+        s.g.desk.drag([b.x, b.y - 210.], 0.2);
+        s.step();
+        s.g.desk.release(0.6);
+        let shot = |_| (s.step(), s.g.cat.drawing.uniforms.anchor);
+        (0..180).map(shot).collect::<Vec<_>>()
+    };
+    let wall = Window {
+        id: 2,
+        frame: Rect::new(0., 0., SCREEN[0], SCREEN[1]),
+        seen: 0.,
+    };
+    let seen = film(&[wall]);
+    assert!(seen.iter().any(|&(state, _)| state == Startled));
+    assert_eq!(seen, film(&[]));
+}

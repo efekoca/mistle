@@ -1117,13 +1117,18 @@ impl Cat {
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
-        self.covered = self.drawing.sheltered(view, &self.bed, snow);
+        // In front of the windows nothing hides or muffles her.
+        let front = snow.params().foreground_balls & (1 << 31) != 0;
+        let seen = View {
+            windows: if front { &[] } else { view.windows },
+            fade: view.fade.filter(|_| !front),
+            ..view
+        };
+        self.covered = self.drawing.sheltered(seen, &self.bed, snow);
         // Ball contact can split a frame into several steps at different times.
         let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;
         self.heard_at = now;
-        // In front of the windows nothing muffles her.
-        let behind = snow.params().foreground_balls & (1 << 31) == 0;
-        let louder = if self.covered && behind { -dt } else { dt };
+        let louder = if self.covered { -dt } else { dt };
         self.heard = (self.heard + louder / MUFFLED).clamp(0., 1.);
         if lost || self.drawing.count() == 0 {
             self.rest = None;
