@@ -1566,7 +1566,7 @@ impl RenderState {
                     continue;
                 }
                 let retry_copies = if shared {
-                    self.ledger.retry(screen_index, &mon.snow)
+                    self.ledger.retry(screen_index, &mut mon.snow)
                 } else {
                     Vec::new()
                 };

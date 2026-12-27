@@ -364,16 +364,16 @@ impl Scene {
     }
 
     /// Finishes just the simulation of an interrupted step, before advancing the CPU again.
+    /// `wake` gives the settings by now and the copies to make for it.
     pub fn resume(
         &self,
         queue: &ProtocolObject<dyn MTLCommandQueue>,
-        live: &Params,
         active: impl FnOnce() -> bool,
-        retry: impl FnOnce() -> Vec<(Buffer, usize, usize)>,
+        wake: impl FnOnce() -> (Params, Vec<(Buffer, usize, usize)>),
     ) -> bool {
         if let Some((params, generation)) = self.pending.take() {
             let current = 1 - self.current.get();
-            let copies = retry();
+            let (live, copies) = wake();
             // Keep the interrupted window and object work, but respect the settings at wake.
             let mut step = Params {
                 count: live.count,
@@ -382,6 +382,7 @@ impl Scene {
                 wind: live.wind,
                 drift: live.drift,
                 veil: live.veil,
+                heap: live.heap,
                 ..*params
             };
             for (_, _, slot) in &copies {
@@ -934,8 +935,8 @@ mod tests {
         let first = snow.step(&[], &[]);
         assert!(!target.present_if(|tex| scene.submit(None, tex, first, &[], || true)));
         assert_eq!(scene.current.get(), 0);
-        assert!(!scene.resume(&queue, first, || false, Vec::new));
-        assert!(scene.resume(&queue, first, || true, Vec::new));
+        assert!(!scene.resume(&queue, || false, || (*first, Vec::new())));
+        assert!(scene.resume(&queue, || true, || (*first, Vec::new())));
         assert_eq!(scene.current.get(), 1);
         let next = snow.step(&[], &[]);
         assert!(target.present(|tex| scene.render(&queue, tex, next, &[])));
@@ -1167,10 +1168,10 @@ mod tests {
                 target.present_if(|tex| scene.render_while(&queue, tex, first, &[], || !interrupt));
             assert_eq!(drawn, !interrupt);
             if interrupt {
-                assert!(!scene.resume(&queue, snow.params(), || false, Vec::new));
+                assert!(!scene.resume(&queue, || false, || (*snow.params(), Vec::new())));
                 snow.set_reduce_motion(true);
                 snow.set_power_scale(0.5);
-                assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
+                assert!(scene.resume(&queue, || true, || (*snow.params(), Vec::new())));
             }
             let second = snow.step(&[], &[]);
             assert!(target.present(|tex| scene.render(&queue, tex, second, &[])));
@@ -1213,10 +1214,10 @@ mod tests {
         finish();
         assert_eq!(scene.current.get(), before);
         assert!(visible == target.front_pixels());
-        assert!(!scene.resume(&queue, snow.params(), || false, Vec::new));
+        assert!(!scene.resume(&queue, || false, || (*snow.params(), Vec::new())));
         assert_eq!(scene.current.get(), before);
-        assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
-        assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
+        assert!(scene.resume(&queue, || true, || (*snow.params(), Vec::new())));
+        assert!(scene.resume(&queue, || true, || (*snow.params(), Vec::new())));
         assert_ne!(scene.current.get(), before);
         let next = snow.step(&[], &[]);
         assert!(target.present(|texture| scene.render(&queue, texture, next, &[])));

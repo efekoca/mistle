@@ -805,6 +805,19 @@ impl Snow {
         self.adopting.push((id, 0.));
     }
 
+    /// The pile adopted for window `id` is up to `height` above the ambient snow after all.
+    pub(crate) fn raise(&mut self, id: u32, height: f32) {
+        let Some(&(_, slot)) = self.adopted.iter().find(|(window, _)| *window == id) else {
+            return;
+        };
+        let bound = &mut self.params.heap[slot / 4][slot % 4];
+        if height > *bound {
+            *bound = height;
+            self.heap_gen += 1;
+            self.heap_slot_gen[slot] = self.heap_gen;
+        }
+    }
+
     /// Windows given a slot at the last step whose pile was adopted, with the slot.
     pub fn adopted(&self) -> &[(u32, usize)] {
         &self.adopted

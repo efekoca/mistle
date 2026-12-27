@@ -42,14 +42,17 @@ impl<B: Clone> Ledger<B> {
         incoming
     }
 
-    /// A source may have swapped buffers or reused its slot during a pause.
+    /// A source may have swapped buffers, reused its slot or caught more snow during a pause.
     /// Resolve interrupted copies by window ID again before the next CPU step.
-    pub fn retry(&self, screen: usize, snow: &Snow) -> Vec<(B, usize, usize)> {
+    pub fn retry(&self, screen: usize, snow: &mut Snow) -> Vec<(B, usize, usize)> {
         let ids: Vec<_> = snow.adopted().iter().map(|&(id, _)| id).collect();
         if ids.is_empty() {
             return Vec::new();
         }
         let (incoming, _) = self.transfers(screen, &ids);
+        for &(id, _, _, height) in &incoming {
+            snow.raise(id, height);
+        }
         Self::copies(&incoming, snow)
     }
 
@@ -146,11 +149,37 @@ mod tests {
         // Right pauses before submitting the copy. Left keeps drawing.
         left.step(&[], &[7]);
         ledger.after(0, &left, "current", 2.0);
-        assert_eq!(ledger.retry(1, &right), [("current", 1, 1)]);
+        assert_eq!(ledger.retry(1, &mut right), [("current", 1, 1)]);
         left.step(&[Window { id: 8, ..window }], &[]);
         ledger.after(0, &left, "reused", 3.0);
         assert_eq!(left.piles().next(), Some((8, 1, true)));
-        assert!(ledger.retry(1, &right).is_empty());
+        assert!(ledger.retry(1, &mut right).is_empty());
+    }
+
+    #[test]
+    fn a_pile_that_grew_during_the_interruption_brings_its_height() {
+        let [mut left, mut right] = [(); 2].map(|_| Snow::new(800.0, 500.0, DENSITIES[1].1, 30.0));
+        let mut ledger = Ledger::default();
+        let window = Window {
+            id: 7,
+            frame: Rect::new(200.0, 200.0, 300.0, 100.0),
+            seen: 0.0,
+        };
+        left.step(&[window], &[]);
+        ledger.after(0, &left, "low", 1.0);
+        ledger.before(1, &mut right, &[7]);
+        assert_eq!(right.step(&[window], &[]).heap[0][1], 0.0);
+        // A snowman breaks on the window while the other screen is paused.
+        left.params.heap[0][1] = 40.0;
+        ledger.after(0, &left, "high", 2.0);
+        let before = right.heap_generation();
+        assert_eq!(ledger.retry(1, &mut right), [("high", 1, 1)]);
+        assert_eq!(right.params().heap[0][1], 40.0);
+        // A reading from before the copy says nothing about it.
+        right.apply_peaks(&[0; crate::SLOTS], before);
+        assert_eq!(right.params().heap[0][1], 40.0);
+        ledger.retry(1, &mut right);
+        assert_eq!(right.step(&[window], &[]).heap[0][1], 40.0);
     }
 
     #[test]

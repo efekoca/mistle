@@ -314,6 +314,7 @@ fn prepare_resume_step(
         wind: live.wind,
         drift: live.drift,
         veil: live.veil,
+        heap: live.heap,
         ..*pending
     };
     for slot in retry_dst_slots {
@@ -4031,7 +4032,7 @@ mod tests {
 
         // On wake, `Ledger::retry` follows the window to left's newest buffer and clears the
         // guard bit in `clear_mask` while adopting wake-time settings.
-        let retry = ledger.retry(1, &right);
+        let retry = ledger.retry(1, &mut right);
         assert_eq!(retry, [("left-frame-2", 1, 1)]);
         let resumed = prepare_resume_step(
             &pending,
@@ -4049,7 +4050,7 @@ mod tests {
         // returns empty and `prepare_resume_step` keeps `clear_mask` set so slot 1 is zeroed.
         left.step(&[Window { id: 8, ..window }], &[]);
         ledger.after(0, &left, "left-reused", 3.0);
-        let retry_reused = ledger.retry(1, &right);
+        let retry_reused = ledger.retry(1, &mut right);
         assert!(retry_reused.is_empty());
         let resumed_reused = prepare_resume_step(
             &pending,

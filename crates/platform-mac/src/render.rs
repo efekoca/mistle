@@ -225,8 +225,11 @@ impl Ticker {
             });
             let active = || !s.paused.load(Relaxed);
             let mut snow = s.snow.borrow_mut();
-            let retry = || LEDGER.with_borrow(|l| l.retry(screen, &snow));
-            if !active() || !s.scene.resume(&s.queue, snow.params(), active, retry) {
+            let wake = || {
+                let copies = LEDGER.with_borrow(|l| l.retry(screen, &mut snow));
+                (*snow.params(), copies)
+            };
+            if !active() || !s.scene.resume(&s.queue, active, wake) {
                 return false;
             }
             if let Some((peaks, generation)) = s.scene.try_peaks() {

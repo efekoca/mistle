@@ -60,9 +60,9 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     snow.set_visit(None);
     snow.set_objects(std::iter::empty(), None);
     assert!(scene.scoop_writer.take().is_none());
-    assert!(!scene.resume(&queue, snow.params(), || false, || copies.clone()));
+    assert!(!scene.resume(&queue, || false, || (*snow.params(), copies.clone())));
     assert!(scene.scoop_writer.take().is_none());
-    assert!(scene.resume(&queue, snow.params(), || true, || copies));
+    assert!(scene.resume(&queue, || true, || (*snow.params(), copies)));
     let after = draw(snow.step(&windows, &[]), &[]);
 
     assert!(scene.scooped() > 0);
