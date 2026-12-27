@@ -699,14 +699,20 @@ impl ScoopRing {
         if !self.has_pending() {
             return Some(0);
         }
+        let mut lost = false;
         while let Some(slot) = self.oldest_pending() {
             match try_read(slot) {
-                PollRead::Ready(total) => self.latest_total = total,
+                PollRead::Ready(total) => {
+                    self.latest_total = total;
+                    lost = false;
+                }
                 PollRead::Busy => return None,
-                PollRead::Error => {}
+                PollRead::Error => lost = true,
             }
             self.slots[slot] = None;
         }
+        // Copy again, or the next cut would be credited with the snow of this one.
+        self.missed |= lost;
         if self.missed {
             return None;
         }
@@ -1774,9 +1780,11 @@ mod tests {
             }
         });
         assert_eq!(partial, None);
-        assert_eq!(ring.poll(|_| PollRead::Error), Some(3));
+        // The newest copy is lost, so the total is not known until the next one.
+        assert_eq!(ring.poll(|_| PollRead::Error), None);
+        assert!(ring.has_pending());
         ring.acquire_copy_slot().unwrap();
-        assert_eq!(ring.poll(|_| PollRead::Error), Some(0));
+        assert_eq!(ring.poll(|_| PollRead::Ready(5)), Some(6));
         assert!(!ring.has_pending());
     }
 
@@ -1791,6 +1799,19 @@ mod tests {
         assert_eq!(ring.poll(|_| unreachable!()), None);
         ring.acquire_copy_slot().unwrap();
         assert_eq!(ring.poll(|_| PollRead::Ready(140)), Some(140));
+    }
+
+    #[test]
+    fn a_failed_read_never_moves_its_snow_to_the_next_cut() {
+        let idle = *Snow::new(256.0, 128.0, DENSITIES[0].1, 30.0).step(&[], &[]);
+        let mut ring = ScoopRing::new();
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Error), None);
+        assert!(ring.should_copy(&idle));
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Ready(101)), Some(101));
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Ready(122)), Some(21));
     }
 
     #[test]

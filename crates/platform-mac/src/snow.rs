@@ -201,15 +201,15 @@ impl Scene {
             return Some(0);
         };
         match writer.status() {
-            MTLCommandBufferStatus::Completed => {}
-            MTLCommandBufferStatus::Error => return Some(0),
+            // What earlier frames counted must not wait for the next cut.
+            MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error => {}
             _ => {
                 self.scoop_writer.set(Some(writer));
                 return None;
             }
         }
         // Only the render thread submits work. The last submission that could
-        // write this counter has completed, so the four-byte read is safe.
+        // write this counter has ended, so the four-byte read is safe.
         let total = unsafe { self.scooped.contents().cast::<u32>().read() };
         Some(total.wrapping_sub(self.scooped_read.replace(total)))
     }
