@@ -2001,7 +2001,7 @@ fn poll_hesper_surprise() {
                 local_calendar_now(),
                 idle,
                 Activity {
-                    power_allows: !app.system.power.saving(),
+                    power_allows: app.system.power.allows_surprises(),
                     event_running: false,
                     window_held: false,
                     object_held: app.desktop.holding(),

@@ -1567,7 +1567,7 @@ impl SettingsStore {
             cozy_box: cat_enabled && settings.cozy_box(),
             cat_purr: cat_enabled && settings.cat_purr(),
             cat_coat: settings.cat_coat(),
-            surprises: self.is_saving() && system.power.flake_scale() >= 1.0,
+            surprises: self.is_saving() && system.power.allows_surprises(),
             tree_gifts: self.tree_gifts,
         }
     }
@@ -8331,7 +8331,10 @@ mod tests {
         let bat_cfg = saving.snow_config_with_cat(battery, true);
         assert!(bat_cfg.snowplow_auto);
         assert!(bat_cfg.cat_enabled);
-        assert!(!bat_cfg.surprises);
+        assert!(bat_cfg.surprises);
+        let mut saver = battery;
+        saver.power.low_power = true;
+        assert!(!saving.snow_config_with_cat(saver, true).surprises);
 
         settings.cat_enabled = Some(false);
         settings.snowplow_auto = Some(false);
