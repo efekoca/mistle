@@ -22,7 +22,7 @@ use objc2_foundation::{
     NSString, NSUserDefaults, ns_string,
 };
 
-use crate::{Observers, ax, dock, menu, observe, overlay, pause, windows};
+use crate::{Observers, ax, dock, games, menu, observe, overlay, pause, windows};
 
 const ESCAPE: u16 = 53;
 /// How long to wait for an app to come to the front or to show its windows.
@@ -91,9 +91,46 @@ impl Curtain {
     }
 }
 
+/// A hidden app. Once it has quit, another one can get its number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct App {
+    pid: i32,
+    started: Option<u64>,
+}
+
+impl App {
+    fn new(pid: i32) -> Self {
+        let started = games::started(pid);
+        Self { pid, started }
+    }
+
+    fn still_runs(&self) -> bool {
+        *self == Self::new(self.pid)
+    }
+
+    fn show(&self) {
+        if self.still_runs() {
+            set_hidden(&self.pid, false);
+        }
+    }
+
+    /// How it is noted for after a crash, unless macOS doesn't tell which one it is.
+    fn note(&self) -> Option<String> {
+        Some(format!("{} {}", self.pid, self.started?))
+    }
+
+    fn noted(note: &str) -> Option<Self> {
+        let (pid, started) = note.split_once(' ')?;
+        Some(Self {
+            pid: pid.parse().ok()?,
+            started: Some(started.parse().ok()?),
+        })
+    }
+}
+
 struct Away {
     /// The apps hidden, front to back; `None` until Mistle is in front.
-    apps: Option<Vec<i32>>,
+    apps: Option<Vec<App>>,
     /// The app in use before.
     front: Option<i32>,
     curtains: Vec<Retained<Curtain>>,
@@ -106,7 +143,7 @@ struct Away {
 thread_local! {
     static AWAY: RefCell<Option<Away>> = const { RefCell::new(None) };
     /// The apps that still have to come back, front to back.
-    static LEFT: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    static LEFT: RefCell<Vec<App>> = const { RefCell::new(Vec::new()) };
     static NOTED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -253,7 +290,7 @@ fn clear(since: Instant) {
             away.apps = Some(Vec::new());
         }
     });
-    hide_apps([windows::owners().concat(), LEFT.take()].concat());
+    hide_apps(LEFT.take());
     hide_items(&desktop(), &own);
     dock::hide(mtm, true);
     show_bar();
@@ -264,25 +301,28 @@ fn clear(since: Instant) {
 fn follow_space() {
     after(PATIENCE, || {
         if NSApplication::sharedApplication(main_thread()).isActive() {
-            hide_apps(windows::owners().concat());
+            hide_apps(Vec::new());
         }
     });
 }
 
-fn hide_apps(more: Vec<i32>) {
+/// Hides the apps with windows on show and `more`.
+fn hide_apps(more: Vec<App>) {
+    let shown = windows::owners().concat().into_iter().map(App::new);
+    let found: Vec<_> = shown.chain(more).collect();
     let apps = AWAY.with_borrow_mut(|away| {
         let apps = away.as_mut()?.apps.as_mut()?;
-        for pid in &more {
-            if !apps.contains(pid) {
-                apps.push(*pid);
+        for app in &found {
+            if !apps.contains(app) {
+                apps.push(*app);
             }
         }
         Some(apps.clone())
     });
     let Some(apps) = apps else { return };
     note(&apps);
-    for pid in &more {
-        set_hidden(pid, true);
+    for app in &found {
+        set_hidden(&app.pid, true);
     }
 }
 
@@ -365,12 +405,12 @@ pub(crate) fn end() {
         let still_runs = |pid: &i32| running(pid).is_some();
         away.front
             .filter(still_runs)
-            .or_else(|| left.first().copied())
+            .or_else(|| left.first().map(|app| app.pid))
     };
     app.setPresentationOptions(Options::Default);
     show_items();
     dock::hide(mtm, false);
-    let coming = front.filter(|pid| left.contains(pid));
+    let coming = front.filter(|&pid| left.iter().any(|app| app.pid == pid));
     LEFT.set(left);
     // While the menu bar is on its way back, macOS may give the front to another display's app.
     let can_leave = || {
@@ -420,7 +460,7 @@ fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: boo
     let shown = |pid| windows.contains(&pid) || panels.contains(&pid);
     if coming.is_none_or(|(pid, since)| shown(pid) || since.elapsed() > PATIENCE) {
         let mut left = LEFT.take();
-        left.retain(|&pid| coming.is_none_or(|(came, _)| came != pid));
+        left.retain(|app| coming.is_none_or(|(came, _)| came != app.pid));
         if left.is_empty() {
             note(&[]);
             match front.filter(lost_front) {
@@ -430,10 +470,10 @@ fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: boo
             }
             return;
         }
-        let pid = left[next(left.len(), windows.is_empty())];
+        let app = left[next(left.len(), windows.is_empty())];
         LEFT.set(left);
-        set_hidden(&pid, false);
-        coming = Some((pid, Instant::now()));
+        app.show();
+        coming = Some((app.pid, Instant::now()));
     }
     after(STEP, move || bring_back(coming, front, taken));
 }
@@ -538,8 +578,8 @@ pub(crate) fn finish() {
         }
         left = apps;
     }
-    for pid in left.iter().rev() {
-        set_hidden(pid, false);
+    for app in left.iter().rev() {
+        app.show();
     }
     // A measurement run can quit alongside the agent that owns the recovery list.
     if NOTED.get() || !left.is_empty() {
@@ -557,7 +597,8 @@ pub(crate) fn repair() {
     NOTED.set(true);
     let apps = apps
         .iter()
-        .filter_map(|app| same_app(&app.downcast_ref::<NSString>()?.to_string(), launched));
+        .filter_map(|app| App::noted(&app.downcast_ref::<NSString>()?.to_string()))
+        .filter(App::still_runs);
     LEFT.set(apps.collect());
     bring_back(None, None, false);
 }
@@ -565,12 +606,12 @@ pub(crate) fn repair() {
 /// The apps that are hidden, kept until they are back, in case we crash.
 const HIDDEN: &str = "HiddenApps";
 
-fn note(apps: &[i32]) {
+fn note(apps: &[App]) {
     NOTED.set(!apps.is_empty());
     let own = NSUserDefaults::standardUserDefaults();
     let apps: Vec<_> = apps
         .iter()
-        .filter_map(|pid| Some(NSString::from_str(&entry(*pid, launched(pid)?))))
+        .filter_map(|app| Some(NSString::from_str(&app.note()?)))
         .collect();
     if apps.is_empty() {
         own.removeObjectForKey(ns_string!(HIDDEN));
@@ -580,24 +621,6 @@ fn note(apps: &[i32]) {
     }
     // The process may be about to exit.
     own.synchronize();
-}
-
-/// How a hidden app is noted. Its number alone may belong to another app after a crash.
-fn entry(pid: i32, launched: f64) -> String {
-    format!("{pid} {launched}")
-}
-
-/// The app of an `entry`, if it is still running.
-fn same_app(entry: &str, launched: impl Fn(&i32) -> Option<f64>) -> Option<i32> {
-    let (pid, then) = entry.split_once(' ')?;
-    let (pid, then) = (pid.parse().ok()?, then.parse::<f64>().ok()?);
-    ((launched(&pid)? - then).abs() < 1.).then_some(pid)
-}
-
-/// When the running app `pid` was launched, or zero if macOS doesn't tell.
-fn launched(pid: &i32) -> Option<f64> {
-    let date = running(pid)?.launchDate();
-    Some(date.map_or(0., |date| date.timeIntervalSinceReferenceDate()))
 }
 
 fn set_hidden(pid: &i32, hidden: bool) {
@@ -718,18 +741,21 @@ mod tests {
 
     #[test]
     fn a_number_that_another_app_has_by_now_shows_nothing() {
-        let then = 789_012_345.678_9;
-        let now = |pid: &i32| {
-            [(501, then), (502, then + 60.), (503, 0.)]
-                .into_iter()
-                .find_map(|(id, at)| (id == *pid).then_some(at))
+        let own = App::new(std::process::id() as i32);
+        assert_eq!(App::noted(&own.note().unwrap()), Some(own));
+        assert!(own.still_runs());
+        let gone = App {
+            started: own.started.map(|at| at - 1),
+            ..own
         };
-        assert_eq!(same_app(&entry(501, then), now), Some(501));
-        assert_eq!(same_app(&entry(502, then), now), None);
-        assert_eq!(same_app(&entry(503, 0.), now), Some(503));
-        assert_eq!(same_app(&entry(504, then), now), None);
+        assert!(!gone.still_runs());
+        let unknown = App {
+            started: None,
+            ..own
+        };
+        assert_eq!(unknown.note(), None);
         for unreadable in ["", "501", "x 1", "501 y"] {
-            assert_eq!(same_app(unreadable, now), None);
+            assert_eq!(App::noted(unreadable), None);
         }
     }
 

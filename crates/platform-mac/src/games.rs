@@ -18,13 +18,23 @@ use objc2_core_foundation::{
 };
 use objc2_foundation::NSURL;
 
-fn parent(pid: i32) -> Option<i32> {
+fn process(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = size_of::<libc::proc_bsdinfo>() as i32;
     let read =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (read == size && info.pbi_ppid > 1 && info.pbi_ppid != pid as u32)
-        .then_some(info.pbi_ppid as i32)
+    (read == size).then_some(info)
+}
+
+/// When the process started, in microseconds. No other one with its number has the same.
+pub(crate) fn started(pid: i32) -> Option<u64> {
+    let info = process(pid)?;
+    Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+fn parent(pid: i32) -> Option<i32> {
+    let parent = process(pid)?.pbi_ppid;
+    (parent > 1 && parent != pid as u32).then_some(parent as i32)
 }
 
 fn steam_child(mut pid: i32) -> bool {
