@@ -3,7 +3,7 @@ use effects_core::CatCoat;
 use effects_core::retry::{RetryBackoff, now_ns};
 use std::{
     fs::File,
-    io::Read,
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
     sync::{Once, mpsc},
 };
@@ -17,12 +17,22 @@ pub(super) fn file(coat: CatCoat) -> &'static str {
     }
 }
 
-fn open(path: &Path) -> Option<(File, u64)> {
-    let file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    (meta.is_file()
-        && (FrameSet::MIN_BYTES as u64..=FrameSet::MAX_BYTES as u64).contains(&meta.len()))
-    .then_some((file, meta.len()))
+/// None for what cannot be a cat's file.
+fn open(path: &Path) -> io::Result<Option<(File, u64)>> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    let fits = meta.is_file()
+        && (FrameSet::MIN_BYTES as u64..=FrameSet::MAX_BYTES as u64).contains(&meta.len());
+    Ok(fits.then_some((file, meta.len())))
+}
+
+fn signed(path: &Path) -> io::Result<bool> {
+    let Some((mut file, _)) = open(path)? else {
+        return Ok(false);
+    };
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature)?;
+    Ok(&signature == FrameSet::SIGNATURE)
 }
 
 pub struct Captures {
@@ -75,10 +85,12 @@ impl Captures {
             CatCoat::White,
         ] {
             let name = file(coat);
-            let mut signature = [0; 8];
-            if !open(&source.dir.join(name)).is_some_and(|(mut f, _)| {
-                f.read_exact(&mut signature).is_ok() && &signature == FrameSet::SIGNATURE
-            }) {
+            let there = match signed(&source.dir.join(name)) {
+                Ok(signed) => signed,
+                // The loader asks again for what cannot be read just now.
+                Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+            };
+            if !there {
                 source.fail(name);
                 break;
             }
@@ -101,6 +113,8 @@ impl Captures {
 
     fn load(&'static self, coat: CatCoat) -> Loaded {
         let bytes = open(&self.dir.join(file(coat)))
+            .ok()
+            .flatten()
             .and_then(|(f, len)| (self.read)(f, len as usize).filter(|b| b.len() as u64 == len))
             .ok_or(Missing::Refused)?;
         let mut frames = FrameSet::open(bytes).ok_or(Missing::Damaged)?;
@@ -247,6 +261,25 @@ mod tests {
         assert!(!source.available());
         source.fail("second request");
         assert_eq!(REPORTS.load(Relaxed), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_coat_that_cannot_be_read_at_first_counts_as_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let coats = refusing("unread-coat", read);
+        let white = coats.dir.join("white.mcat");
+        let allow = |mode| {
+            std::fs::set_permissions(&white, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o000);
+        assert!(Captures::new(coats.dir.clone(), |_| {}).available());
+        allow(0o644);
+        std::fs::write(&white, vec![0; FrameSet::MIN_BYTES]).unwrap();
+        assert!(!Captures::new(coats.dir.clone(), |_| {}).available());
+        std::fs::remove_file(&white).unwrap();
+        assert!(!Captures::new(coats.dir.clone(), |_| {}).available());
+        std::fs::remove_dir_all(&coats.dir).unwrap();
     }
 
     #[test]
