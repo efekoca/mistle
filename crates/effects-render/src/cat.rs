@@ -895,7 +895,7 @@ impl Cat {
         if self.passing.visit {
             visit.welcome(self.host(snow, visit), view.windows);
         }
-        let now_snowing = p.count > 0;
+        let now_snowing = snow.falling() > 0;
         let was_snowing = self.snowing.replace(now_snowing);
         let stopped = std::mem::take(&mut self.snowfall_stopped);
         if was_snowing == Some(false) && now_snowing {

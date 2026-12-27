@@ -886,18 +886,27 @@ fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_coo
         assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
     }
 
-    // Transitioning from no snowfall (count == 0) to falling snow triggers Watch after 0.6-1.5 s.
+    // Snow can start again before the old flakes finish draining.
+    let mut sky = effects_core::weather::Chosen::DEFAULT;
     let mut snow = Snow::new(320., 180., DENSITIES[0].1, 30.);
-    snow.set_power_scale(0.0);
+    sky.snowfall = false;
+    snow.follow(&sky.at(0., 1.));
+    for _ in 0..300 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
     cat.set_frames(Some(testing::fixture_frames()));
     for _ in 0..10 {
         assert_eq!(cat.step(&snow, working, &visit, &plow).beat, None);
     }
-    snow.set_power_scale(1.0);
+    sky.snowfall = true;
+    snow.follow(&sky.at(10., 1.));
     let mut saw_watch_at = None;
     let mut watch_frames = 0usize;
     for i in 0..240 {
+        snow.step(&[], &[]);
         let f = cat.step(&snow, working, &visit, &plow);
         if let Some((Beat::Watch, _)) = f.beat {
             saw_watch_at.get_or_insert(i);
