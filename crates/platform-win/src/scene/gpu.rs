@@ -4,7 +4,7 @@ use std::ffi::{CString, c_void};
 use std::ptr;
 
 use effects_core::objects::Unseen;
-use effects_render::character::Layer;
+use effects_render::character::{Joints, Layer};
 use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
 use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -190,24 +190,24 @@ impl Shared {
         width: u32,
         height: u32,
     ) {
-        self.begin_pass(rtv, [0, 0], [width, height]);
+        self.begin_pass(rtv);
+        self.set_screen([0, 0], [width, height]);
     }
 
-    /// Draws what a screen of `width` by `height` pixels shows from `x`, `y` on.
-    pub(super) fn begin_pass(
-        &self,
-        rtv: &ID3D11RenderTargetView,
-        [x, y]: [i32; 2],
-        [width, height]: [u32; 2],
-    ) {
+    /// Puts a screen of `width` by `height` pixels at `x`, `y` on the target.
+    pub(super) fn set_screen(&self, [x, y]: [i32; 2], [width, height]: [u32; 2]) {
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: -x as f32,
-            TopLeftY: -y as f32,
+            TopLeftX: x as f32,
+            TopLeftY: y as f32,
             Width: width as f32,
             Height: height as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };
+        unsafe { self.context.RSSetViewports(Some(&[viewport])) };
+    }
+
+    pub(super) fn begin_pass(&self, rtv: &ID3D11RenderTargetView) {
         let rtvs = [Some(rtv.clone())];
         unsafe {
             self.context
@@ -217,7 +217,6 @@ impl Shared {
             self.context.OMSetBlendState(&self.blend, None, u32::MAX);
             self.context.OMSetDepthStencilState(&self.depth_stencil, 0);
             self.context.RSSetState(&self.rasterizer);
-            self.context.RSSetViewports(Some(&[viewport]));
             self.context.IASetInputLayout(None::<&ID3D11InputLayout>);
             self.context
                 .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -1313,13 +1312,36 @@ impl Scene {
         Some((pass, shared))
     }
 
-    fn draw_visitor(&mut self, params: &Params, next: usize, frame: visitor::Frame, opacity: f32) {
-        let stage = self.stage.is_some();
-        if let Some(joints) = visitor::joints(frame, opacity, stage, params)
-            && let Some((pass, shared)) = self.visitor_pass()
-        {
-            pass.draw(shared, next, &joints);
+    /// What is `behind` comes before the cat. `alone` is the visitor drawn by itself for a screen
+    /// with so many pixels a point.
+    fn draw_visitor(
+        &mut self,
+        params: &Params,
+        next: usize,
+        alone: Option<(Layer, f32)>,
+        behind: bool,
+    ) {
+        let opacity = self.visitor_opacity;
+        let Some(joints) = self.visitor_joints(params, behind, opacity) else {
+            return;
+        };
+        let Some((pass, shared)) = self.visitor_pass() else {
+            return;
+        };
+        match alone {
+            Some((layer, scale)) => {
+                pass.draw_layer(shared, next, &layer.sprites(behind, scale, opacity));
+            }
+            None => pass.draw(shared, next, &joints),
         }
+    }
+
+    fn visitor_joints(&self, params: &Params, behind: bool, opacity: f32) -> Option<Joints> {
+        let mut frame = self.visitor?;
+        if behind {
+            frame.pose = frame.pose.behind()?;
+        }
+        visitor::joints(frame, opacity, self.stage.is_some(), params)
     }
 
     /// Draws a fading visitor by itself first, to be laid on the screen as one picture.
@@ -1328,12 +1350,18 @@ impl Scene {
         params: &Params,
         next: usize,
         size: [u32; 2],
-    ) -> Option<Layer> {
+    ) -> Option<(Layer, f32)> {
         let fading = self.visitor_opacity > 0.0 && self.visitor_opacity < 1.0;
-        let frame = self.visitor.filter(|_| fading)?;
-        let joints = visitor::joints(frame, 1.0, self.stage.is_some(), params)?;
+        if !fading {
+            return None;
+        }
+        let front = self.visitor_joints(params, false, 1.0)?;
+        let behind = self.visitor_joints(params, true, 1.0);
+        let scale = size[0] as f32 / params.screen[0];
+        let layer = Layer::new(&front, behind.as_ref(), params, scale);
         let (pass, shared) = self.visitor_pass()?;
-        pass.draw_alone(shared, next, &joints, params, size)
+        pass.draw_alone(shared, next, [Some(front), behind], layer, size)
+            .then_some((layer, scale))
     }
 
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
@@ -1493,13 +1521,7 @@ impl Scene {
                 pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
             }
         }
-        if let Some(frame) = self.visitor
-            && let Some(pose) = frame.pose.behind()
-        {
-            // The cat hides most of the sleeve, so it needs no layer of its own to fade.
-            let sleeve = visitor::Frame { pose, ..frame };
-            self.draw_visitor(params, next, sleeve, self.visitor_opacity);
-        }
+        self.draw_visitor(params, next, alone, true);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         if !inside {
             drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
@@ -1523,15 +1545,7 @@ impl Scene {
             }
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        if let Some(frame) = self.visitor.filter(|_| self.visitor_opacity >= 1.0) {
-            self.draw_visitor(params, next, frame, 1.0);
-        }
-        if let Some(layer) = alone
-            && let Some(pass) = self.visitor_gpu.as_ref()
-        {
-            let scale = width as f32 / params.screen[0];
-            pass.draw_layer(&self.shared, next, layer, self.visitor_opacity, scale);
-        }
+        self.draw_visitor(params, next, alone, false);
         if let Some(path) = stage
             && let Some(pass) = self.stage_gpu.as_ref()
         {

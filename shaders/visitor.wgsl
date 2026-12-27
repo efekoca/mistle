@@ -112,10 +112,17 @@ fn visitor_layer_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
     return VisitorOut(ndc(world), world, layer.tile, layer.clip, layer.opacity, layer.feather);
 }
 
-// Pixel for pixel, `atlas` being the first one on the screen.
+// Pixel for pixel, `atlas` being the first one on the screen. What the cat is drawn over lies
+// `feather` further right. It must not show through what comes over both as that fades.
 @fragment
 fn visitor_layer_fs(in: VisitorOut) -> @location(0) vec4f {
-    return textureLoad(tree_atlas, vec2i(in.pos.xy - in.atlas), 0) * in.opacity;
+    let at = vec2i(in.pos.xy - in.atlas);
+    let front = textureLoad(tree_atlas, at, 0);
+    if in.feather == 0.0 {
+        return front * in.opacity;
+    }
+    let behind = textureLoad(tree_atlas, at + vec2i(i32(in.feather), 0), 0);
+    return behind * (in.opacity * (1.0 - front.a) / (1.0 - in.opacity * front.a));
 }
 
 struct Cat {

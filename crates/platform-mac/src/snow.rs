@@ -527,7 +527,7 @@ impl Scene {
         {
             gpu.draw_accessories(&enc, accessories, snowman_gpu.atlas());
         }
-        self.draw_visitor_behind(&enc, params);
+        self.draw_visitor(&enc, target, params, visitor, true);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         if !inside {
             drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
@@ -540,7 +540,7 @@ impl Scene {
             gpu.draw_powder(&enc, powder);
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        self.draw_visitor(&enc, target, params, visitor);
+        self.draw_visitor(&enc, target, params, visitor, false);
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, true);
         }

@@ -3,7 +3,7 @@
 use super::*;
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Part, Pose};
-use effects_render::character::{Layer, Sprite};
+use effects_render::character::{Joints, Layer, Sprite};
 use objc2_metal::{
     MTLResource, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
@@ -62,6 +62,7 @@ impl Resources {
         })
     }
 
+    /// Without memory for it the visitor has to fade part by part.
     fn alone(&self, size: [u32; 2]) -> Option<Texture> {
         let [width, height] = size.map(|v| v as usize);
         let mut alone = self.alone.borrow_mut();
@@ -76,7 +77,7 @@ impl Resources {
             };
             desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
             desc.setStorageMode(MTLStorageMode::Private);
-            *alone = self.atlas.device().newTextureWithDescriptor(&desc);
+            *alone = Some(self.atlas.device().newTextureWithDescriptor(&desc)?);
         }
         alone.clone()
     }
@@ -109,8 +110,6 @@ fn pixels_per_point(target: &Texture, params: &Params) -> f32 {
     target.width() as f32 / params.screen[0]
 }
 
-type Joints = [Sprite; PARTS];
-
 impl Scene {
     pub(crate) fn set_visitor(&self, pose: Option<Pose>, anchor: [f32; 2], clip: [f32; 2]) {
         self.visitor
@@ -122,7 +121,7 @@ impl Scene {
         self.visitor_opacity.set(opacity.clamp(0., 1.));
     }
 
-    /// Draws a fading visitor by itself, for `draw_visitor` to lay on the screen.
+    /// Draws a fading visitor by itself, to be laid on the screen as one picture.
     pub(super) fn draw_visitor_alone(
         &self,
         commands: &Commands,
@@ -135,41 +134,48 @@ impl Scene {
         if !fading {
             return None;
         }
-        let joints = self.visitor_joints(params, self.visitor.get()?, 1.)?;
-        let layer = Layer::new(&joints, params, pixels_per_point(target, params));
+        let front = self.visitor_joints(params, false, 1.)?;
+        let behind = self.visitor_joints(params, true, 1.);
+        let scale = pixels_per_point(target, params);
+        let layer = Layer::new(&front, behind.as_ref(), params, scale);
         let gpu = self.visitor_gpu.get_or(|| Resources::new(&self.library))?;
-        let enc = transparent_pass(commands, &gpu.alone(layer.size)?)?;
-        enc.setViewport(MTLViewport {
-            originX: f64::from(-layer.origin[0]),
-            originY: f64::from(-layer.origin[1]),
-            width: target.width() as f64,
-            height: target.height() as f64,
-            znear: 0.,
-            zfar: 1.,
-        });
+        let enc = transparent_pass(commands, &gpu.alone(layer.texture_size())?)?;
         self.bind_render(&enc, params, current);
-        self.draw_visitor_joints(&enc, &joints);
+        for (joints, is_behind) in [(Some(front), false), (behind, true)] {
+            let Some(joints) = joints else { continue };
+            let [x, y] = layer.screen(is_behind).map(f64::from);
+            enc.setViewport(MTLViewport {
+                originX: x,
+                originY: y,
+                width: target.width() as f64,
+                height: target.height() as f64,
+                znear: 0.,
+                zfar: 1.,
+            });
+            self.draw_visitor_joints(&enc, &joints);
+        }
         enc.endEncoding();
         Some(layer)
     }
 
+    /// What is `behind` comes before the cat.
     pub(super) fn draw_visitor(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         target: &Texture,
         params: &Params,
         alone: Option<Layer>,
+        behind: bool,
     ) {
         let opacity = self.visitor_opacity.get();
-        if let Some(frame) = self.visitor.get().filter(|_| opacity == 1.)
-            && let Some(joints) = self.visitor_joints(params, frame, 1.)
-        {
-            self.draw_visitor_joints(enc, &joints);
-        }
-        let (Some(layer), Some(gpu)) = (alone, self.visitor_gpu.get()) else {
+        let Some(joints) = self.visitor_joints(params, behind, opacity) else {
             return;
         };
-        let sprites = layer.sprites(pixels_per_point(target, params), opacity);
+        let (Some(layer), Some(gpu)) = (alone, self.visitor_gpu.get()) else {
+            self.draw_visitor_joints(enc, &joints);
+            return;
+        };
+        let sprites = layer.sprites(behind, pixels_per_point(target, params), opacity);
         enc.setRenderPipelineState(&gpu.layer);
         unsafe {
             enc.setVertexBytes_length_atIndex(
@@ -182,23 +188,11 @@ impl Scene {
         }
     }
 
-    /// Comes before the cat.
-    pub(super) fn draw_visitor_behind(
-        &self,
-        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-        params: &Params,
-    ) {
-        // The cat hides most of the sleeve, so it needs no layer of its own to fade.
-        if let Some(frame) = self.visitor.get()
-            && let Some(pose) = frame.pose.behind()
-            && let Some(joints) =
-                self.visitor_joints(params, Frame { pose, ..frame }, self.visitor_opacity.get())
-        {
-            self.draw_visitor_joints(enc, &joints);
+    fn visitor_joints(&self, params: &Params, behind: bool, opacity: f32) -> Option<Joints> {
+        let mut frame = self.visitor.get()?;
+        if behind {
+            frame.pose = frame.pose.behind()?;
         }
-    }
-
-    fn visitor_joints(&self, params: &Params, frame: Frame, opacity: f32) -> Option<Joints> {
         if opacity == 0. || frame.hidden(params) {
             return None;
         }

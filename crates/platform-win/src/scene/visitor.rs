@@ -3,7 +3,7 @@
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Part, Pose};
 use effects_render::atlas::VISITOR_SIZE;
-use effects_render::character::Sprite;
+use effects_render::character::{Joints, Sprite};
 use effects_render::{DOCK, Params};
 
 use super::plan::{ResourceId, StageBindings, bgra_atlas_bytes, core_resource, stage_bindings};
@@ -16,7 +16,6 @@ pub const ATLAS_MIP_LEVELS: u32 = 1;
 
 pub const DRAW_VERTICES: u32 = 4;
 pub const DRAW_INSTANCES: u32 = PARTS as u32;
-pub type Joints = [Sprite; PARTS];
 pub const SPRITE_BYTES: usize = size_of::<Sprite>();
 pub const UNIFORM_BUFFER_BYTES: usize = PARTS * SPRITE_BYTES;
 
@@ -185,7 +184,6 @@ impl BindPlan {
 
 #[cfg(windows)]
 mod sys {
-    use effects_render::Params;
     use effects_render::character::Layer;
     use windows::Win32::Graphics::Direct3D11::{
         ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView,
@@ -306,44 +304,51 @@ mod sys {
             );
         }
 
-        /// Draws a fading visitor by itself, for `draw_layer` to lay on a screen of `size` pixels.
+        /// Draws the front of a fading visitor and what is behind the cat by themselves, for
+        /// `draw_layer` to lay on a screen of `size` pixels. False without memory for it: the
+        /// visitor then has to fade part by part.
         pub(crate) fn draw_alone(
             &mut self,
             shared: &Shared,
             next: usize,
-            joints: &Joints,
-            params: &Params,
+            parts: [Option<Joints>; 2],
+            layer: Layer,
             size: [u32; 2],
-        ) -> Option<Layer> {
-            let layer = Layer::new(joints, params, size[0] as f32 / params.screen[0]);
-            let fits = |alone: &Alone| (0..2).all(|i| alone.size[i] >= layer.size[i]);
-            if !self.alone.as_ref().is_some_and(fits) {
-                self.alone = create_bgra_target(&shared.device, layer.size, "visitor")
-                    .map(|(rtv, srv)| Alone {
-                        size: layer.size,
-                        rtv,
-                        srv,
-                    })
-                    .inspect_err(|err| eprintln!("platform-win: {err}"))
-                    .ok();
+        ) -> bool {
+            let needed = layer.texture_size();
+            let fits = |alone: &&Alone| (0..2).all(|i| alone.size[i] >= needed[i]);
+            if self.alone.as_ref().filter(fits).is_none() {
+                match create_bgra_target(&shared.device, needed, "visitor") {
+                    Ok((rtv, srv)) => {
+                        self.alone = Some(Alone {
+                            size: needed,
+                            rtv,
+                            srv,
+                        });
+                    }
+                    Err(err) => {
+                        eprintln!("platform-win: {err}");
+                        return false;
+                    }
+                }
             }
-            shared.begin_pass(&self.alone.as_ref()?.rtv, layer.origin, size);
-            self.draw(shared, next, joints);
+            let Some(alone) = &self.alone else {
+                return false;
+            };
+            shared.begin_pass(&alone.rtv);
+            for (joints, behind) in parts.iter().zip([false, true]) {
+                if let Some(joints) = joints {
+                    shared.set_screen(layer.screen(behind), size);
+                    self.draw(shared, next, joints);
+                }
+            }
             shared.end_transparent_pass();
-            Some(layer)
+            true
         }
 
-        pub(crate) fn draw_layer(
-            &self,
-            shared: &Shared,
-            next: usize,
-            layer: Layer,
-            opacity: f32,
-            scale: f32,
-        ) {
-            let sprites = layer.sprites(scale, opacity);
+        pub(crate) fn draw_layer(&self, shared: &Shared, next: usize, sprites: &Joints) {
             let Some(alone) = &self.alone else { return };
-            if !upload_cbuffer(&shared.context, &self.uniforms, &sprites, "VisitorSprite") {
+            if !upload_cbuffer(&shared.context, &self.uniforms, sprites, "VisitorSprite") {
                 return;
             }
             let bindings = VisitorFrame {
@@ -368,7 +373,7 @@ mod sys {
         use effects_core::DENSITIES;
         use effects_core::tree::{Tree, TreeGifts};
         use effects_core::visit::{Frame as VisitFrame, SCALE};
-        use effects_core::visitor::{Motion, sample};
+        use effects_core::visitor::{Motion, Petting, sample};
         use effects_render::Snow;
 
         use crate::scene::gpu::test_support::{
@@ -428,16 +433,36 @@ mod sys {
             assert_eq!(over, 0, "found {over} non-premultiplied visitor pixels");
             let bare_top = top_solid_row(&full, WIDTH as usize).expect("standing visitor top");
 
-            // Half-opacity fades the entire articulated figure uniformly.
-            scene.set_visitor_opacity(0.5);
-            assert!(scene.render(&rtv, WIDTH, HEIGHT, &base_params, &[]));
-            let half = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert_eq!(effects_render::premultiplied_check(&half).1, 0);
-            for (i, (&f, &h)) in full.iter().zip(&half).enumerate() {
-                assert!(
-                    h.abs_diff(f / 2) <= 2,
-                    "byte {i}: full={f}, half={h} (joints did not fade as one figure)"
-                );
+            // Half-opacity fades the entire articulated figure uniformly, with the sleeve that
+            // reaches around a cat.
+            let pet = sample(
+                Motion::Pet(Petting {
+                    approach: 2.1,
+                    stroke: 0.0,
+                    crown: [63.0, -30.0],
+                    ground: 0.0,
+                    breath: 0.0,
+                }),
+                false,
+            );
+            assert!(pet.behind().is_some());
+            let mut half = Vec::new();
+            for pose in [pet, stand] {
+                let mut draw = |opacity| {
+                    scene.set_visitor(Some(pose), ANCHOR, CLIP);
+                    scene.set_visitor_opacity(opacity);
+                    assert!(scene.render(&rtv, WIDTH, HEIGHT, &base_params, &[]));
+                    readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize)
+                };
+                let full = draw(1.0);
+                half = draw(0.5);
+                assert_eq!(effects_render::premultiplied_check(&half).1, 0);
+                for (i, (&f, &h)) in full.iter().zip(&half).enumerate() {
+                    assert!(
+                        h.abs_diff(f / 2) <= 2,
+                        "byte {i}: full={f}, half={h} (joints did not fade as one figure)"
+                    );
+                }
             }
 
             // What stands behind shows through as far as the visitor has faded.

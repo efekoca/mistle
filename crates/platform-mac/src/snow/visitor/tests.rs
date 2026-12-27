@@ -492,15 +492,10 @@ fn a_fading_visitor_loses_nothing_in_any_pose_or_snow() {
     fn check(canvas: &Canvas, pose: Pose, what: &dyn std::fmt::Debug) {
         let full = canvas.draw(Some(pose));
         let bare = canvas.draw(None);
-        // The sleeve behind the cat fades on its own under the rest.
-        let sleeve = pose.behind().is_some();
         for (i, (&a, b)) in canvas.half_faded(pose).iter().zip(&full).enumerate() {
             let expected = (u16::from(*b) + u16::from(bare[i])).div_ceil(2);
             let off = i32::from(a) - i32::from(expected);
-            assert!(
-                (-2..=if sleeve { 255 } else { 2 }).contains(&off),
-                "{what:?}, byte {i}: {off}"
-            );
+            assert!((-2..=2).contains(&off), "{what:?}, byte {i}: {off}");
         }
     }
     each_canvas(|canvas, _| {

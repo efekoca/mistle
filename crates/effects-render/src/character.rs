@@ -62,20 +62,25 @@ impl Sprite {
     }
 }
 
+pub type Joints = [Sprite; visitor::PARTS];
+
 /// The pixels of the screen that a fading visitor is drawn for by itself first. Straight on the
 /// screen either its joints would show through each other, or all behind it would fade with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layer {
-    pub origin: [i32; 2],
-    pub size: [u32; 2],
+    origin: [i32; 2],
+    size: [u32; 2],
+    /// What the cat is drawn over has a picture of its own, right of the other.
+    has_behind: bool,
 }
 
 impl Layer {
-    /// Holds all of `joints`, as high as the snow under the boots can lift them. `scale` is in
-    /// pixels a point.
-    pub fn new(joints: &[Sprite], params: &Params, scale: f32) -> Self {
+    /// Holds all of the joints, as high as the snow under the boots can lift them. The cat is
+    /// drawn over `behind`. `scale` is in pixels a point.
+    pub fn new(joints: &Joints, behind: Option<&Joints>, params: &Params, scale: f32) -> Self {
         let (mut from, mut to) = ([f32::MAX; 2], [f32::MIN; 2]);
-        for joint in joints.iter().filter(|joint| joint.opacity > 0.) {
+        let all = joints.iter().chain(behind.into_iter().flatten());
+        for joint in all.filter(|joint| joint.opacity > 0.) {
             for at in joint.corners() {
                 for i in 0..2 {
                     from[i] = from[i].min(at[i]);
@@ -91,17 +96,30 @@ impl Layer {
         Self {
             origin,
             size: [end[0] - origin[0], end[1] - origin[1]].map(|v| v.max(1) as u32),
+            has_behind: behind.is_some(),
         }
     }
 
+    pub fn texture_size(self) -> [u32; 2] {
+        let [width, height] = self.size;
+        [width * if self.has_behind { 2 } else { 1 }, height]
+    }
+
+    /// Where the corner of the screen lies on the texture.
+    pub fn screen(self, behind: bool) -> [i32; 2] {
+        let [x, y] = self.origin;
+        [if behind { self.size[0] as i32 } else { 0 } - x, -y]
+    }
+
     /// Only the first counts for `visitor_layer_vs`.
-    pub fn sprites(self, scale: f32, opacity: f32) -> [Sprite; visitor::PARTS] {
+    pub fn sprites(self, behind: bool, scale: f32, opacity: f32) -> Joints {
         let mut sprites = [Sprite::default(); visitor::PARTS];
         sprites[0] = Sprite {
             origin: self.origin.map(|v| v as f32 / scale),
             size: self.size.map(|v| v as f32 / scale),
             tile: self.origin.map(|v| v as f32),
             opacity,
+            feather: if behind { self.size[0] as f32 } else { 0. },
             ..Sprite::default()
         };
         sprites
