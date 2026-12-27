@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
+use effects_core::retry::{RetryBackoff, now_ns};
 use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Rect, Settings, WINDS};
 use effects_render::Snow;
@@ -576,6 +577,8 @@ struct Screens {
     rig: Rig,
     current: RefCell<Arrangement>,
     number: Cell<u64>,
+    retry: Cell<RetryBackoff>,
+    waiting: Cell<bool>,
 }
 
 impl Screens {
@@ -594,15 +597,10 @@ impl Screens {
         }
         let kept = unchanged(&self.current.borrow(), &now);
         let Some(overlays) = build(mtm, &self.rig, &kept) else {
-            eprintln!("Could not prepare the snow. Trying again in a moment.");
-            let screens = MainThreadBound::new(self.clone(), mtm);
-            let when = DispatchTime::try_from(Duration::from_secs(2)).expect("short delay");
-            let _ = DispatchQueue::main().after(when, move || {
-                let mtm = MainThreadMarker::new().expect("main queue");
-                screens.get(mtm).refresh(mtm);
-            });
+            self.try_later(mtm);
             return;
         };
+        self.retry.set(RetryBackoff::REFUSED);
         let number = number + 1;
         self.number.set(number);
         self.current.replace(now);
@@ -613,6 +611,25 @@ impl Screens {
         render::replace(overlays.links, frames, overlays.work_areas);
         render::set_phases(phases(mtm));
         control::screens_changed(mtm);
+    }
+
+    /// Once for all the changes that come until then.
+    fn try_later(self: &Rc<Self>, mtm: MainThreadMarker) {
+        if self.waiting.replace(true) {
+            return;
+        }
+        let mut retry = self.retry.get();
+        let delay = Duration::from_nanos(retry.record_failure(now_ns()));
+        self.retry.set(retry);
+        eprintln!("Could not prepare the snow. Trying again in {delay:?}.");
+        let screens = MainThreadBound::new(self.clone(), mtm);
+        let when = DispatchTime::try_from(delay).expect("short delay");
+        let _ = DispatchQueue::main().after(when, move || {
+            let mtm = MainThreadMarker::new().expect("main queue");
+            let screens = screens.get(mtm);
+            screens.waiting.set(false);
+            screens.refresh(mtm);
+        });
     }
 }
 
@@ -626,6 +643,8 @@ fn follow_screens(
         rig,
         current: RefCell::new(initial),
         number: Cell::new(0),
+        retry: Cell::new(RetryBackoff::REFUSED),
+        waiting: Cell::new(false),
     });
     if screens.current.borrow().is_empty() {
         // Metal refused the snow at launch.
