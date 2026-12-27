@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use effects_core::cat::{CatTiming, IdleSample};
 use effects_core::ipc::server::Client;
@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
-use super::win::utc_ms_to_local_time;
+use super::win::{local_calendar_now, utc_ms_to_local_time};
 use super::{
     LocalTime, SnowConfig, WindState, apply_pointer, apply_snow_config, create_snow, defer_step,
     prepare_resume_step, sync_tracking_counters, system_time_to_unix_ms,
@@ -151,6 +151,15 @@ pub(super) enum RenderEvent {
     },
 }
 
+/// A visit nobody asked for, and when the user was seen to be away.
+pub(super) struct Surprise {
+    pub preferred: Option<String>,
+    pub read_at: Instant,
+}
+
+/// As on the Mac: later than this the user may be back.
+const SURPRISE_MAX_AGE: Duration = Duration::from_millis(500);
+
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
     SetActive(Vec<bool>),
@@ -166,8 +175,7 @@ pub(super) enum RenderCommand {
     StartEvent {
         request: Event,
         from: Option<Client>,
-        preferred: Option<String>,
-        surprise: bool,
+        surprise: Option<Surprise>,
     },
     EndVisit,
     CheckVisitPath,
@@ -882,11 +890,8 @@ impl RenderState {
                 RenderCommand::StartEvent {
                     request,
                     from,
-                    preferred,
                     surprise,
-                } => {
-                    self.handle_start_event(request, from, preferred.as_deref(), surprise);
-                }
+                } => self.handle_start_event(request, from, surprise.as_ref()),
                 RenderCommand::EndVisit => {
                     for mon in &mut self.monitors {
                         if mon.visit.running() {
@@ -939,21 +944,32 @@ impl RenderState {
         self.wake.stopping()
     }
 
+    fn still_wanted(&self, surprise: Option<&Surprise>) -> bool {
+        surprise.is_none_or(|offer| {
+            offer.read_at.elapsed() <= SURPRISE_MAX_AGE
+                && self.config.surprises
+                && !self.desktop.holding()
+                && self.desktop.hesper_due(
+                    Duration::from_secs_f64(since_start()),
+                    local_calendar_now().day,
+                )
+        })
+    }
+
     fn handle_start_event(
         &mut self,
         request: Event,
         from: Option<Client>,
-        preferred: Option<&str>,
-        surprise: bool,
+        surprise: Option<&Surprise>,
     ) {
-        if surprise && (!self.config.surprises || self.desktop.holding()) {
+        if !self.still_wanted(surprise) {
             return;
         }
         match self.current_event.admits(request) {
             Ok(true) => {}
             Ok(false) => return,
             Err(reason) => {
-                if !surprise {
+                if surprise.is_none() {
                     self.emit(RenderEvent::EventFailed {
                         from,
                         request,
@@ -987,13 +1003,9 @@ impl RenderState {
             match request {
                 Event::Hesper => {
                     self.global_snapshot.project(&mon.monitor, &mut mon.local);
-                    let arrival = if surprise {
-                        Arrival::Surprise {
-                            preferred: preferred == Some(mon.key.as_ref()),
-                        }
-                    } else {
-                        Arrival::Invited
-                    };
+                    let arrival = surprise.map_or(Arrival::Invited, |offer| Arrival::Surprise {
+                        preferred: offer.preferred.as_deref() == Some(mon.key.as_ref()),
+                    });
                     let plan = self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
                         let plan = Plan::new(
                             desk_size,
@@ -1026,8 +1038,10 @@ impl RenderState {
             }
         }
 
+        // Making a scene above can have taken a while.
         if let Some((best_idx, plan)) = best
             && self.monitors[best_idx].can_run()
+            && self.still_wanted(surprise)
         {
             self.monitors[best_idx].visit = plan.start();
             self.emit(RenderEvent::HesperStarted);
@@ -1038,7 +1052,7 @@ impl RenderState {
             self.sync_event_status();
             return;
         }
-        if !surprise {
+        if surprise.is_none() {
             let reason = if !eligible {
                 "Wait for snow to resume on a display, then try again."
             } else if request == Event::Hesper {

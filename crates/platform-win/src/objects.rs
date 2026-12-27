@@ -757,7 +757,6 @@ impl DesktopStore {
         }
     }
 
-    #[cfg(test)]
     pub fn hesper_due(&self, now: Duration, day: i32) -> bool {
         self.inner
             .hesper

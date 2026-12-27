@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, PWSTR, s, w};
 
 use super::render::{
-    NewMonitor, RenderCommand, RenderEvent, RenderThread, SnowballCommand, UiWindow,
+    NewMonitor, RenderCommand, RenderEvent, RenderThread, SnowballCommand, Surprise, UiWindow,
 };
 use super::{
     DeferredUiEvents, ExitKind, ForegroundReading, ForegroundTracker, ForegroundUpdate, GameCache,
@@ -848,8 +848,7 @@ impl App {
                     self.render.send(RenderCommand::StartEvent {
                         request,
                         from,
-                        preferred: None,
-                        surprise: false,
+                        surprise: None,
                     });
                 }
                 return Ok(());
@@ -2047,6 +2046,7 @@ fn drain_render_events() {
 }
 
 fn poll_hesper_surprise() {
+    let read_at = Instant::now();
     let idle = objects::system_idle_duration();
     let ran = APP.with(|cell| {
         let Ok(slot) = cell.try_borrow() else {
@@ -2078,8 +2078,7 @@ fn poll_hesper_surprise() {
             app.render.send(RenderCommand::StartEvent {
                 request: Event::Hesper,
                 from: None,
-                preferred,
-                surprise: true,
+                surprise: Some(Surprise { preferred, read_at }),
             });
         }
         true
@@ -3087,7 +3086,7 @@ fn break_clock() -> Clock {
     )
 }
 
-fn local_calendar_now() -> Calendar {
+pub(super) fn local_calendar_now() -> Calendar {
     let unix_ms = system_time_to_unix_ms(SystemTime::now());
     let local = LocalTime::resolve(unix_ms, utc_ms_to_local_time);
     objects::local_calendar_from_ymd(local.year, local.month, local.day, unix_ms / 1_000)
