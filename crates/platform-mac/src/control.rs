@@ -231,6 +231,12 @@ pub(crate) fn finish_reports() {
     }
 }
 
+pub(crate) fn flush_settings() {
+    if with(|c| c.settings_error.is_some() && c.saved.is_ok()) == Some(true) {
+        let _ = save(|_| {});
+    }
+}
+
 /// The settings as the agent runs them.
 pub(crate) fn settings() -> Settings {
     with(|c| c.settings.clone()).unwrap_or_default()
@@ -1718,6 +1724,10 @@ mod tests {
         .unwrap();
         assert_eq!(Settings::load(&path), disk);
         std::fs::remove_dir(&partial).unwrap();
+        flush_settings();
+        let mut retried = disk;
+        retried.set_wind(2);
+        assert_eq!(Settings::load(&path), retried);
         save(|s| s.set_density(3)).unwrap();
         assert_eq!(with(|c| c.status().line()).unwrap(), "Paused");
         assert_eq!(with(|c| c.settings_error.clone()), Some(None));

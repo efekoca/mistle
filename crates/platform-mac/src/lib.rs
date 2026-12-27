@@ -265,6 +265,7 @@ pub fn run(options: Options) {
     let flush = RcBlock::new(|_: NonNull<NSNotification>| {
         hide::finish();
         hit::flush();
+        control::flush_settings();
         control::finish_reports();
     });
     let _flush = unsafe {
