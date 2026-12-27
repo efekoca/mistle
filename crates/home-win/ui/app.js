@@ -885,6 +885,7 @@ onHostMessage((msg) => {
         const prevChanging = Boolean(store.state && store.state.wallpaper_changing);
         const nextChanging = Boolean(inner.wallpaper_changing);
         if (inner.recipe_trial) {
+          store.uiState.memoryTrying = false;
           store.uiState.pendingRecipeTryUntil = 0;
         }
         const activePreview = Boolean(inner.previewing) && !inner.recipe_trial;

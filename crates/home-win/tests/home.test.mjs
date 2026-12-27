@@ -21,6 +21,7 @@ class FakeNode {
   }
   removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
+  getContext() { return null; }
   querySelector() {}
   querySelectorAll() { return []; }
   focus() {}
@@ -108,6 +109,26 @@ test("changing postcard aspect while a clip frame is queued keeps the preview mo
   postcard.stopAnimation();
   assert.deepEqual(drawn, ["portrait", "portrait"]);
   assert.equal(frames.size, 0);
+});
+
+test("removing the memory in another client ends only its weather preview", async () => {
+  const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const kept = { density: "Light", wind: "Calm", style: "plain", kept: true, balls: 2, light: "day" };
+  for (const memory of [null, kept]) {
+    for (const recipe_trial of [null, { code: "MIST" }]) {
+      const commands = [];
+      const uiState = { memoryTrying: true, lastMemoryKey: "old", lastMemoryPreviewing: true };
+      const props = {
+        state: { previewing: true, recipe_trial, memory },
+        uiState, visible: false,
+        postcard: new PostcardController(() => {}),
+        send: (command) => commands.push(command),
+      };
+      renderObjectsTab(props);
+      renderObjectsTab(props);
+      assert.deepEqual(commands, recipe_trial ? [] : [{ type: "end_preview" }]);
+    }
+  }
 });
 
 test("one oversized grapheme stays in the cat name field", async () => {

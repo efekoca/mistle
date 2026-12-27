@@ -567,13 +567,21 @@ export function renderObjectsTab({
   }
 
   // 2. Memory
-  if (state.memory) {
-    objectCards.push(renderMemoryCard({ state, uiState, send, requestRender }));
-  } else {
-    if (uiState.memoryTrying) {
+  const memory = state.memory;
+  const memoryKey = memory ? JSON.stringify({ density: memory.density, wind: memory.wind }) : null;
+  const activePreview = Boolean(state.previewing) && !state.recipe_trial;
+  if (uiState.memoryTrying) {
+    if (uiState.lastMemoryKey !== memoryKey) {
+      uiState.memoryTrying = false;
+      if (activePreview) send({ type: "end_preview" });
+    } else if (uiState.lastMemoryPreviewing && !activePreview) {
       uiState.memoryTrying = false;
     }
-    uiState.lastMemoryPreviewing = Boolean(state.previewing) && !state.recipe_trial;
+  }
+  uiState.lastMemoryKey = memoryKey;
+  uiState.lastMemoryPreviewing = activePreview;
+  if (memory) {
+    objectCards.push(renderMemoryCard({ state, uiState, send, requestRender }));
   }
 
   // 3. Christmas Tree (with Gift Boxes summary, inline toggle & Gifts editor entry)
@@ -881,20 +889,6 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
 
 function renderMemoryCard({ state, uiState, send, requestRender }) {
   const memory = state.memory;
-  const memoryKey = JSON.stringify({ density: memory.density, wind: memory.wind });
-  if (uiState.lastMemoryKey !== memoryKey) {
-    uiState.lastMemoryKey = memoryKey;
-    if (uiState.memoryTrying) {
-      uiState.memoryTrying = false;
-      send({ type: "end_preview" });
-    }
-  }
-  const activePreview = Boolean(state.previewing) && !state.recipe_trial;
-  if (uiState.lastMemoryPreviewing === true && !activePreview && uiState.memoryTrying) {
-    uiState.memoryTrying = false;
-  }
-  uiState.lastMemoryPreviewing = activePreview;
-
   const canvas = h("canvas", {
     className: "memory-canvas",
     role: "img",
