@@ -107,6 +107,7 @@ thread_local! {
     static AWAY: RefCell<Option<Away>> = const { RefCell::new(None) };
     /// The apps that still have to come back, front to back.
     static LEFT: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    static NOTED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn main_thread() -> MainThreadMarker {
@@ -540,7 +541,10 @@ pub(crate) fn finish() {
     for pid in left.iter().rev() {
         set_hidden(pid, false);
     }
-    note(&[]);
+    // A measurement run can quit alongside the agent that owns the recovery list.
+    if NOTED.get() || !left.is_empty() {
+        note(&[]);
+    }
 }
 
 /// Brings back what a run that ended early left hidden.
@@ -550,6 +554,7 @@ pub(crate) fn repair() {
     let Some(apps) = own.arrayForKey(ns_string!(HIDDEN)) else {
         return;
     };
+    NOTED.set(true);
     let apps = apps
         .iter()
         .filter_map(|pid| Some(pid.downcast_ref::<NSNumber>()?.as_i32()));
@@ -561,6 +566,7 @@ pub(crate) fn repair() {
 const HIDDEN: &str = "HiddenApps";
 
 fn note(apps: &[i32]) {
+    NOTED.set(!apps.is_empty());
     let own = NSUserDefaults::standardUserDefaults();
     let apps: Vec<_> = apps.iter().map(|&pid| NSNumber::new_i32(pid)).collect();
     if apps.is_empty() {
