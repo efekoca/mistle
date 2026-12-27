@@ -326,10 +326,11 @@ fn follow_space() {
     });
 }
 
-/// Hides the apps with windows on show and `more`.
+/// Hides the apps with windows on show and `more`. One that the user has hidden can still have a
+/// panel there, but it is not for us to bring it back.
 fn hide_apps(more: Vec<App>) {
     let shown = windows::owners().concat();
-    let shown = shown.into_iter().filter_map(App::with_pid);
+    let shown = (shown.into_iter().filter_map(App::with_pid)).filter(|app| !app.0.isHidden());
     let found: Vec<_> = shown.chain(more).collect();
     let apps = AWAY.with_borrow_mut(|away| {
         let apps = away.as_mut()?.apps.as_mut()?;
