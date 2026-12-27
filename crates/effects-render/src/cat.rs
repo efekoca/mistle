@@ -876,6 +876,13 @@ impl Cat {
         if self.skips_drag_fade() {
             view.fade = None;
         }
+        // In front of the windows nothing hides, shelters or muffles her.
+        let front = p.foreground_balls & (1 << 31) != 0;
+        let seen = View {
+            windows: if front { &[] } else { view.windows },
+            fade: view.fade.filter(|_| !front),
+            ..view
+        };
         let surface = Surface {
             floor: self.perch.map_or([0., width], |edge| edge.span),
             dock: d.map(|d| [d.x, d.x + d.width]),
@@ -913,7 +920,7 @@ impl Cat {
             events[n] = Event::SupportLowered;
             n += 1;
         }
-        if let Some(event) = self.collect_snow(now, snow, view) {
+        if let Some(event) = self.collect_snow(now, snow, seen) {
             events[n] = event;
             n += 1;
         }
@@ -981,7 +988,7 @@ impl Cat {
         if let Some(x) = leave {
             self.schedule.leave_edge(x, surface, distances);
         }
-        let attention = self.check_attention(now, snow, (visit, plow), &events[..n], view, d);
+        let attention = self.check_attention(now, snow, (visit, plow), &events[..n], seen, d);
         self.schedule.set_breath(self.drawing.breath());
         let frame = self.schedule.update_with_attention(
             now,
@@ -1117,13 +1124,6 @@ impl Cat {
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
-        // In front of the windows nothing hides or muffles her.
-        let front = snow.params().foreground_balls & (1 << 31) != 0;
-        let seen = View {
-            windows: if front { &[] } else { view.windows },
-            fade: view.fade.filter(|_| !front),
-            ..view
-        };
         self.covered = self.drawing.sheltered(seen, &self.bed, snow);
         // Ball contact can split a frame into several steps at different times.
         let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;

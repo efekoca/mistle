@@ -1100,6 +1100,42 @@ fn dusting_tracks_the_live_count_without_resampling_a_held_pose() {
 }
 
 #[test]
+fn a_window_behind_the_front_cat_keeps_no_snow_off_her() {
+    let coat = |layer, windows: &[Window]| {
+        let mut g = dusting_game(30);
+        for _ in 0..300 {
+            let now = g.cat.elapsed_ms / 1000.;
+            g.snow.step_objects_with_cat(
+                &mut g.desk,
+                layer,
+                windows,
+                now,
+                Some(0),
+                Some(Play {
+                    cat: &mut g.cat,
+                    idle: None,
+                    visit: &Visit::default(),
+                    plow: &Plow::default(),
+                }),
+            );
+            g.snow.step(windows, &[]);
+        }
+        assert_eq!(g.cat.state, State::Sit);
+        g.cat.dusting.fraction()
+    };
+    let window = [Window {
+        id: 1,
+        frame: Rect::new(1., 100., 427., 220.),
+        seen: 0.,
+    }];
+    let clear = coat(ObjectLayer::Front, &[]);
+    assert!(clear > 0.15);
+    // The layer is known from the second frame on.
+    assert!((coat(ObjectLayer::Front, &window) - clear).abs() < 0.001);
+    assert_eq!(coat(ObjectLayer::Moving, &window), 0.);
+}
+
+#[test]
 fn either_patch_under_a_window_no_snow_and_pause_stop_the_clock() {
     let mut g = dusting_game(30);
     for _ in 0..225 {

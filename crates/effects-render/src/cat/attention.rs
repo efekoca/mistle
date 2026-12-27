@@ -723,6 +723,42 @@ mod tests {
     }
 
     #[test]
+    fn a_window_behind_the_front_cat_does_not_hide_the_pointer_from_her() {
+        for (layer, notices) in [(ObjectLayer::Front, true), (ObjectLayer::Moving, false)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut desk = Desk::new(576., 324., &[]);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let mut step = |cat: &mut Cat, pointer: Option<(f64, [f64; 2])>, windows: &[Window]| {
+                if let Some((at, p)) = pointer {
+                    snow.set_pointer(at, p);
+                }
+                let now = cat.elapsed_ms / 1000.;
+                let play = Play {
+                    cat: &mut *cat,
+                    idle: WORK,
+                    visit: &Visit::default(),
+                    plow: &Plow::default(),
+                };
+                snow.step_objects_with_cat(&mut desk, layer, windows, now, Some(0), Some(play));
+                cat.drawing.head_center(&cat.bed, &snow).unwrap()
+            };
+            let head = step(&mut cat, None, &[]);
+            let window = Window {
+                id: 2,
+                frame: Rect::new(head[0] - 20., head[1] - 20., 40., 40.),
+                seen: 0.,
+            };
+            step(&mut cat, Some((0., [head[0] + 150., head[1]])), &[window]);
+            for i in 1..=25 {
+                let near = [head[0] + 48., head[1]];
+                step(&mut cat, Some((f64::from(i) / 30., near)), &[window]);
+            }
+            assert_eq!(cat.attention.cooldown_until.is_some(), notices, "{layer:?}");
+        }
+    }
+
+    #[test]
     fn cat_step_respects_snow_bed_lift_loading_reduce_motion_hesper_and_plow() {
         // Fresh snow bed lifts head center upward; hovering at the lifted y triggers, while
         // bare-floor-only y beyond lifted TARGET_Y stays outside.
