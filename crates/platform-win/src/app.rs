@@ -808,8 +808,11 @@ fn build_panel_model(
     Panel::new(settings, context, local_minutes)
 }
 
+/// What Windows shows of a notice's text, in UTF-16.
+const NOTICE_LEN: usize = 255;
+
 /// The title and text for actions that were refused together. One notice after another would only
-/// show the last.
+/// show the last. A line that Windows would cut off is left out.
 fn refusal_notice(refusals: &[(Action, &str)]) -> Option<(&'static str, String)> {
     let mut lines: Vec<(&str, &str)> = Vec::new();
     for (action, reason) in refusals {
@@ -817,13 +820,18 @@ fn refusal_notice(refusals: &[(Action, &str)]) -> Option<(&'static str, String)>
         lines.extend(line.filter(|line| !lines.contains(line)));
     }
     let (title, reason) = *lines.first()?;
-    let more = lines[1..]
-        .iter()
-        .map(|(title, why)| format!("\n{title}: {why}"));
-    Some((
-        title,
-        std::iter::once(reason.to_owned()).chain(more).collect(),
-    ))
+    let mut text = reason.to_owned();
+    for (other, why) in &lines[1..] {
+        let line = if *other == title {
+            format!("\n{why}")
+        } else {
+            format!("\n{other}: {why}")
+        };
+        if text.encode_utf16().chain(line.encode_utf16()).count() <= NOTICE_LEN {
+            text.push_str(&line);
+        }
+    }
+    Some((title, text))
 }
 
 fn take_tray_sync(
@@ -3060,6 +3068,24 @@ mod tests {
             all.1,
             "Try again on a connected display.\nCan’t Invite Hesper: Wait for snow to resume."
         );
+
+        let paused = "Wait for snow to resume on a display, then try again.";
+        let here = "Wait for snow to resume on this display, then try again.";
+        let room = "Make some space along the bottom of the screen and try again.";
+        let mut batch = vec![(Action::Make, here), make];
+        batch.extend([(Action::Invite, room), (Action::Plow, paused)]);
+        let (_, text) = refusal_notice(&batch).unwrap();
+        let lines = [
+            here.to_owned(),
+            make.1.to_owned(),
+            format!("Can’t Invite Hesper: {room}"),
+            format!("Can’t Run the Snowplow: {paused}"),
+        ];
+        assert_eq!(text.split('\n').collect::<Vec<_>>(), lines);
+        assert!(text.encode_utf16().count() <= NOTICE_LEN);
+        // What no longer fits is not cut off in the middle.
+        batch.push((Action::Invite, paused));
+        assert_eq!(refusal_notice(&batch).unwrap().1, text);
     }
 
     #[test]
