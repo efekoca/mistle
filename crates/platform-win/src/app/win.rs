@@ -1576,9 +1576,10 @@ fn checkout_wallpaper() -> WallpaperCheckout {
     }
 }
 
+/// Where the moving light finds its picture.
 fn query_job_ownership(job: &WallpaperJob) -> Vec<(String, bool)> {
     let owned = if job.settings.wallpaper {
-        job.manager.active_ownership(&job.targets)
+        job.manager.shows_scene(&job.targets, job.settings.scene())
     } else {
         vec![false; job.targets.len()]
     };

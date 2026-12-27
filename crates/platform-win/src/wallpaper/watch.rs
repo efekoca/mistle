@@ -1,8 +1,9 @@
 //! Notices a new desktop picture that no `WM_SETTINGCHANGE` announces.
 //!
 //! Windows 11 broadcasts nothing when a picture is picked in Settings or set through
-//! `IDesktopWallpaper`, but it always keeps a copy of the new one in the Themes folder. It names it
-//! under `HKCU\Control Panel\Desktop` too, but tells a packaged app nothing about that key.
+//! `IDesktopWallpaper`, but it always keeps a copy of the new one in the Themes folder, and one that
+//! has the chosen fit in a folder below. It names it under `HKCU\Control Panel\Desktop` too, but
+//! tells a packaged app nothing about that key.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -51,7 +52,7 @@ impl Changes {
         unsafe {
             FindFirstChangeNotificationW(
                 &HSTRING::from(folder),
-                false,
+                true,
                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
             )
         }
@@ -173,11 +174,16 @@ mod tests {
     #[test]
     fn reports_a_burst_of_writes_once_and_keeps_watching() {
         let folder = TempFolder::new();
+        fs::create_dir_all(folder.0.join("CachedFiles")).unwrap();
         let (tx, rx) = mpsc::channel();
         let watch = Watch::start_in(&folder.0, move || tx.send(()).unwrap()).unwrap();
-        for text in ["first", "second"] {
-            fs::write(folder.0.join("slideshow.ini"), text).unwrap();
-            fs::write(folder.0.join("TranscodedWallpaper"), text).unwrap();
+        for files in [
+            ["slideshow.ini", "TranscodedWallpaper"],
+            [r"CachedFiles\POS2.jpg", r"CachedFiles\POS4.jpg"],
+        ] {
+            for file in files {
+                fs::write(folder.0.join(file), file).unwrap();
+            }
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(
                 rx.recv_timeout(Duration::from_millis(500)),

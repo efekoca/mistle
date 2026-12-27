@@ -440,6 +440,19 @@ impl Library {
         Some([entry.variant.width, entry.variant.height])
     }
 
+    /// Whether `path` names a frame of the picture that `scene` has for this size.
+    fn is_frame(&self, path: &str, scene: &str, width: u32, height: u32) -> bool {
+        let path = clean_win_path(path);
+        let name = path.rsplit('\\').next().unwrap_or_default();
+        self.pick_entry(scene, width, height)
+            .is_some_and(|entry| match &entry.schedule {
+                Some(schedule) => {
+                    (schedule.frames().iter()).any(|f| f.file.eq_ignore_ascii_case(name))
+                }
+                None => entry.variant.file.eq_ignore_ascii_case(name),
+            })
+    }
+
     fn pick(
         &self,
         scene: &str,
@@ -662,6 +675,28 @@ impl<B: Backend> Manager<B> {
     /// Unmatched monitors, duplicate keys, missing wallpaper readings, and backend errors return
     /// `false` rather than panicking.
     pub fn active_ownership(&self, targets: &[MonitorTarget]) -> Vec<bool> {
+        self.check_shown(targets, |_, _| true)
+    }
+
+    /// Where `scene` is up the way Mistle places it. On any other picture or fit the moving light
+    /// would fall beside its source.
+    pub fn shows_scene(&self, targets: &[MonitorTarget], scene: &str) -> Vec<bool> {
+        if targets.is_empty() || self.current_position() != Some(DWPOS_FILL_VAL) {
+            return vec![false; targets.len()];
+        }
+        self.check_shown(targets, |target, path| {
+            let size = |side: i32| u32::try_from(side).unwrap_or_default();
+            let (w, h) = (size(target.frame.width()), size(target.frame.height()));
+            self.library.is_frame(path, scene, w, h)
+        })
+    }
+
+    /// Whether each monitor shows a picture of ours that passes `check`.
+    fn check_shown(
+        &self,
+        targets: &[MonitorTarget],
+        check: impl Fn(&MonitorTarget, &str) -> bool,
+    ) -> Vec<bool> {
         let mut owned = vec![false; targets.len()];
         if targets.is_empty() {
             return owned;
@@ -675,7 +710,7 @@ impl<B: Backend> Manager<B> {
         };
         for &(ti, di) in &m.pairs {
             if let Some(current) = m.desktop[di].wallpaper.as_deref() {
-                owned[ti] = is_our_wallpaper(current, &m.folder);
+                owned[ti] = is_our_wallpaper(current, &m.folder) && check(&targets[ti], current);
             }
         }
         owned
@@ -2466,6 +2501,42 @@ mod tests {
             failing.active_ownership(&targets),
             vec![false, false, false]
         );
+    }
+
+    #[test]
+    fn light_moves_only_over_the_scene_as_mistle_places_it() {
+        let dir = TempDir::new("shows-scene");
+        let (scene, other) = ("aurora-fjord", "pine-valley");
+        write_scheduled(&dir.0, scene, 3840, 2160, &["06:30", "12:00"]);
+        write_scheduled(&dir.0, scene, 5120, 2160, &["06:30", "12:00"]);
+        std::fs::write(dir.0.join("pine-valley-3840x2160.jpg"), b"jpeg").unwrap();
+        let frame = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("a", frame)];
+        let file = |name: &str| path_to_win_string(&dir.0.join(name)).unwrap();
+        let backend = MockBackend::new(vec![desk("a", Some(frame), None)], DWPOS_FILL_VAL);
+        let mgr = Manager::new(Library::load(dir.0.clone()), backend);
+        for (picture, shown, found) in [
+            (file("aurora-fjord-3840x2160-0.jpg"), scene, true),
+            (file("AURORA-fjord-3840x2160-1.JPG"), scene, true),
+            (file("aurora-fjord-3840x2160-0.jpg"), other, false),
+            (file("pine-valley-3840x2160.jpg"), other, true),
+            // One for a wider monitor, and a photo that only has the same name.
+            (file("aurora-fjord-5120x2160-0.jpg"), scene, false),
+            (r"C:\aurora-fjord-3840x2160-0.jpg".into(), scene, false),
+        ] {
+            mgr.backend().show("a", &picture);
+            assert_eq!(mgr.shows_scene(&targets, shown), [found], "{picture}");
+        }
+
+        mgr.backend()
+            .show("a", &file("aurora-fjord-3840x2160-0.jpg"));
+        for fit in 0..=5 {
+            mgr.backend().set_position(fit).unwrap();
+            let lit = mgr.shows_scene(&targets, scene);
+            assert_eq!(lit, [fit == DWPOS_FILL_VAL], "fit {fit}");
+            assert_eq!(mgr.active_ownership(&targets), [true]);
+        }
+        assert!(mgr.shows_scene(&[], scene).is_empty());
     }
 
     #[test]
