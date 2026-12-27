@@ -652,8 +652,12 @@ impl RestoreOutcome {
 
 pub trait Backend {
     fn monitors(&self) -> Result<Vec<DesktopMonitor>, String>;
-    /// Windows has no solid colour for a single monitor and puts up a picture of its own there.
+    /// Windows has no solid colour for a single monitor. Without a `path` it gets the picture that
+    /// comes with Windows.
     fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String>;
+    /// Sets the picture of the whole desktop. A monitor that is given one of its own right
+    /// afterwards never shows it.
+    fn set_everywhere(&self, path: &str) -> Result<(), String>;
     /// Takes every picture down. Once it returns, the solid colour is up.
     fn show_no_picture(&self) -> Result<(), String>;
     /// How long until the last picture is up. A solid colour asked for sooner loses to it.
@@ -723,6 +727,20 @@ impl Matches {
 
     fn is_ours(&self, picture: &str) -> bool {
         is_our_wallpaper(picture, &self.folder)
+    }
+
+    /// Windows gives the picture of the only monitor to the one that replaces it, as the picture of
+    /// the whole desktop. Where it did so with ours, records and returns what ours had covered.
+    fn note_handed_on(&self, monitors: &[MonitorTarget], records: &mut Previous) -> Option<String> {
+        let (_, own) = (records.0.iter().find(|(key, _)| key != COLOUR))?.clone();
+        let mut handed_on = false;
+        for (i, MonitorTarget { key, .. }) in monitors.iter().enumerate() {
+            if records.get(key).is_none() && self.shown(i).is_some_and(|now| self.is_ours(now)) {
+                records.push(key, &own);
+                handed_on = true;
+            }
+        }
+        handed_on.then_some(own)
     }
 
     fn is_solid(&self) -> bool {
@@ -1059,6 +1077,21 @@ impl<B: Backend> Manager<B> {
         self.backend.show_no_picture()
     }
 
+    /// Every monitor to come gets the picture of the whole desktop, so ours must not stay it. With
+    /// a single monitor no other picture is lost.
+    fn put_below(&self, m: &Matches, own: &str) {
+        let mut connected = m.desktop.iter().filter(|d| d.rect.is_some());
+        let (Some(only), None) = (connected.next(), connected.next()) else {
+            return;
+        };
+        let ours = only.wallpaper.as_deref().unwrap_or_default();
+        let both = (self.backend.set_everywhere(own))
+            .and_then(|()| self.backend.set_wallpaper(&only.id, ours));
+        if let Err(err) = both {
+            eprintln!("The picture below ours did not come back: {err}");
+        }
+    }
+
     fn fill(&self, previous: &Previous) {
         if previous.1.is_some()
             && let Err(err) = self.backend.set_position(DWPOS_FILL_VAL)
@@ -1207,6 +1240,7 @@ impl<B: Backend> Manager<B> {
         if solid && !writes.is_empty() {
             checkpoint.push(COLOUR, "");
         }
+        let below = m.note_handed_on(monitors, &mut checkpoint);
         // Any fit but our Fill was chosen by the user since the last record.
         if (turning_on || !put_back.is_empty())
             && let Some(fit) = self.current_position().filter(|&p| p != DWPOS_FILL_VAL)
@@ -1219,6 +1253,9 @@ impl<B: Backend> Manager<B> {
             checkpoint.1 = self.current_position();
         }
         self.save_previous(previous, checkpoint, |prev| persist(prev, false))?;
+        if let Some(own) = below.filter(|own| !own.is_empty()) {
+            self.put_below(&m, &own);
+        }
 
         let mut applied = Vec::new();
         let mut first_err = None;
@@ -1488,6 +1525,8 @@ pub(crate) mod mock {
         pub position: RefCell<u32>,
         pub fail_rules: RefCell<Vec<(String, Option<String>)>>,
         pub writes: RefCell<Vec<(String, String)>>,
+        /// The picture of the whole desktop, for a monitor without one of its own.
+        pub everywhere: RefCell<String>,
         pub positions_set: RefCell<Vec<u32>>,
         pub picks: RefCell<Vec<(String, String, Option<String>)>>,
         /// Pictures whose file is no longer there.
@@ -1509,6 +1548,7 @@ pub(crate) mod mock {
                 position: RefCell::new(position),
                 fail_rules: RefCell::new(Vec::new()),
                 writes: RefCell::new(Vec::new()),
+                everywhere: RefCell::new(WINDOWS_OWN.into()),
                 positions_set: RefCell::new(Vec::new()),
                 picks: RefCell::new(Vec::new()),
                 gone: RefCell::new(Vec::new()),
@@ -1593,12 +1633,20 @@ pub(crate) mod mock {
             if solid {
                 for m in self.desktop.borrow_mut().iter_mut() {
                     let own = m.wallpaper.take().filter(|name| !name.is_empty());
-                    m.wallpaper = own.or(Some(WINDOWS_OWN.into()));
+                    m.wallpaper = own.or_else(|| Some(self.everywhere.borrow().clone()));
                 }
             }
             let shown = if path.is_empty() { WINDOWS_OWN } else { path };
             self.show(monitor_id, shown);
             self.settling.set(self.settles.get());
+            Ok(())
+        }
+
+        fn set_everywhere(&self, path: &str) -> Result<(), String> {
+            path.clone_into(&mut self.everywhere.borrow_mut());
+            for m in self.desktop.borrow_mut().iter_mut() {
+                m.wallpaper = Some(path.into());
+            }
             Ok(())
         }
 
@@ -2622,6 +2670,43 @@ mod tests {
         two.plug_in(docked, Some(""));
         two.turn_off();
         assert_eq!(two.prev, Previous::default());
+    }
+
+    #[test]
+    fn a_monitor_that_replaces_the_only_one_gets_the_picture_below_ours() {
+        for own in [r"C:\mine.jpg", ""] {
+            let mut two = Pair::new("replaced", [own, own]);
+            let screen = two.unplug("b");
+            two.apply(true, true).unwrap();
+            let docked = two.unplug("a");
+            let ours = docked.0.wallpaper.clone().unwrap();
+            two.windows().everywhere.replace(ours.clone());
+            two.plug_in(screen, Some(&ours));
+            two.apply(false, true).unwrap();
+            assert_eq!(two.mgr.active_ownership(&two.targets), [true]);
+            assert_eq!(two.prev.get("b"), Some(own));
+
+            // No other monitor gets ours from Windows now, unless a solid colour takes it down.
+            let whole = two.windows().everywhere.borrow().clone();
+            assert_eq!(whole == ours, own.is_empty());
+            two.plug_in(docked, Some(&whole));
+            two.apply(false, true).unwrap();
+            assert_eq!(two.ours(), [true, true]);
+            two.turn_off();
+            assert!(two.shows(own, own), "{:?}", two.shown());
+            assert_eq!(two.prev, Previous::default());
+        }
+
+        // Beside another monitor only the record is missing.
+        let mut two = Pair::new("handed-on", [r"C:\mine.jpg", r"C:\old.jpg"]);
+        let joins = two.unplug("b");
+        two.apply(true, true).unwrap();
+        let ours = two.windows().wp("a");
+        two.plug_in(joins, ours.as_deref());
+        two.apply(false, true).unwrap();
+        assert_eq!(two.ours(), [true, true]);
+        two.turn_off();
+        assert!(two.shows(r"C:\mine.jpg", r"C:\mine.jpg"));
     }
 
     #[test]

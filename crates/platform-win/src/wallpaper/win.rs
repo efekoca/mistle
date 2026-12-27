@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -100,6 +100,18 @@ fn soon<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<
     let (tell, told) = mpsc::channel();
     thread::spawn(move || tell.send(look()));
     told.recv_timeout(LOOK).ok()
+}
+
+/// The picture that comes with Windows. With an empty name it would choose the last one of the whole
+/// desktop, which can be ours.
+fn windows_own() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let own = format!(r"{root}\Web\Wallpaper\Windows\img0.jpg");
+    if Path::new(&own).is_file() {
+        own
+    } else {
+        String::new()
+    }
 }
 
 /// Windows takes about a third of a second to put a picture up. A busy one takes longer.
@@ -227,7 +239,7 @@ impl Backend for DesktopWallpaperBackend {
 
     fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
         let cleaned = if path.is_empty() {
-            String::new()
+            windows_own()
         } else {
             clean_win_path(path)
         };
@@ -240,6 +252,16 @@ impl Backend for DesktopWallpaperBackend {
         .map_err(|e| format!("IDesktopWallpaper::SetWallpaper failed: {e}"))?;
         self.last_picture.set(Some(Instant::now()));
         Ok(())
+    }
+
+    fn set_everywhere(&self, path: &str) -> Result<(), String> {
+        let path_wide = encode_wide_z(&clean_win_path(path))?;
+        // SAFETY: The path is a NUL-terminated UTF-16 buffer valid for the call. No monitor stands
+        // for all of them.
+        self.call_with_reconnect(|desktop| unsafe {
+            desktop.SetWallpaper(PCWSTR::null(), PCWSTR(path_wide.as_ptr()))
+        })
+        .map_err(|e| format!("IDesktopWallpaper::SetWallpaper for the whole desktop failed: {e}"))
     }
 
     fn show_no_picture(&self) -> Result<(), String> {
