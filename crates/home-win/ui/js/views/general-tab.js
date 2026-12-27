@@ -312,6 +312,7 @@ export function renderGeneralTab({
                     h(
                       "ul",
                       { className: "confirm-list" },
+                      h("li", { text: "The Snowfall and Automatic switches" }),
                       h("li", {
                         text: "Snow density, wind, snowflake style, crystal size, and frame rate",
                       }),
