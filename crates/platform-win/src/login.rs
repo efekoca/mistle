@@ -126,6 +126,20 @@ pub fn command_line(exe: &str, args: &[&str]) -> String {
     cmd
 }
 
+/// The system starts a `Run` command of up to 260 characters.
+fn fits_run_key(command: &str) -> bool {
+    command.encode_utf16().count() <= 260
+}
+
+pub fn run_command(exe: &str) -> Result<String, String> {
+    let command = command_line(exe, &[]);
+    if fits_run_key(&command) {
+        Ok(command)
+    } else {
+        Err("The path to Mistle is too long for Launch at Login. Move Mistle to a shorter path and try again.".into())
+    }
+}
+
 /// Extracts `argv[0]` following `CommandLineToArgvW`'s program-name rules (no backslash escaping).
 pub fn extract_argv0(command: &str) -> Option<&str> {
     let s = command.trim_start_matches([' ', '\t']);
@@ -170,7 +184,8 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 /// Combines the `Run` value and optional `Explorer\StartupApproved\Run` bytes into an unpackaged
 /// `Login` status.
 pub fn registry_login(run_value: Option<&[u8]>, approved_value: Option<&[u8]>, exe: &str) -> Login {
-    if !run_value.is_some_and(|bytes| entry_matches_exe(&decode_reg_sz(bytes), exe)) {
+    let command = run_value.map(decode_reg_sz);
+    if !command.is_some_and(|c| fits_run_key(&c) && entry_matches_exe(&c, exe)) {
         return Login {
             enabled: false,
             requires_approval: false,
@@ -497,7 +512,7 @@ mod sys {
             }
             return check_reg("delete Run value", err);
         }
-        let bytes = encode_reg_sz(&command_line(&current_exe()?, &[]));
+        let bytes = encode_reg_sz(&run_command(&current_exe()?)?);
         let (ptr, len) = (Some(bytes.as_ptr().cast()), bytes.len() as u32);
         let err = unsafe { RegSetKeyValueW(HKCU, RUN_KEY, VALUE_NAME, REG_SZ.0, ptr, len) };
         check_reg("write Run value", err)
@@ -692,6 +707,17 @@ mod tests {
         let mut extra = encoded.clone();
         extra.extend_from_slice(&encode_reg_sz("trailing"));
         assert_eq!(decode_reg_sz(&extra), original);
+    }
+
+    #[test]
+    fn a_run_command_past_the_system_limit_is_refused_and_not_reported_as_on() {
+        // Quoted, the first path makes a command of 260 characters.
+        for (letters, fits) in [(251, true), (252, false)] {
+            let exe = format!(r"C:\{}.exe", "ü".repeat(letters));
+            assert_eq!(run_command(&exe).is_ok(), fits);
+            let stored = encode_reg_sz(&command_line(&exe, &[]));
+            assert_eq!(registry_login(Some(&stored), None, &exe).enabled, fits);
+        }
     }
 
     #[test]
