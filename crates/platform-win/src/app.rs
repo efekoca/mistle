@@ -1994,8 +1994,8 @@ impl LoginState {
         Ok(())
     }
 
-    fn begin(&mut self, saving: bool) -> Option<u64> {
-        if !saving {
+    fn begin(&mut self, saving: bool, change: Option<bool>) -> Option<u64> {
+        if !saving || change.is_none() && self.next_seq != self.applied_seq {
             return None;
         }
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
@@ -6507,13 +6507,15 @@ mod tests {
         );
 
         // Measurement mode skips launch-at-login requests entirely.
-        assert_eq!(state.begin(false), None);
+        assert_eq!(state.begin(false, None), None);
 
         let slot = LoginSlot::new();
         let mut posts = 0usize;
 
         // Startup query (`seq = 1`) reports disabled-but-available.
-        let seq1 = state.begin(true).unwrap();
+        let seq1 = state.begin(true, None).unwrap();
+        // A refresh while the first query is still waiting shares its reply.
+        assert_eq!(state.begin(true, None), None);
         assert_eq!(seq1, 1);
         let disabled = Login {
             enabled: false,
@@ -6540,8 +6542,8 @@ mod tests {
 
         // Two overlapping requests: newer (`seq3`) supersedes older (`seq2`) in the single slot,
         // and an even older stale completion is rejected without posting or mutating state.
-        let seq2 = state.begin(true).unwrap();
-        let seq3 = state.begin(true).unwrap();
+        let seq2 = state.begin(true, Some(false)).unwrap();
+        let seq3 = state.begin(true, Some(true)).unwrap();
         let enabled = Login {
             enabled: true,
             requires_approval: false,
@@ -6584,7 +6586,7 @@ mod tests {
         assert!(state.protocol_status().launch_at_login);
 
         // Error on current request logs a clear message and preserves the last known state.
-        let seq4 = state.begin(true).unwrap();
+        let seq4 = state.begin(true, Some(false)).unwrap();
         let err = state
             .finish(LoginOutcome {
                 seq: seq4,
@@ -6596,7 +6598,7 @@ mod tests {
         assert!(state.protocol_status().launch_at_login);
 
         // `DisabledByUser` surfaces `requires_approval: Some(true)`; policy-disabled maps to `None`.
-        let seq5 = state.begin(true).unwrap();
+        let seq5 = state.begin(true, Some(true)).unwrap();
         assert_eq!(
             state.finish(LoginOutcome {
                 seq: seq5,
@@ -6616,7 +6618,7 @@ mod tests {
                 launch_at_login_requires_approval: Some(true),
             }
         );
-        let seq6 = state.begin(true).unwrap();
+        let seq6 = state.begin(true, None).unwrap();
         assert_eq!(
             state.finish(LoginOutcome {
                 seq: seq6,
@@ -6635,7 +6637,7 @@ mod tests {
         );
 
         // Closing the slot on shutdown drops queued outcomes and rejects late WinRT deliveries.
-        let seq7 = state.begin(true).unwrap();
+        let seq7 = state.begin(true, None).unwrap();
         assert!(slot.deliver(
             LoginOutcome {
                 seq: seq7,

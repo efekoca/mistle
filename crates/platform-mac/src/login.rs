@@ -49,16 +49,26 @@ impl Login {
 struct Known {
     login: Option<Login>,
     changes: u32,
+    pending: bool,
 }
 
 impl Known {
+    fn question(&mut self) -> Option<u32> {
+        (!std::mem::replace(&mut self.pending, true)).then_some(self.changes)
+    }
+
     /// Ignores an answer to a question asked before the last change. True if it says something new.
     fn answer(&mut self, changes: u32, login: Login) -> bool {
-        changes == self.changes && self.login.replace(login) != Some(login)
+        if changes != self.changes {
+            return false;
+        }
+        self.pending = false;
+        self.login.replace(login) != Some(login)
     }
 
     fn change(&mut self) -> u32 {
-        self.changes += 1;
+        self.pending = true;
+        self.changes = self.changes.wrapping_add(1);
         self.changes
     }
 }
@@ -81,7 +91,9 @@ pub(crate) fn refresh() {
     if !available() {
         return;
     }
-    let changes = KNOWN.with_borrow(|known| known.changes);
+    let Some(changes) = KNOWN.with_borrow_mut(Known::question) else {
+        return;
+    };
     QUESTIONS.exec_async(move || {
         let login = Login::from_status(status(&service()));
         DispatchQueue::main().exec_async(move || {
@@ -157,6 +169,18 @@ mod tests {
         let approved = Login::from_status(ENABLED);
         assert!(approved.enabled && !approved.requires_approval);
         assert!(!needs_change(ENABLED, true));
+    }
+
+    #[test]
+    fn refresh_shares_an_outstanding_login_check() {
+        let mut known = Known::default();
+        let asked = known.question().unwrap();
+        assert_eq!(known.question(), None);
+        let change = known.change();
+        assert!(!known.answer(asked, Login::from_status(ENABLED)));
+        assert_eq!(known.question(), None);
+        assert!(known.answer(change, Login::from_status(NOT_REGISTERED)));
+        assert_eq!(known.question(), Some(change));
     }
 
     #[test]

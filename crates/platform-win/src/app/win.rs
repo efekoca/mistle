@@ -659,7 +659,7 @@ impl App {
     }
 
     fn request_login(&mut self, change: Option<bool>) {
-        let Some(seq) = self.login.begin(self.store.is_saving()) else {
+        let Some(seq) = self.login.begin(self.store.is_saving(), change) else {
             return;
         };
         let slot = Arc::clone(&self.login_slot);
