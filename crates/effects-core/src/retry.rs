@@ -65,6 +65,17 @@ impl RetryBackoff {
         }
     }
 
+    /// Forgets the failures once the attempt after the last one has held for `steady_ns`.
+    pub fn record_success(&mut self, now_ns: u64, steady_ns: u64) {
+        let since = |due| now_ns.saturating_sub(due);
+        if self
+            .next_retry_ns
+            .is_some_and(|due| since(due) >= steady_ns)
+        {
+            self.reset();
+        }
+    }
+
     /// Records a failed attempt at `now_ns`, schedules the next retry, and returns the delay (ns).
     pub fn record_failure(&mut self, now_ns: u64) -> u64 {
         let delay = self.delay_for(self.failures);
@@ -83,6 +94,22 @@ impl RetryBackoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_are_forgotten_only_after_a_steady_time() {
+        let mut backoff = RetryBackoff::new(1, 30);
+        backoff.record_success(100, 10);
+        assert_eq!(backoff, RetryBackoff::new(1, 30));
+        // Every new attempt works for a moment and then fails, so the wait still grows.
+        for (now, wait) in [(100, 1), (105, 2), (112, 4)] {
+            backoff.record_success(now, 10);
+            assert_eq!(backoff.record_failure(now), wait);
+        }
+        backoff.record_success(125, 10);
+        assert_eq!(backoff.failures(), 3);
+        backoff.record_success(126, 10);
+        assert_eq!(backoff.failures(), 0);
+    }
 
     #[test]
     fn waits_double_cap_reset_and_saturate() {

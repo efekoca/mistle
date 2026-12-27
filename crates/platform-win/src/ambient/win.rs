@@ -66,12 +66,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
 use super::{
-    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, Light,
-    MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow,
-    build_uniforms, classify_topology, disabled_by_env, due, flock_pixels, flock_surface,
-    has_eligible_target, motion_driver_preference, next_frame_wait_ms, plan_idle_wait_ms,
-    plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted, resolve_logical_rect,
-    surface_for_client_size, wait_ms,
+    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, GPU_STEADY_NS, IdleWait,
+    Light, MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot,
+    TopLevelWindow, build_uniforms, classify_topology, disabled_by_env, due, flock_pixels,
+    flock_surface, has_eligible_target, motion_driver_preference, next_frame_wait_ms,
+    plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted,
+    resolve_logical_rect, surface_for_client_size, wait_ms,
 };
 use crate::geometry::PixelRect;
 use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu};
@@ -1592,8 +1592,8 @@ impl HostState {
         if let Some(reason) = device_loss_reason {
             self.handle_device_loss(&reason);
         } else if presented {
-            // A device that was created can still fail with every surface.
-            self.gpu_retry.reset();
+            // A device that came up can still fail with every surface, or with the second frame.
+            self.gpu_retry.record_success(self.now_ns(), GPU_STEADY_NS);
         }
     }
 

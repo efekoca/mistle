@@ -34,6 +34,9 @@ pub const DISABLE_ENV_VAR: &str = "MISTLE_NO_DESKTOP_MOTION";
 /// Initial and maximum GPU recovery back-off intervals (ns) for the wallpaper-motion device.
 pub(crate) const GPU_RETRY_INITIAL_NS: u64 = 1_000_000_000;
 pub(crate) const GPU_RETRY_MAX_NS: u64 = 30_000_000_000;
+/// How long a new device has to draw before the failures of the one before it are forgotten.
+#[cfg(windows)]
+pub(crate) const GPU_STEADY_NS: u64 = 10_000_000_000;
 
 /// The driver for the light's next device after `failures` in a row. A graphics card whose device
 /// comes up and still never shows a picture must not keep the software driver from its turn.
