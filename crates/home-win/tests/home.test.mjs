@@ -219,6 +219,18 @@ test("one oversized grapheme stays in the cat name field", async () => {
   assert.equal(uiState.catNameDraft, input.value);
 });
 
+test("every time of day says that a slideshow comes back as a still picture", () => {
+  const note = "Turning it off brings a slideshow or Windows Spotlight back as a still picture.";
+  state({ wallpaper: false, wallpaper_available: true, wallpaper_blocker: null });
+  tick();
+  button("tab:wallpaper").listeners.click();
+  for (const time of ["day", "night", "auto"]) {
+    host({ type: "wallpaper_time", time });
+    tick();
+    assert(app.textContent.includes(note), time);
+  }
+});
+
 test("the purr setting carries the name of the cat", () => {
   const cat = { cat_enabled: true, cat_coat: "ginger", cat_purr: false };
   state({ ...cat, cat_name: "Kiri" });

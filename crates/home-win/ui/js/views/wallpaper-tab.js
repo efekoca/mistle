@@ -48,6 +48,9 @@ const PREVIEW_TIMES = [
   { id: "night", title: "Night" },
 ];
 
+const BACK_AS_STILL =
+  "Turning it off brings a slideshow or Windows Spotlight back as a still picture.";
+
 export function renderWallpaperTab({
   state,
   hostInfo,
@@ -79,14 +82,11 @@ export function renderWallpaperTab({
     wpNote = "You can still preview and save a scene without changing your desktop.";
   } else if (scenes.length > 0) {
     if (wallpaperTimeMode === "day") {
-      wpNote =
-        "Always Day is saved. Turn on Winter Wallpaper to keep the daytime scene on every display.";
+      wpNote = `Always Day is saved. Turn on Winter Wallpaper to keep the daytime scene on every display. ${BACK_AS_STILL}`;
     } else if (wallpaperTimeMode === "night") {
-      wpNote =
-        "Always Night is saved. Turn on Winter Wallpaper to keep the night scene on every display.";
+      wpNote = `Always Night is saved. Turn on Winter Wallpaper to keep the night scene on every display. ${BACK_AS_STILL}`;
     } else {
-      wpNote =
-        "Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display. Turning it off brings a slideshow or Windows Spotlight back as a still picture.";
+      wpNote = `Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display. ${BACK_AS_STILL}`;
     }
   } else if (state.wallpaper_available) {
     wpNote =
