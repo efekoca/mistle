@@ -1864,59 +1864,12 @@ impl RenderState {
                     .after(screen_index, &mon.snow, scene.piles(), now_secs);
             }
 
-            let gate_open =
-                frame_gate(mon.active, mon.leaving, &mon.active_gate) == GateDecision::Proceed;
-            let cat_enabled = self.config.cat_enabled;
-            let local_pointer = cursor_px.filter(|_| !pausing).and_then(|(cx, cy)| {
-                mon.monitor
-                    .frame
-                    .contains_point(cx, cy)
-                    .then(|| mon.monitor.pixel_point_to_local(cx, cy))
-            });
-            let (under, hover_layer) =
-                self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
-                    let cat_target = if cat_enabled && gate_open && !pausing {
-                        scene.cat_hit_target(&mon.snow, &mon.local.windows, &mon.visit, &mon.plow)
-                    } else {
-                        None
-                    };
-                    desk.set_cat(cat_target);
-                    desk.set_unseen(scene.unseen());
-                    let under = local_pointer.and_then(|at| {
-                        mon.snow.params().desktop_hover(
-                            desk,
-                            at,
-                            &mon.local.windows,
-                            mon.taskbar,
-                            layer,
-                        )
-                    });
-                    (under, layer)
-                });
-
-            if !gate_open {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
+                self.desktop
+                    .desk(&mon.key, desk_size, |desk, _, _, _| desk.set_cat(None));
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
-            }
-
-            let layer_changed = mon.last_layer != hover_layer;
-            mon.last_layer = hover_layer;
-            if (layer_changed && under.is_some())
-                || hover_due(mon.hover, under, pointer_now, self.desktop.hidden_at())
-            {
-                mon.hover = under.map(|area| (area, pointer_now));
-                emit_event(
-                    &self.event_tx,
-                    self.ui_window,
-                    self.msg_render_event,
-                    RenderEvent::Hover {
-                        active_gate: Arc::clone(&mon.active_gate),
-                        key: Arc::clone(&mon.key),
-                        monitor: mon.monitor,
-                        area: under.map(|area| (area, hover_layer)),
-                    },
-                );
             }
 
             if let Err(loss) = self.surface_check.before_present(gpu, frame.back_buffer()) {
@@ -1936,6 +1889,57 @@ impl RenderState {
 
             match frame.present() {
                 Ok(status @ (PresentStatus::Presented | PresentStatus::Occluded)) => {
+                    // Only what has reached the screen can be clicked.
+                    if status == PresentStatus::Presented {
+                        let cat_enabled = self.config.cat_enabled;
+                        let local_pointer = cursor_px.filter(|_| !pausing).and_then(|(cx, cy)| {
+                            mon.monitor
+                                .frame
+                                .contains_point(cx, cy)
+                                .then(|| mon.monitor.pixel_point_to_local(cx, cy))
+                        });
+                        let (under, layer) =
+                            self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
+                                let cat_target = (cat_enabled && !pausing).then(|| {
+                                    scene.cat_hit_target(
+                                        &mon.snow,
+                                        &mon.local.windows,
+                                        &mon.visit,
+                                        &mon.plow,
+                                    )
+                                });
+                                desk.set_cat(cat_target.flatten());
+                                desk.set_unseen(scene.unseen());
+                                let under = local_pointer.and_then(|at| {
+                                    mon.snow.params().desktop_hover(
+                                        desk,
+                                        at,
+                                        &mon.local.windows,
+                                        mon.taskbar,
+                                        layer,
+                                    )
+                                });
+                                (under, layer)
+                            });
+                        let layer_changed = mon.last_layer != layer;
+                        mon.last_layer = layer;
+                        if (layer_changed && under.is_some())
+                            || hover_due(mon.hover, under, pointer_now, self.desktop.hidden_at())
+                        {
+                            mon.hover = under.map(|area| (area, pointer_now));
+                            emit_event(
+                                &self.event_tx,
+                                self.ui_window,
+                                self.msg_render_event,
+                                RenderEvent::Hover {
+                                    active_gate: Arc::clone(&mon.active_gate),
+                                    key: Arc::clone(&mon.key),
+                                    monitor: mon.monitor,
+                                    area: under.map(|area| (area, layer)),
+                                },
+                            );
+                        }
+                    }
                     if cat_owner == Some(screen_index) {
                         if status == PresentStatus::Presented
                             && mon.active_gate.load(Acquire)

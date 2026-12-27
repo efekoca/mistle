@@ -1272,7 +1272,7 @@ impl Scene {
         };
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        pass.draw(&self.shared, frame.layers(after_cat));
+        self.unseen.cozy_box |= !pass.draw(&self.shared, frame.layers(after_cat));
     }
 
     fn draw_tree(&mut self, frame: tree::Frame) {
@@ -1284,7 +1284,7 @@ impl Scene {
         };
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        pass.draw(&self.shared, frame);
+        self.unseen.tree = !pass.draw(&self.shared, frame);
     }
 
     fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {

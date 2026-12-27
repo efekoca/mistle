@@ -542,10 +542,11 @@ mod sys {
             true
         }
 
-        pub(crate) fn draw(&self, shared: &Shared, sprites: &[Sprite]) {
+        /// False when the sprites could not reach the GPU.
+        pub(crate) fn draw(&self, shared: &Shared, sprites: &[Sprite]) -> bool {
             let mut padded = [Sprite::default(); CAPACITY];
             padded[..sprites.len()].copy_from_slice(sprites);
-            self.batch(shared, &self.atlas, &padded, sprites.len());
+            self.batch(shared, &self.atlas, &padded, sprites.len())
         }
     }
 
@@ -582,21 +583,23 @@ mod sys {
             self.sprites.slot_counts()
         }
 
-        pub(crate) fn draw(&mut self, shared: &Shared, frame: Frame) {
+        /// False when the tree itself could not be drawn.
+        pub(crate) fn draw(&mut self, shared: &Shared, frame: Frame) -> bool {
             let gifts = frame.layout.build_gifts();
             let (batch, _) = self.cache.prepare(frame);
             let pass = &self.sprites;
             if gifts.count == 0 {
-                pass.batch(shared, &pass.atlas, &batch.sprites, batch.count);
-                return;
+                return pass.batch(shared, &pass.atlas, &batch.sprites, batch.count);
             }
             // The gifts go between the base and the decorations.
-            if pass.batch(shared, &pass.atlas, &batch.sprites, 1)
+            let drawn = pass.batch(shared, &pass.atlas, &batch.sprites, 1);
+            if drawn
                 && pass.batch(shared, &self.gifts, &gifts.sprites, gifts.count)
                 && batch.count > 1
             {
                 pass.draw(shared, &batch.sprites[1..batch.count]);
             }
+            drawn
         }
     }
 
