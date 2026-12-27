@@ -16,7 +16,7 @@ struct CatControls {
         purrTitle = "\(state.catName ?? "The Cat")’s Purr"
         purrNote = "A quiet purr when \(state.catName ?? "the cat") is petted or falls asleep. Mistle makes no other sound."
         boxNote = "A gift box with a soft blanket. \(name) naps in it now and then. Drag it to where you want it."
-        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window."
+        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry your cat onto a window."
     }
 }
 

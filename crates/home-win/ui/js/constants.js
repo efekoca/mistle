@@ -480,7 +480,7 @@ export function computeCatControls(state) {
     name: state.cat_name,
     placeholder: state.cat_default_name,
     limit: state.cat_name_limit,
-    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window.`,
+    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.`,
   };
 }
 
