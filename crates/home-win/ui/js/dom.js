@@ -940,6 +940,10 @@ export function openDialog({
 
   handle.onKeyDown = (e) => {
     if (activeDialog !== handle) return;
+    if (e.repeat && (e.key === "Escape" || e.key === "Enter")) {
+      e.preventDefault();
+      return;
+    }
     if (onKeyDownExtra && onKeyDownExtra(e) === true) return;
     if (e.key === "Escape") {
       if (canClose()) {

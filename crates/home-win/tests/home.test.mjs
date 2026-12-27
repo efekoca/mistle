@@ -91,6 +91,24 @@ test("a second wallpaper restore gets its own identical acknowledgement", (t) =>
   }
 });
 
+test("holding a dialog key cannot confirm a second step", async () => {
+  const { openDialog } = await import("../ui/js/dom.js");
+  const keys = [];
+  const dialog = openDialog({
+    ariaLabel: "Editor", renderContent() {},
+    onKeyDownExtra(e) { keys.push(e.key); return true; },
+  });
+  const blocked = [];
+  for (const key of ["Escape", "Enter", "ArrowRight"]) {
+    for (const repeat of [false, true]) {
+      dialog.onKeyDown({ key, repeat, preventDefault() { blocked.push(key); } });
+    }
+  }
+  dialog.close();
+  assert.deepEqual(keys, ["Escape", "Enter", "ArrowRight", "ArrowRight"]);
+  assert.deepEqual(blocked, ["Escape", "Enter"]);
+});
+
 test("changing postcard aspect while a clip frame is queued keeps the preview moving", async () => {
   const { PostcardController } = await import("../ui/js/views/objects-tab.js");
   const drawn = [];
