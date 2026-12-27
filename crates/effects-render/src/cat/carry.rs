@@ -237,8 +237,15 @@ impl Cat {
             corners.iter().any(|v| f64::from(v.world[i]) <= p + lift)
                 && corners.iter().any(|v| f64::from(v.world[i]) >= p)
         };
-        // Include the highest floor pile before the first readback arrives.
-        spans(0, 0.) && spans(1, 22.)
+        // A shattered snowman can lift either end of a leap above the ambient pile.
+        let u = &drawing.uniforms;
+        let heaps = snow.params().heap.as_flattened();
+        let heap = |slot: u32| heaps.get(slot as usize).copied().unwrap_or(0.);
+        spans(0, 0.)
+            && spans(
+                1,
+                f64::from(crate::max_height(0) + heap(u.slot).max(heap(u.from_slot))),
+            )
     }
 
     pub fn hit_target(
