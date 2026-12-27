@@ -1,6 +1,9 @@
 //! A click-through panel per screen whose layer shows one of a few IOSurfaces we render into.
 
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -91,6 +94,8 @@ pub(crate) struct Target {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     size: CGSize,
     surfaces: Lazy<Vec<Surface>>,
+    /// Whether it has them, for the main thread.
+    pub ready: Arc<AtomicBool>,
     front: Cell<usize>,
     #[cfg(test)]
     pub acquisitions: Cell<usize>,
@@ -107,6 +112,7 @@ impl Target {
             device: device.retain(),
             size,
             surfaces: Lazy::default(),
+            ready: Arc::default(),
             front: Cell::new(0),
             #[cfg(test)]
             acquisitions: Cell::default(),
@@ -118,9 +124,11 @@ impl Target {
     }
 
     fn surfaces(&self) -> &[Surface] {
-        self.surfaces
-            .get_or(|| Self::allocate(&self.device, self.size))
-            .map_or(&[], Vec::as_slice)
+        let surfaces = self
+            .surfaces
+            .get_or(|| Self::allocate(&self.device, self.size));
+        self.ready.store(surfaces.is_some(), Relaxed);
+        surfaces.map_or(&[], Vec::as_slice)
     }
 
     fn allocate(device: &ProtocolObject<dyn MTLDevice>, size: CGSize) -> Option<Vec<Surface>> {
@@ -148,7 +156,7 @@ impl Target {
     }
 
     pub fn available(&self) -> bool {
-        self.surfaces.get().is_some()
+        self.ready.load(Relaxed)
     }
 
     #[cfg(test)]

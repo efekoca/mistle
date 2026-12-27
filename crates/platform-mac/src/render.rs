@@ -200,6 +200,7 @@ impl Ticker {
             return;
         }
         let (screen, frame) = (s.screen.get(), s.frame.get());
+        let was_ready = s.target.available();
         let drawn = s.target.present_if(|texture| {
             let mut local = s.local.borrow_mut();
             let (cat_enabled, coat) = crate::control::cat_settings();
@@ -374,6 +375,9 @@ impl Ticker {
             }
             active()
         });
+        if s.target.available() && !was_ready {
+            DispatchQueue::main().exec_async(crate::control::event_changed);
+        }
         if !drawn {
             if s.paused.load(Relaxed) {
                 COUNTERS.paused_ticks.fetch_add(1, Relaxed);

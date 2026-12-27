@@ -520,6 +520,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Ove
         let gate = Arc::new(AtomicBool::new(true));
         let pausing = Arc::new(AtomicBool::new(true));
         let enabled = Arc::new(AtomicBool::new(true));
+        let ready = target.ready.clone();
         let dock = Arc::new(Mutex::new(None));
         docks.push(Slot::New(dock.clone()));
         let ticker = render::Ticker::new(render::ScreenRender {
@@ -560,6 +561,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Ove
                 paused: gate,
                 pausing,
                 enabled,
+                ready,
             },
         )));
         links.push(Slot::New((link, ticker)));
