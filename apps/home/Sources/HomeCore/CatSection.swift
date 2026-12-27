@@ -85,6 +85,7 @@ struct CatNameEdit {
 
     private var trimmed: String { (draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var count: Int { trimmed.count }
+    var fitsMessage: Bool { trimmed.utf8.count <= 4096 }
     var singleLine: Bool {
         !(draft ?? "").unicodeScalars.contains { scalar in
             switch scalar.properties.generalCategory {
@@ -97,7 +98,7 @@ struct CatNameEdit {
     /// Keeps the draft until the agent has the name. The old one, shown meanwhile in a field being
     /// edited, comes back as if it had been typed.
     mutating func commit(name: String, placeholder: String, limit: Int) -> Command? {
-        guard draft != nil, singleLine, count <= limit else { return nil }
+        guard draft != nil, singleLine, fitsMessage, count <= limit else { return nil }
         settle(name: name, placeholder: placeholder)
         return draft == nil ? nil : .setCatName(trimmed)
     }
@@ -126,7 +127,7 @@ private struct CatNameField: View {
     var body: some View {
         let saved = name == placeholder ? "" : name
         let count = edit.draft == nil ? saved.count : edit.count
-        let invalid = !edit.singleLine || count > limit
+        let invalid = !edit.singleLine || !edit.fitsMessage || count > limit
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("Name").accessibilityHidden(true)

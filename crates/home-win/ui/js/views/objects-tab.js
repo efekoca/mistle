@@ -1854,7 +1854,8 @@ function renderCatName(cat, uiState, send) {
     counter.textContent = count ? `${count}/${cat.limit}` : "";
     const message = /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.value)
       ? "Use a single line without control characters."
-      : count > cat.limit ? `Use up to ${cat.limit} characters.` : "";
+      : count > cat.limit || new TextEncoder().encode(value).length > 4096
+        ? `Use up to ${cat.limit} characters.` : "";
     error.hidden = !message;
     error.textContent = message;
     input.setAttribute("aria-invalid", String(Boolean(message)));

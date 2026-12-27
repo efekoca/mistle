@@ -798,7 +798,8 @@ final class SettingsTabsTests: XCTestCase {
         edit.settle(name: full, placeholder: "Kit")
         XCTAssertNil(edit.draft)
         XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
-        for text in [full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
+        let oversized = "a" + String(repeating: "\u{301}", count: 2048)
+        for text in [oversized, full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
             edit.draft = text
             XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
         }

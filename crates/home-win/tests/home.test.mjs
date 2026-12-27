@@ -15,7 +15,10 @@ class FakeNode {
   get firstChild() { return this.children[0]; }
   appendChild(child) { this.children.push(child); }
   removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
-  setAttribute(key, value) { this.attributes[key] = value; }
+  setAttribute(key, value) {
+    this.attributes[key] = value;
+    if (key === "value") this.value = value;
+  }
   removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
   querySelector() {}
@@ -105,6 +108,24 @@ test("changing postcard aspect while a clip frame is queued keeps the preview mo
   postcard.stopAnimation();
   assert.deepEqual(drawn, ["portrait", "portrait"]);
   assert.equal(frames.size, 0);
+});
+
+test("one oversized grapheme stays in the cat name field", async () => {
+  const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const commands = [];
+  const uiState = {};
+  const nodes = renderObjectsTab({
+    state: { cat_enabled: true, cat_name: "Kiri", cat_default_name: "Kiri", cat_name_limit: 24, cat_coat: "ginger" },
+    uiState, visible: false,
+    postcard: new PostcardController(() => {}),
+    send: (command) => commands.push(command),
+  });
+  const input = nodes.map((node) => button("cat-name", node)).find(Boolean);
+  input.value = "a" + "\u0301".repeat(2048);
+  input.listeners.input();
+  input.listeners.keydown({ key: "Enter", preventDefault() {} });
+  assert.equal(commands.length, 0);
+  assert.equal(uiState.catNameDraft, input.value);
 });
 
 test("pasting a recipe with many separators still sends a single short command", async () => {
