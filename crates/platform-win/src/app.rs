@@ -1107,18 +1107,12 @@ fn wallpaper_open_delay_ms(opening: &mut RetryBackoff) -> Option<u32> {
     (opening.failures() < WALLPAPER_OPEN_TRIES).then(|| clamp_timer_ms(delay.into()))
 }
 
-/// `wanted` while ours is on, or a picture is still to come back. Where Windows did not say what it
-/// shows, `read` is false and the light has to ask again.
-fn resolve_wallpaper_timer(
-    result: &Result<Option<u32>, String>,
-    wanted: bool,
-    read: bool,
-) -> Option<u32> {
-    let retry = wanted && (result.is_err() || !read);
-    let due = result.as_ref().ok().copied().flatten();
-    due.into_iter()
-        .chain(retry.then_some(WALLPAPER_RETRY_MS))
-        .min()
+/// `wanted` while ours is on, or a picture is still to come back.
+fn resolve_wallpaper_timer(result: &Result<Option<u32>, String>, wanted: bool) -> Option<u32> {
+    match result {
+        Ok(due) => *due,
+        Err(_) => wanted.then_some(WALLPAPER_RETRY_MS),
+    }
 }
 
 fn recipe_scene_command(settings: &Settings, code: &str) -> Result<Option<Command>, String> {
@@ -7076,19 +7070,15 @@ mod tests {
     fn a_wallpaper_that_did_not_work_out_is_tried_again_while_it_matters() {
         let failed = || Err("COM transient error".into());
         let retry = Some(WALLPAPER_RETRY_MS);
-        for (result, wanted, read, next) in [
-            (Ok(Some(12_345)), true, true, Some(12_345)),
-            (Ok(Some(12_345)), false, true, Some(12_345)),
-            (Ok(None), true, true, None),
-            (Ok(None), false, true, None),
-            (failed(), true, true, retry),
-            (failed(), false, true, None),
-            // Windows did not say what it shows.
-            (Ok(None), true, false, retry),
-            (Ok(Some(12_345)), true, false, Some(12_345)),
-            (Ok(Some(WALLPAPER_RETRY_MS + 1)), true, false, retry),
+        for (result, wanted, next) in [
+            (Ok(Some(12_345)), true, Some(12_345)),
+            (Ok(Some(12_345)), false, Some(12_345)),
+            (Ok(None), true, None),
+            (Ok(None), false, None),
+            (failed(), true, retry),
+            (failed(), false, None),
         ] {
-            assert_eq!(resolve_wallpaper_timer(&result, wanted, read), next);
+            assert_eq!(resolve_wallpaper_timer(&result, wanted), next);
         }
 
         let mut opening = WALLPAPER_OPENING;
@@ -8048,7 +8038,7 @@ mod tests {
             |_| Err("disk busy".into()),
         );
         assert_eq!(
-            resolve_wallpaper_timer(&first, true, true),
+            resolve_wallpaper_timer(&first, true),
             Some(WALLPAPER_RETRY_MS)
         );
         let retry = advance_wallpaper_with(

@@ -114,6 +114,7 @@ const TIMER_HESPER_POLL: usize = 6;
 const TIMER_MOTION_COVER_PAUSE: usize = 7;
 const TIMER_HIDE_FOLLOW: usize = 8;
 const TIMER_HOME: usize = 9;
+const TIMER_WALLPAPER_CHECK: usize = 10;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 /// The taskbar is back in its place well before this after it was told to stay.
@@ -692,13 +693,13 @@ impl App {
         }
     }
 
-    fn finish_wallpaper_timer(&self, result: Result<Option<u32>, String>, what: &str, read: bool) {
+    fn finish_wallpaper_timer(&self, result: Result<Option<u32>, String>, what: &str) {
         if let Err(err) = &result {
             eprintln!("{what}: {err}");
         }
         let settings = &self.store.settings;
         let wanted = settings.wallpaper || !settings.wallpaper_before.0.is_empty();
-        let ms = resolve_wallpaper_timer(&result, wanted, read);
+        let ms = resolve_wallpaper_timer(&result, wanted);
         self.set_timer(TIMER_WALLPAPER_CHANGE, ms);
     }
 
@@ -1300,6 +1301,7 @@ impl App {
             TIMER_FULLSCREEN_POLL,
             TIMER_BREAK_EXPIRY,
             TIMER_WALLPAPER_CHANGE,
+            TIMER_WALLPAPER_CHECK,
             TIMER_HESPER_POLL,
             TIMER_MOTION_COVER_PAUSE,
             TIMER_HIDE_FOLLOW,
@@ -1650,11 +1652,12 @@ fn return_wallpaper(
         app.wallpaper = Some(manager);
         app.wallpaper_in_flight = false;
         app.apply_wallpaper_ownership(&updates);
-        match timer_result {
-            Some((result, what)) => app.finish_wallpaper_timer(result, what, read),
-            None if !read => app.set_timer(TIMER_WALLPAPER_CHANGE, Some(WALLPAPER_RETRY_MS)),
-            None => {}
+        if let Some((result, what)) = timer_result {
+            app.finish_wallpaper_timer(result, what);
         }
+        // Where Windows did not say what it shows, the light asks again. The next picture is not to
+        // wait for that.
+        app.set_timer(TIMER_WALLPAPER_CHECK, (!read).then_some(WALLPAPER_RETRY_MS));
         if let Some((server, client, command)) = ack {
             app.acknowledge(server, client, command);
         }
@@ -2987,6 +2990,7 @@ unsafe extern "system" fn control_wnd_proc(
                 }
             }
             TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
+            TIMER_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
             TIMER_HOME => {
                 let _ = try_with_app(App::listen_for_home);
