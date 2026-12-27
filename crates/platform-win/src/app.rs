@@ -1384,7 +1384,7 @@ struct Preview {
     recipe: Option<ipc::RecipeTrial>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum PreviewWind {
     Keep,
     Rest,
@@ -1618,7 +1618,8 @@ impl SettingsStore {
             },
             _ => command,
         };
-        self.settings.apply_at(command, now)?;
+        let resting_trial = self.preview_wind() == PreviewWind::Rest;
+        self.settings.apply_shown(command, now, resting_trial)?;
         self.automatic = Automatic::follow(
             self.automatic,
             self.settings.automatic_weather,
@@ -1650,7 +1651,7 @@ impl SettingsStore {
         }
         if command_persists(command) {
             self.save(|saved| {
-                let _ = saved.apply_at(command, now);
+                let _ = saved.apply_shown(command, now, resting_trial);
             })?;
         }
         Ok(())
@@ -2623,6 +2624,25 @@ mod tests {
         let state = state_inputs(&store).build();
         assert!(!state.previewing && state.recipe_trial.is_none());
         assert_eq!(state.wind_resting, Some(false));
+    }
+
+    #[test]
+    fn keeping_a_resting_recipe_holds_the_breeze_on_screen() {
+        let mut store = SettingsStore::open(Settings::default(), None);
+        store.path = Some("settings.json".into());
+        store.settings.set_wind(3);
+        let now = Clock::new(UNIX_EPOCH, None);
+        let trial = Command::PreviewRecipe {
+            code: Recipe::of(&Settings::default()).code(),
+        };
+        store.apply_command(&trial, now, Some(1)).unwrap();
+        assert!(store.wind_resting());
+        let shown = store.shown_wind();
+        store.path = None;
+        let hold = Command::HoldWind { share: Some(0.4) };
+        store.apply_command(&hold, now, Some(1)).unwrap();
+        assert_eq!(store.settings.wind(), shown);
+        assert_eq!(store.settings.held_share(), Some(0.4));
     }
 
     #[test]

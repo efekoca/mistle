@@ -385,7 +385,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   // Wind 4-segment radio group + Keep Steady / Let It Rest
   const windHeaderRight = [];
   const resting = automatic ? null : state.wind_resting;
-  if (resting === true && !state.previewing) {
+  if (resting === true) {
     windHeaderRight.push(
       createButton("Keep Steady", {
         compact: true,

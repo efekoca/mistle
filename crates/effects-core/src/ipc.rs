@@ -9,8 +9,8 @@ use crate::effects_break::{Clock, EffectsBreak};
 use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
-    CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
-    SnowmanStyle, WINDS,
+    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer,
+    Settings, SnowmanStyle, WINDS,
 };
 
 /// Raised whenever a change would break the other side.
@@ -510,6 +510,21 @@ impl Settings {
     /// Applies a command to the saved settings; a preview changes nothing here.
     pub fn apply(&mut self, command: &Command) -> Result<(), String> {
         self.apply_at(command, Clock::new(std::time::SystemTime::now(), None))
+    }
+
+    /// `apply_at` while a recipe on trial may show its own resting breeze. Holding that one keeps
+    /// Breeze, whatever was chosen before.
+    pub fn apply_shown(
+        &mut self,
+        command: &Command,
+        now: Clock,
+        resting_trial: bool,
+    ) -> Result<(), String> {
+        self.apply_at(command, now)?;
+        if resting_trial && matches!(command, Command::HoldWind { .. }) {
+            self.wind = Some(WINDS[DEFAULT_WIND].0.into());
+        }
+        Ok(())
     }
 
     pub fn apply_at(&mut self, command: &Command, now: Clock) -> Result<(), String> {
