@@ -950,8 +950,15 @@ impl<B: Backend> Manager<B> {
         let m = self.query_matches(monitors)?;
         let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, None)?;
 
+        // Advance the healthy displays, but retry any known picture we could not read.
+        let mut failure = m
+            .pairs
+            .iter()
+            .any(|&(ti, di)| {
+                m.desktop[di].wallpaper.is_none() && previous.get(&monitors[ti].key).is_some()
+            })
+            .then(|| "Could not read a scheduled wallpaper.".to_owned());
         let mut changed = false;
-        let mut failure = None;
         for w in &writes {
             match self.backend.set_wallpaper(&w.monitor_id, &w.target) {
                 Ok(()) => changed = true,
@@ -1453,11 +1460,21 @@ mod tests {
         let mut prev = Settings::try_load(&path).unwrap().wallpaper_before;
         assert_eq!(prev.1, Some(3));
 
-        // 2. Scheduled tick at 12:00 switches both monitors to day frames.
+        // 2. A missing reading at noon must not leave the wide display at dawn until 17:30.
+        let wide = mgr.backend().desktop.borrow_mut()[1].wallpaper.take();
+        let tick = mgr.advance_due("aurora-fjord", &targets, hm(12, 0), &prev);
+        assert!(
+            mgr.backend()
+                .wp("mon-main")
+                .unwrap()
+                .ends_with("3840x2160-1.jpg")
+        );
+        assert!(tick.is_err(), "{tick:?}");
+        mgr.backend().desktop.borrow_mut()[1].wallpaper = wide;
         let next = mgr
-            .advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
+            .advance_due("aurora-fjord", &targets, hm(12, 1), &prev)
             .unwrap();
-        assert_eq!(next, due(17, 30, 5 * 3600 + 30 * 60));
+        assert_eq!(next, due(17, 30, 5 * 3600 + 29 * 60));
         assert!(
             mgr.backend()
                 .wp("mon-main")
