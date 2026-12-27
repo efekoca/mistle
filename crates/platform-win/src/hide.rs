@@ -22,9 +22,11 @@ struct Touched {
 impl Touched {
     fn save(self, marker: &Path) -> io::Result<()> {
         let Self { taskbar, icons } = self;
-        fs::write(
+        effects_core::replace_file(
             marker,
-            json!({ "taskbar": taskbar, "icons": icons }).to_string(),
+            json!({ "taskbar": taskbar, "icons": icons })
+                .to_string()
+                .as_bytes(),
         )
     }
 
@@ -57,6 +59,10 @@ mod tests {
             touched.save(&marker).unwrap();
             assert_eq!(Touched::load(&marker), Some(touched));
         }
+        // A failed second Hide must leave the previous repair instructions intact.
+        fs::create_dir(marker.with_extension("partial")).unwrap();
+        assert!(Touched::default().save(&marker).is_err());
+        assert!(Touched::load(&marker).unwrap().icons);
         fs::write(&marker, "{").unwrap();
         assert_eq!(Touched::load(&marker), None);
         fs::remove_dir_all(&dir).unwrap();

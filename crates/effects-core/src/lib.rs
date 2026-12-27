@@ -24,6 +24,8 @@ pub mod visitor;
 pub mod wallpaper;
 pub mod weather;
 
+pub use persistence::replace as replace_file;
+
 /// A rectangle in points, origin top-left, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
