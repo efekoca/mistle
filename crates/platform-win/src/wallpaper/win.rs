@@ -2,22 +2,28 @@
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use effects_core::wallpaper::schedule::TimeOfDay;
 use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use super::{Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, clean_win_path};
+use super::{
+    Backend, DWPOS_FILL_VAL, DesktopMonitor, Library, Manager, can_show, clean_win_path,
+    forget_unnamed, themes_folder,
+};
 use crate::geometry::PixelRect;
 
 const _: () = assert!(DWPOS_FILL.0 as u32 == DWPOS_FILL_VAL);
@@ -88,13 +94,26 @@ fn encode_wide_z(text: &str) -> Result<Vec<u16>, String> {
     Ok(text.encode_utf16().chain([0]).collect())
 }
 
-/// Windows takes about half a second to put a picture up. A solid colour asked for sooner loses.
+/// Whether `path` lies on a drive of this PC that is there. It never waits for a network.
+fn is_on_local_drive(path: &str) -> bool {
+    let path = clean_win_path(path);
+    let [drive, b':', b'\\', ..] = path.as_bytes() else {
+        return false;
+    };
+    let root = [(*drive).into(), b':'.into(), b'\\'.into(), 0u16];
+    // SAFETY: `root` is a NUL-terminated UTF-16 buffer.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE) && Path::new(&path[..3]).is_dir()
+}
+
+/// Windows takes about half a second to put a picture up, and a third to take it down.
 const SETTLE: Duration = Duration::from_secs(1);
 
 pub struct DesktopWallpaperBackend {
     // Field order matters: `desktop` must drop before `_com` calls `CoUninitialize`.
     desktop: RefCell<IDesktopWallpaper>,
-    last_change: Cell<Option<Instant>>,
+    themes: Option<PathBuf>,
+    last_picture: Cell<Option<Instant>>,
     _com: ComApartment,
 }
 
@@ -110,7 +129,8 @@ impl DesktopWallpaperBackend {
         let desktop = Self::create_proxy()?;
         Ok(Self {
             desktop: RefCell::new(desktop),
-            last_change: Cell::new(None),
+            themes: themes_folder(),
+            last_picture: Cell::new(None),
             _com: com,
         })
     }
@@ -134,6 +154,13 @@ impl DesktopWallpaperBackend {
             },
             other => other,
         }
+    }
+
+    fn shows_pictures(&self) -> Result<bool, String> {
+        // SAFETY: `desktop` is valid on the owning STA thread.
+        self.call_with_reconnect(|desktop| unsafe { desktop.GetStatus() })
+            .map(|status| status.0 != 0)
+            .map_err(|e| format!("IDesktopWallpaper::GetStatus failed: {e}"))
     }
 }
 
@@ -170,7 +197,7 @@ impl Backend for DesktopWallpaperBackend {
                 .map(|r| PixelRect::new(r.left, r.top, r.right, r.bottom))
                 .filter(|r| !r.is_empty());
 
-            // SAFETY: `id_pcwstr` is NUL-terminated UTF-16; `S_FALSE` with `""` means solid colour.
+            // SAFETY: `id_pcwstr` is NUL-terminated UTF-16.
             let wallpaper = match unsafe { desktop.GetWallpaper(id_pcwstr) } {
                 Ok(ptr) => take_pwstr(ptr),
                 Err(e) => {
@@ -186,6 +213,10 @@ impl Backend for DesktopWallpaperBackend {
                 wallpaper,
             });
         }
+        forget_unnamed(&mut out, || {
+            let shown = self.shows_pictures();
+            shown.inspect_err(|err| eprintln!("{err}")).unwrap_or(true)
+        });
         Ok(out)
     }
 
@@ -197,22 +228,34 @@ impl Backend for DesktopWallpaperBackend {
         };
         let id_wide = encode_wide_z(monitor_id)?;
         let path_wide = encode_wide_z(&cleaned)?;
-        self.last_change.set(Some(Instant::now()));
         // SAFETY: Both pointers are NUL-terminated UTF-16 buffers valid for the call.
         self.call_with_reconnect(|desktop| unsafe {
             desktop.SetWallpaper(PCWSTR(id_wide.as_ptr()), PCWSTR(path_wide.as_ptr()))
         })
-        .map_err(|e| format!("IDesktopWallpaper::SetWallpaper failed: {e}"))
+        .map_err(|e| format!("IDesktopWallpaper::SetWallpaper failed: {e}"))?;
+        self.last_picture.set(Some(Instant::now()));
+        Ok(())
     }
 
     fn show_no_picture(&self) -> Result<(), String> {
-        let last = self.last_change.get().map(|at| at.elapsed());
-        if let Some(rest) = last.and_then(|since| SETTLE.checked_sub(since)) {
-            thread::sleep(rest);
-        }
         // SAFETY: `desktop` is valid on the owning STA thread.
         self.call_with_reconnect(|desktop| unsafe { desktop.Enable(false) })
-            .map_err(|e| format!("IDesktopWallpaper::Enable failed: {e}"))
+            .map_err(|e| format!("IDesktopWallpaper::Enable failed: {e}"))?;
+        let asked = Instant::now();
+        // Until then Windows goes on naming the pictures.
+        while self.shows_pictures()? {
+            if asked.elapsed() >= SETTLE {
+                return Err("Windows kept its pictures.".into());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    fn settling(&self) -> Option<Duration> {
+        SETTLE
+            .checked_sub(self.last_picture.get()?.elapsed())
+            .filter(|rest| !rest.is_zero())
     }
 
     fn position(&self) -> Result<u32, String> {
@@ -231,6 +274,14 @@ impl Backend for DesktopWallpaperBackend {
             desktop.SetPosition(DESKTOP_WALLPAPER_POSITION(raw))
         })
         .map_err(|e| format!("IDesktopWallpaper::SetPosition({position}) failed: {e}"))
+    }
+
+    fn can_show(&self, path: &str) -> bool {
+        can_show(path, self.themes.as_deref())
+    }
+
+    fn is_lost(&self, path: &str) -> bool {
+        is_on_local_drive(path) && !self.can_show(path)
     }
 }
 

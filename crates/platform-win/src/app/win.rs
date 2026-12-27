@@ -58,17 +58,17 @@ use super::{
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
-    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, advance_wallpaper_with, align_wallpaper_ownership,
-    apply_wallpaper_command_with, build_motion_state, build_panel_model, clamp_timer_ms,
-    classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors, effective_taskbars,
-    evaluate_pause, fading, format_power_setup, format_screen_setup, format_snow_setup,
-    is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop,
-    pair_wallpaper_ownership, plan_break_timer, plan_console_attach, plan_layout_change,
-    plan_monitor_specs, recipe_scene_command, recovery_delay_ms, recovery_pause_decision,
-    refusal_notice, resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
-    restore_wallpaper_on_exit_with, sync_tracking_counters, sync_wallpaper_with,
-    system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync, taskbar_wait,
-    unix_ms_to_filetime_ticks, update_resolved_monitors, wallpaper_open_delay_ms,
+    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, advance_wallpaper_with, after_wallpaper_sync,
+    align_wallpaper_ownership, apply_wallpaper_command_with, build_motion_state, build_panel_model,
+    clamp_timer_ms, classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors,
+    effective_taskbars, evaluate_pause, fading, format_power_setup, format_screen_setup,
+    format_snow_setup, is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership,
+    on_desktop, pair_wallpaper_ownership, plan_break_timer, plan_console_attach,
+    plan_layout_change, plan_monitor_specs, recipe_scene_command, recovery_delay_ms,
+    recovery_pause_decision, refusal_notice, resolve_home_exe_current, resolve_tray_make_screen,
+    resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
+    sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
+    taskbar_wait, unix_ms_to_filetime_ticks, update_resolved_monitors, wallpaper_open_delay_ms,
     window_corner_radius,
 };
 use crate::ambient;
@@ -1526,7 +1526,7 @@ fn open_wallpaper() -> bool {
     let _ = try_with_app(|app| {
         app.wallpaper_in_flight = false;
         let next = if let Some(mut manager) = manager {
-            manager.retry_sync = true;
+            manager.retry = Some(wallpaper::RETRY);
             app.wallpaper_scenes = manager.library().scenes().to_vec();
             app.wallpaper_library = Some(manager.library().clone());
             app.wallpaper = Some(manager);
@@ -1761,7 +1761,7 @@ fn apply_wallpaper_command_external(
         }
         Err(err) => {
             // What the failed change left behind is still to be put right.
-            let retry = (job.manager.retry_sync).then_some((Ok(Some(WALLPAPER_RETRY_MS)), ""));
+            let retry = after_wallpaper_sync(None, job.manager.retry).map(|ms| (Ok(Some(ms)), ""));
             return_wallpaper(job.manager, ownership, retry, None);
             Err(err)
         }

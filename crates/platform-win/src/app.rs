@@ -57,7 +57,7 @@ const WIN11_BUILD: u32 = 22_000;
 const WIN11_WINDOW_CORNER_RADIUS_PT: f32 = 8.0;
 const USER_TIMER_MIN: u32 = 10;
 const USER_TIMER_MAX: u32 = 0x7FFF_FFFF;
-const WALLPAPER_RETRY_MS: u32 = 60_000;
+const WALLPAPER_RETRY_MS: u32 = wallpaper::RETRY.as_millis() as u32;
 const WS_CAPTION: u32 = 0x00C0_0000;
 const SPI_SETDESKWALLPAPER_ACTION: usize = 0x0014;
 const WIND_REFRESH_SECS: f64 = 30.0;
@@ -1090,10 +1090,10 @@ fn plan_wallpaper_timer(next: Option<NextChange>) -> Option<u32> {
     next.map(|c| clamp_timer_ms(c.after.as_millis()))
 }
 
-fn after_wallpaper_sync(next: Option<NextChange>, retry: bool) -> Option<u32> {
+fn after_wallpaper_sync(next: Option<NextChange>, retry: Option<Duration>) -> Option<u32> {
     plan_wallpaper_timer(next)
         .into_iter()
-        .chain(retry.then_some(WALLPAPER_RETRY_MS))
+        .chain(retry.map(|wait| clamp_timer_ms(wait.as_millis())))
         .min()
 }
 
@@ -1228,12 +1228,14 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
             manager.apply_for_mode(&scene, targets, now, mode, false, &mut previous, |prev| {
                 persist_wallpaper_before(settings, prev, None, &mut persist)
             });
-        manager.retry_sync |= result.is_err();
-        return result.map(|next| after_wallpaper_sync(next, manager.retry_sync));
+        if result.is_err() {
+            manager.retry.get_or_insert(wallpaper::RETRY);
+        }
+        return result.map(|next| after_wallpaper_sync(next, manager.retry));
     }
     let back = restore_wallpaper_on_quit_with(manager, settings, targets, persist);
-    manager.retry_sync = !matches!(&back, Ok(outcome) if !outcome.wants_retry());
-    back.map(|_| after_wallpaper_sync(None, manager.retry_sync))
+    manager.retry = (back.as_ref()).map_or(Some(wallpaper::RETRY), RestoreOutcome::retry);
+    back.map(|_| after_wallpaper_sync(None, manager.retry))
 }
 
 fn advance_wallpaper_with<B: wallpaper::Backend>(
@@ -1245,7 +1247,7 @@ fn advance_wallpaper_with<B: wallpaper::Backend>(
     persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
     // A sync that failed, or never ran, may still need to capture or bring back originals.
-    if manager.retry_sync {
+    if manager.retry.is_some() {
         return sync_wallpaper_with(manager, settings, targets, now, mode, persist);
     }
     if !settings.wallpaper || targets.is_empty() {
@@ -1326,6 +1328,10 @@ fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
     if exit.restores_wallpaper() {
+        // No later try is left for the solid colour.
+        if (settings.wallpaper_before.0.iter()).any(|(_, picture)| picture.is_empty()) {
+            manager.backend().settle();
+        }
         restore_wallpaper_on_quit_with(manager, settings, targets, persist)?;
     }
     Ok(())
@@ -1358,7 +1364,7 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
     }
     if matches!(command, Command::SetWallpaperScene { .. }) && !next.wallpaper {
         commit_wallpaper(settings, next, &mut persist)?;
-        return Ok(None);
+        return Ok(after_wallpaper_sync(None, manager.retry));
     }
     if next.wallpaper {
         // With every picture chosen by hand, a new scene would change nothing on screen.
@@ -1389,21 +1395,19 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
                 commit_wallpaper(settings, next.clone(), &mut persist)
             },
         )?;
-        return Ok(after_wallpaper_sync(next_due, manager.retry_sync));
+        return Ok(after_wallpaper_sync(next_due, manager.retry));
     }
     let mut previous = settings.wallpaper_before.clone();
     let outcome = manager.restore(targets, &mut previous, |prev| {
         persist_wallpaper_before(settings, prev, Some(false), &mut persist)
     })?;
-    if outcome.restored_keys.is_empty() {
-        next.wallpaper_before = previous;
-        commit_wallpaper(settings, next, &mut persist)?;
-    }
-    manager.retry_sync = outcome.wants_retry();
+    next.wallpaper_before = previous;
+    commit_wallpaper(settings, next, &mut persist)?;
+    manager.retry = outcome.retry();
     if !outcome.missing_originals.is_empty() || !outcome.failed_keys.is_empty() {
         return Err(NOT_RESTORED.into());
     }
-    Ok(after_wallpaper_sync(None, manager.retry_sync))
+    Ok(after_wallpaper_sync(None, manager.retry))
 }
 
 fn command_persists(command: &Command) -> bool {
@@ -6141,6 +6145,49 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_colour_waits_until_winter_is_up_and_then_comes_back() {
+        use crate::wallpaper::mock::{MockBackend, desk};
+        use crate::wallpaper::{Backend, Library, Manager};
+
+        let dir = std::env::temp_dir().join(format!("mistle-win-app-solid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pine-valley-3840x2160.jpg"), b"pine").unwrap();
+        let frame = PixelRect::new(0, 0, 1920, 1080);
+        let targets = &[MonitorTarget::new("mon-a", frame)];
+        let backend = MockBackend::new(vec![desk("dev-a", Some(frame), Some(""))], 0);
+        let mut manager = Manager::new(Library::load(dir.clone()), backend);
+        let mut settings = Settings {
+            wallpaper_scene: Some("pine-valley".into()),
+            ..Default::default()
+        };
+        let (morning, auto) = (TimeOfDay::from_hm(9, 0).unwrap(), WallpaperTime::Auto);
+        let saved = |_: &Settings| Ok(());
+        let set = |manager: &mut Manager<_>, settings: &mut _, on| {
+            let command = Command::SetWallpaper { on };
+            apply_wallpaper_command_with(manager, settings, &command, targets, morning, auto, saved)
+        };
+
+        set(&mut manager, &mut settings, true).unwrap();
+        let rest = Some(Duration::from_millis(400));
+        manager.backend().settling.set(rest);
+        assert_eq!(set(&mut manager, &mut settings, false), Ok(Some(400)));
+        manager.backend().settle();
+        let late =
+            advance_wallpaper_with(&mut manager, &mut settings, targets, morning, auto, saved);
+        assert_eq!(late, Ok(None));
+        assert_eq!(manager.backend().wp("dev-a").as_deref(), Some(""));
+
+        // No timer is left after a quit.
+        set(&mut manager, &mut settings, true).unwrap();
+        manager.backend().settling.set(rest);
+        let quit = ExitKind::UserQuit;
+        restore_wallpaper_on_exit_with(quit, &mut manager, &mut settings, targets, saved).unwrap();
+        assert_eq!(manager.backend().wp("dev-a").as_deref(), Some(""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn wallpaper_restore_runs_on_user_quit_and_skips_session_ending() {
         use crate::wallpaper::mock::{MockBackend, desk};
         use crate::wallpaper::{Library, Manager};
@@ -8061,9 +8108,22 @@ mod tests {
         startup.wallpaper = false;
         startup.wallpaper_before = Previous::default();
         startup.wallpaper_before.push("mon-a", "");
-        manager.retry_sync = true;
+        manager.retry = Some(wallpaper::RETRY);
         let winter = manager.backend().wp("dev-a");
         for (named, retry) in [(None, Some(WALLPAPER_RETRY_MS)), (winter, None)] {
+            // Another scene chosen meanwhile does not call that off.
+            let chosen = apply_wallpaper_command_with(
+                &mut manager,
+                &mut startup,
+                &Command::SetWallpaperScene {
+                    scene: "aurora-fjord".into(),
+                },
+                targets,
+                noon,
+                WallpaperTime::Auto,
+                |_| Ok(()),
+            );
+            assert_eq!(chosen, Ok(Some(WALLPAPER_RETRY_MS)));
             manager.backend().desktop.borrow_mut()[0].wallpaper = named;
             let late = advance_wallpaper_with(
                 &mut manager,
