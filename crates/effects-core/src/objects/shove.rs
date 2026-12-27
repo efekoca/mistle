@@ -50,15 +50,22 @@ impl Desk {
         o.balls.len() == 1 && !self.holding_balls(o.id) && o.flight.is_none_or(|f| f.rolling)
     }
 
-    /// What stops a ball on its way from `b` to the side of `sign`. The Dock's top has open ends.
+    /// What stops a ball on its way from `b` to the side of `sign`. An open end of the Dock lets it fall.
     pub(super) fn wall(&self, b: Ball, sign: f64) -> f64 {
         let edge = if sign > 0. { self.width } else { 0. };
-        let Some(d) = shelf(self.last_dock, self.floor) else {
+        let Some(d) = self.last_dock.filter(|d| d.y + d.height >= b.y) else {
             return edge;
         };
         let right = d.x + d.width;
-        if b.y + b.r <= d.y + STUCK {
-            sign * f64::INFINITY
+        if b.y + b.r <= d.y + STUCK && shelf(Some(d), self.floor).is_some() {
+            let gap = if sign > 0. { self.width - right } else { d.x };
+            if gap > STUCK && gap >= SQUEEZE * b.r {
+                sign * f64::INFINITY
+            } else if sign > 0. {
+                right.min(edge)
+            } else {
+                d.x.max(edge)
+            }
         } else if sign > 0. && b.x < d.x {
             d.x
         } else if sign < 0. && b.x >= right {

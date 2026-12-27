@@ -114,6 +114,25 @@ fn a_ball_stuck_at_a_wall_passes_behind_her() {
 }
 
 #[test]
+fn the_taskbar_leaves_no_way_through_the_wall() {
+    for gap in [0f64, 12., 30.] {
+        let mut d = desk(&[(gap + 20., &[20.])]);
+        let dock = Some(Rect::new(gap, 430., 1000. - gap, 70.));
+        let body = cat(gap + 52., 430.);
+        settle(&mut d, &body, dock);
+        assert!(overlap(&d, &body) <= FUR);
+    }
+}
+
+#[test]
+fn the_taskbar_on_the_side_stops_a_pushed_ball() {
+    let mut d = desk(&[(100., &[20.])]);
+    let body = cat(100., FLOOR);
+    settle(&mut d, &body, Some(Rect::new(0., 0., 64., 500.)));
+    assert!(overlap(&d, &body) <= FUR);
+}
+
+#[test]
 fn a_snowman_stays_and_stops_the_ball_that_is_pushed_at_it() {
     let mut desk = desk(&[(560., &[24., 16.]), (518., &[8.])]);
     let (man, ball) = (desk.saved()[0].x, 8.);
