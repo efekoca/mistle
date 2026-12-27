@@ -29,6 +29,25 @@ fn lift(d: &mut Desk, to: [f64; 2]) {
 }
 
 #[test]
+fn a_ball_in_front_of_the_occupied_box_takes_the_click() {
+    let mut d = Desk::new(
+        800.,
+        500.,
+        &[Saved {
+            x: 306.,
+            radii: vec![30.],
+        }],
+    );
+    d.cozy_box.saved_x = Some(300.);
+    show(&mut d, None);
+    let mut cat = crate::objects::cat::tests::target([305.5, 483.1], SIZE, |_, _| true);
+    cat.boxed = true;
+    d.set_cat(Some(cat));
+    let at = [306., 470.];
+    assert!(d.grab(at, 1.) && d.holding_ball());
+}
+
+#[test]
 fn free_spots_allow_both_leaps_on_one_level() {
     for dock in [
         None,

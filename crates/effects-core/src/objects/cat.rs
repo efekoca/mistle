@@ -278,8 +278,10 @@ impl Desk {
 
     /// Whether something else is before the cat at `at`.
     pub(super) fn before_cat(&self, at: [f64; 2]) -> bool {
-        self.under(at).is_some_and(|(i, _)| self.objects[i].near)
-            || self.cat.target.as_ref().is_some_and(|cat| cat.boxed) && self.behind_box(at)
+        let boxed = self.cat.target.as_ref().is_some_and(|cat| cat.boxed);
+        self.under(at)
+            .is_some_and(|(i, _)| boxed || self.objects[i].near)
+            || boxed && self.behind_box(at)
     }
 
     pub fn cat_hit(&self, at: [f64; 2]) -> Option<Rect> {
