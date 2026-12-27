@@ -226,6 +226,32 @@ fn a_ball_too_wide_for_the_gap_settles_on_the_dock() {
 }
 
 #[test]
+fn a_growing_dock_clears_every_ball_of_the_row() {
+    // The small one first, then between two wide ones.
+    for (end, balls) in [
+        (800., &[(796., &[8.][..]), (841., &[60.][..])][..]),
+        (
+            620.,
+            &[(665., &[60.][..]), (709., &[8.][..]), (786., &[60.][..])][..],
+        ),
+    ] {
+        let mut d = desk(balls);
+        for right in [end - 20., end, end] {
+            d.step_on_desktop(DT, Some(Rect::new(200., 430., right - 200., 70.)), &[]);
+        }
+        let row: Vec<_> = d.balls().collect();
+        assert_eq!(row.len(), balls.len());
+        for (i, a) in row.iter().enumerate() {
+            assert!(a.x - a.r >= end, "{a:?} in the glass");
+            for b in &row[..i] {
+                let apart = (a.x - b.x).abs();
+                assert!(apart >= touch(*a, *b) - 0.001, "{a:?} in {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_growing_dock_cannot_push_two_balls_into_the_same_spot() {
     for end in [950., 970.] {
         let mut d = desk(&[(920., &[20.]), (960., &[20.])]);

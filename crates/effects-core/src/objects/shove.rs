@@ -213,7 +213,8 @@ impl Desk {
                 x(a).total_cmp(&x(b))
             });
             let gap = if sign < 0. { side } else { self.width - side };
-            let mut last: Option<Ball> = None;
+            // A small ball that stays put proves nothing for the wider ones behind it.
+            let mut pushed: Vec<Ball> = Vec::new();
             for i in row {
                 let o = &self.objects[i];
                 let (b, wide) = (o.bottom(), o.widest());
@@ -222,9 +223,10 @@ impl Desk {
                 } else {
                     wide
                 };
-                let x = last.map_or(side + sign * out, |last| last.x + sign * touch(last, b));
+                let x = pushed.iter().map(|p| p.x + sign * touch(*p, b));
+                let x = x.fold(side + sign * out, |a, x| sign * (sign * a).max(sign * x));
                 if (b.x - x) * sign >= 0. {
-                    break;
+                    continue;
                 }
                 if !(wide..=self.width - wide).contains(&x) {
                     self.reposition(i, windows, true);
@@ -236,7 +238,7 @@ impl Desk {
                     o.balls[0].spin += (x - b.x) / b.r;
                 }
                 o.stack();
-                last = Some(o.bottom());
+                pushed.push(o.bottom());
                 self.unsaved = true;
             }
         }
