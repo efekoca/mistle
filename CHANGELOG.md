@@ -21,6 +21,7 @@ Kiri gets a box to nap in and can purr, Hesper stops to pet the cat, and Hide Ev
 - Undo after the snowplow brings back only what its last run broke, also with more than one display and while effects are paused.
 - When many very wide windows drop their snow at once, all of it falls. Before, part of it went missing.
 - When the Mac runs short of memory for a moment, snow and Kiri come back by themselves. Before, they could stay away until you opened Mistle again.
+- On the Mac, pressing Esc while you decorate the tree asks before your changes are lost. Before, they were gone at once.
 - Many small fixes from a review of the whole app.
 
 ## 1.0.2
