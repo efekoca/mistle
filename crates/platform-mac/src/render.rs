@@ -366,7 +366,7 @@ impl Ticker {
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
                 desk.set_unseen(s.scene.unseen());
-                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, snow.params()))
+                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, &snow))
             });
             tell_hover(s, under, frame, now);
             if shared {
@@ -434,9 +434,9 @@ fn desktop_hover(
     windows: &[Window],
     dock: Option<Rect>,
     layer: ObjectLayer,
-    params: &effects_render::Params,
+    snow: &Snow,
 ) -> Option<Area> {
-    let area = params.desktop_hover(desk, at, windows, dock, layer)?;
+    let area = snow.desktop_hover(desk, at, windows, dock, layer)?;
     Some(Area {
         rect: area.rect,
         kind: area.kind,

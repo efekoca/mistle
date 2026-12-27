@@ -129,7 +129,6 @@ impl Desktop {
         self.desk.set_cat(Some(target));
         let area = self
             .snow
-            .params()
             .desktop_hover(
                 &self.desk,
                 head,

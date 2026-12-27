@@ -266,12 +266,12 @@ mod sys {
             next: usize,
             outfit: Outfit,
             range: Range<usize>,
-        ) {
+        ) -> bool {
             let Some(draw) = plan_draw(range) else {
-                return;
+                return true;
             };
             if !upload_cbuffer(&shared.context, &self.uniforms, &outfit, "Outfit") {
-                return;
+                return false;
             }
             let bindings = SnowmanFrame {
                 shared,
@@ -287,7 +287,7 @@ mod sys {
                     draw.vertices,
                     draw.instances,
                 );
-            });
+            })
         }
     }
 

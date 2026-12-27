@@ -413,15 +413,14 @@ impl Shared {
         }
     }
 
-    pub(super) fn with_base_instance(&self, base_instance: u32, draw: impl FnOnce()) {
-        if upload_cbuffer(
-            &self.context,
-            &self.draw_base,
-            &DrawBase::new(base_instance),
-            "DrawBase",
-        ) {
+    /// Whether there was memory for it.
+    pub(super) fn with_base_instance(&self, base_instance: u32, draw: impl FnOnce()) -> bool {
+        let base = DrawBase::new(base_instance);
+        let ready = upload_cbuffer(&self.context, &self.draw_base, &base, "DrawBase");
+        if ready {
             draw();
         }
+        ready
     }
 
     pub(super) fn unbind_compute_uavs(&self) {
@@ -1365,10 +1364,10 @@ impl Scene {
     }
 
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
-    fn draw_balls(&self, params: &Params, next: usize, dressed: bool, mask: u32) {
+    fn draw_balls(&mut self, params: &Params, next: usize, dressed: bool, mask: u32) {
         for range in ball_runs(params.ball_count, mask) {
-            if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
-                pass.draw(&self.shared, next, self.snowmen, range);
+            let drawn = if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
+                pass.draw(&self.shared, next, self.snowmen, range)
             } else if let Some(draw) = snowman::plan_ball_draw(range) {
                 self.shared.with_base_instance(draw.base_instance, || {
                     self.shared.draw_strips(
@@ -1382,8 +1381,11 @@ impl Scene {
                         draw.vertices,
                         draw.instances,
                     );
-                });
-            }
+                })
+            } else {
+                continue;
+            };
+            self.unseen.balls |= !drawn;
         }
     }
 

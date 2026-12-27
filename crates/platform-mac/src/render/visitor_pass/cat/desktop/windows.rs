@@ -266,7 +266,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
         &windows,
         Some(dock),
         ObjectLayer::Moving,
-        stage.snow.params(),
+        &stage.snow,
     );
     assert_eq!(hover.unwrap().kind, crate::hit::HitKind::Cat);
     let (width, pixels) = stage.target.front_pixels();

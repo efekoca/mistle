@@ -51,6 +51,15 @@ pub struct Unseen {
     pub cat: bool,
     pub tree: bool,
     pub cozy_box: bool,
+    pub balls: bool,
+}
+
+/// Where all but the cat stands. Settings and menus can change it while a frame is on its way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places {
+    balls: Vec<Ball>,
+    tree: Option<([f64; 2], f64)>,
+    cozy_box: Option<[f64; 2]>,
 }
 
 /// Balls on one screen at most; mirrors `BALLS` in snow.wgsl.
@@ -1345,8 +1354,19 @@ impl Desk {
         })
     }
 
+    pub fn places(&self) -> Places {
+        Places {
+            balls: self.balls().collect(),
+            tree: self.tree_base().map(|base| (base, self.tree_scale())),
+            cozy_box: self.cozy_box_base(),
+        }
+    }
+
     /// The object and ball under `at`, the one drawn last first.
     fn under(&self, at: [f64; 2]) -> Option<(usize, usize)> {
+        if self.unseen.balls {
+            return None;
+        }
         let found = |near: bool| {
             self.objects
                 .iter()

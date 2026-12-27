@@ -405,10 +405,15 @@ pub(super) mod tests {
         desk.set_cat(Some(sample_target([400., 480.])));
         let [tree_x, tree_y] = desk.tree_base().unwrap();
         let [box_x, box_y] = desk.cozy_box_base().unwrap();
+        // The ball lies before the cat.
+        assert!(desk.add(600.));
+        desk.objects[0].near = true;
+        desk.set_cat(Some(sample_target([400., 480.])));
         let on = [
             [400., 448.],
             [tree_x, tree_y - 60.],
             [box_x + 10., box_y - 12.],
+            [600., 490.],
         ];
         let taken = |desk: &mut Desk| {
             on.map(|at| {
@@ -419,19 +424,20 @@ pub(super) mod tests {
                 taken
             })
         };
-        assert_eq!(taken(&mut desk), [true; 3]);
-        for (i, name) in ["cat", "tree", "box"].into_iter().enumerate() {
+        assert_eq!(taken(&mut desk), [true; 4]);
+        for (i, name) in ["cat", "tree", "box", "ball"].into_iter().enumerate() {
             desk.set_unseen(Unseen {
                 cat: i == 0,
                 tree: i == 1,
                 cozy_box: i == 2,
+                balls: i == 3,
             });
-            let mut expected = [true; 3];
+            let mut expected = [true; 4];
             expected[i] = false;
             assert_eq!(taken(&mut desk), expected, "{name}");
         }
         desk.set_unseen(Unseen::default());
-        assert_eq!(taken(&mut desk), [true; 3]);
+        assert_eq!(taken(&mut desk), [true; 4]);
     }
 
     fn sample_target(anchor: [f64; 2]) -> CatTarget {

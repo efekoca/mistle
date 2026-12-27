@@ -1920,7 +1920,7 @@ impl RenderState {
                                 desk.set_cat(cat_target.flatten());
                                 desk.set_unseen(scene.unseen());
                                 let under = local_pointer.and_then(|at| {
-                                    mon.snow.params().desktop_hover(
+                                    mon.snow.desktop_hover(
                                         desk,
                                         at,
                                         &mon.local.windows,

@@ -22,7 +22,7 @@ pub mod shatter;
 
 use bytemuck::{Pod, Zeroable};
 pub use effects_core::catches_snow;
-use effects_core::objects::{BALLS, Ball};
+use effects_core::objects::{BALLS, Ball, Places};
 use effects_core::plow::BLADE_RUNOUT;
 use effects_core::star_path::Stage;
 use effects_core::weather::Weather;
@@ -518,6 +518,8 @@ pub struct Snow {
     pointer: Option<(f64, [f64; 2])>,
     pointer_last: Option<(f64, [f64; 2])>,
     gather: gather::Gather,
+    /// What takes clicks in the frame at hand.
+    places: Places,
     clean: bool,
     /// Window slots that may hold snow, including held and adopted piles.
     piled: u32,
@@ -586,6 +588,7 @@ impl Snow {
             pointer: None,
             pointer_last: None,
             gather: Default::default(),
+            places: Places::default(),
             clean: false,
             piled: 0,
             snowman_style: SnowmanStyle::default(),

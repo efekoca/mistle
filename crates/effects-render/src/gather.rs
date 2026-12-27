@@ -182,8 +182,9 @@ pub fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
     }
 }
 
-impl Params {
-    /// What a press at `at` takes hold of. Over a neighbouring display it belongs to that one.
+impl Snow {
+    /// What a press at `at` takes hold of in the frame that `set_desktop` was called for. Over a
+    /// neighbouring display it belongs to that one.
     pub fn desktop_hover(
         &self,
         desk: &Desk,
@@ -192,13 +193,14 @@ impl Params {
         dock: Option<Rect>,
         layer: ObjectLayer,
     ) -> Option<HitArea> {
-        let [width, height] = self.screen.map(f64::from);
-        if !on_screen(at, [width, height]) {
+        let [width, height] = self.params.screen.map(f64::from);
+        if !on_screen(at, [width, height]) || desk.places() != self.places {
             return None;
         }
         let mut area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
         // CatTarget already clips the fade, except on a moving or just-closed window.
-        if area.kind != HitKind::Cat && layer != ObjectLayer::Front && faded_at(self, at) {
+        let faded = || layer != ObjectLayer::Front && faded_at(&self.params, at);
+        if area.kind != HitKind::Cat && faded() {
             return None;
         }
         let r = &mut area.rect;
@@ -207,9 +209,7 @@ impl Params {
         *r = Rect::new(left, top, right - left, bottom - top);
         Some(area)
     }
-}
 
-impl Snow {
     /// Consume the last completed delta before advancing the desk, so the normal save
     /// notification includes a newly formed ball. None means Metal is still writing.
     pub fn step_objects(
@@ -303,6 +303,7 @@ impl Snow {
         } else {
             (desk.take_scoop(), desk.take_dock_scoop())
         };
+        self.places = desk.places();
         let preview = self.gather.preview();
         self.set_objects(desk.balls().chain(preview.as_ref().map(|p| p.ball)), floor);
         self.set_dock_scoop(dock);
@@ -615,12 +616,10 @@ mod tests {
 
     #[test]
     fn a_ball_at_the_edge_leaves_the_clicks_beside_it_to_the_next_display() {
-        let (snow, mut desk) = setup();
+        let (mut snow, mut desk) = setup();
         assert!(desk.add(0.));
-        let hover = |at| {
-            let layer = ObjectLayer::Behind;
-            snow.params().desktop_hover(&desk, at, &[], None, layer)
-        };
+        snow.set_desktop(&mut desk, ObjectLayer::Behind);
+        let hover = |at| snow.desktop_hover(&desk, at, &[], None, ObjectLayer::Behind);
         let ball = hover([NEW_RADIUS, 499.9]).unwrap().rect;
         assert_eq!([ball.x, ball.y + ball.height], [0., 500.]);
         let middle = 500. - NEW_RADIUS;
@@ -628,6 +627,38 @@ mod tests {
         for beside in [[NEW_RADIUS, 500.], [NEW_RADIUS, 501.], [-0.5, middle]] {
             assert_eq!(hover(beside), None);
         }
+    }
+
+    #[test]
+    fn nothing_that_came_or_moved_after_the_frame_takes_clicks_in_it() {
+        let (mut snow, mut desk) = setup();
+        let layer = ObjectLayer::Front;
+        let trunk = |desk: &Desk| {
+            let [x, y] = desk.tree_base().unwrap();
+            [x, y - 60.]
+        };
+        desk.set_tree(true, false);
+        desk.set_cozy_box(true);
+        snow.step_objects(&mut desk, layer, &[], 0., None);
+        let hover = |snow: &Snow, desk: &Desk, at| snow.desktop_hover(desk, at, &[], None, layer);
+        let at = trunk(&desk);
+        assert!(hover(&snow, &desk, at).is_some());
+
+        type Change = fn(&mut Desk);
+        let changes: [Change; 4] = [
+            |desk| desk.set_tree(false, false),
+            |desk| desk.set_tree(true, false),
+            |desk| desk.set_cozy_box(false),
+            |desk| assert!(desk.add(400.)),
+        ];
+        for change in changes {
+            change(&mut desk);
+            assert_eq!(hover(&snow, &desk, at), None);
+            snow.set_desktop(&mut desk, layer);
+        }
+        assert!(hover(&snow, &desk, at).is_some());
+        desk.set_tree_layout(0.8, 0.);
+        assert_eq!(hover(&snow, &desk, at), None);
     }
 
     fn setup() -> (Snow, Desk) {
