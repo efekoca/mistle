@@ -122,6 +122,7 @@ pub(super) enum RenderEvent {
     SurfacesDropped(usize),
     CatUnavailable,
     Hover {
+        active_gate: Arc<AtomicBool>,
         key: Arc<str>,
         monitor: Monitor,
         area: Option<(HitArea, ObjectLayer)>,
@@ -1767,6 +1768,7 @@ impl RenderState {
                     self.ui_window,
                     self.msg_render_event,
                     RenderEvent::Hover {
+                        active_gate: Arc::clone(&mon.active_gate),
                         key: Arc::clone(&mon.key),
                         monitor: mon.monitor,
                         area: under.map(|area| (area, hover_layer)),
@@ -1897,6 +1899,7 @@ fn clear_monitor_hover(
             ui_window,
             msg_render_event,
             RenderEvent::Hover {
+                active_gate: Arc::clone(&mon.active_gate),
                 key: Arc::clone(&mon.key),
                 monitor: mon.monitor,
                 area: None,

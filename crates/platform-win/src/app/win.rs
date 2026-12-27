@@ -2,7 +2,7 @@
 //! device-loss recovery, tray, wallpaper lifecycle, launch at login and shutdown.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex, Once, mpsc};
 use std::thread::LocalKey;
@@ -1873,8 +1873,15 @@ fn drain_render_events() {
                     app.desktop.cancel_cat(None);
                     changed = true;
                 }
-                RenderEvent::Hover { key, monitor, area } => {
-                    if let Some(hit) = app.hit.as_mut() {
+                RenderEvent::Hover {
+                    key,
+                    monitor,
+                    area,
+                    active_gate,
+                } => {
+                    if let Some(hit) = app.hit.as_mut()
+                        && (area.is_none() || active_gate.load(Acquire))
+                    {
                         hit.hover(key, monitor, area);
                     }
                 }
