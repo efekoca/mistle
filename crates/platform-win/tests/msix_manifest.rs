@@ -290,7 +290,7 @@ fn package_script_stages_wallpapers_matching_runtime_layout_and_exporter_default
     assert!(ps1.contains(&format!(r#"Join-Path $layout "{folder_name}""#)));
 
     assert!(ps1.contains("Cannot combine -Wallpapers and -NoWallpapers."));
-    assert!(ps1.contains(r"'^(.+)-(\d+)x(\d+)\.json$'"));
+    assert!(ps1.contains(r"'^(.+)-([0-9]+)x([0-9]+)\.json\z'"));
     assert!(ps1.contains("Get-ValidatedWallpapers"));
 }
 
