@@ -128,6 +128,27 @@ fn a_preview_fades_a_whole_sky_in_and_out() {
     }
 }
 
+#[test]
+fn a_preview_fills_a_sky_that_is_still_filling_from_above() {
+    let previewed = |seconds: usize| {
+        let mut sky = Sky::new(WIDTH, HEIGHT);
+        sky.snow.follow(&chosen(false, true));
+        sky.run(45);
+        sky.snow.follow(&chosen(false, false));
+        sky.snow.follow(&chosen(true, false));
+        sky.run(seconds * FPS as usize);
+        sky.snow.follow(&chosen(true, true));
+        sky.run(50);
+        sky.light()[1]
+    };
+    let whole = previewed(0);
+    // While the density still rises, and once it has but the first flakes are on their way down.
+    for seconds in [7, 10] {
+        let share = previewed(seconds) / whole;
+        assert!((0.7..1.4).contains(&share), "{seconds} s: {share:.3}");
+    }
+}
+
 /// Raw frames for a preview: snowfall off and on in real time, then an hour of automatic weather
 /// in 40 seconds.
 #[test]

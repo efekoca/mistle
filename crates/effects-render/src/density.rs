@@ -48,8 +48,8 @@ impl Flow {
     }
 
     pub fn ease(&mut self, flakes: u32, front_alpha: f32, preview: bool) {
-        // A preview of what the snow is still on its way to shows it at once.
-        let hurry = preview && self.left > 0.0;
+        // A preview shows at once what is still on its way, even of the density asked for already.
+        let hurry = preview && !self.anywhere;
         if self.to == (flakes, front_alpha) && !hurry {
             return;
         }
@@ -59,7 +59,7 @@ impl Flow {
         if preview {
             self.clearing = PREVIEW_LAST;
         }
-        if preview && flakes as f32 > self.supply && self.faint == 0.0 {
+        if preview && (hurry || flakes as f32 > self.supply) && self.faint == 0.0 {
             self.faint = 1.0;
         }
     }

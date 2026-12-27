@@ -533,10 +533,12 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     }
     var p = particles[i];
     let last = f32(i) >= params.supply.x;
-    if p.size == 0.0 {
-        if last {
-            return;
-        }
+    // As a preview fades in it fetches the flakes that still wait above the screen.
+    let fetched = params.supply.z > 0.0 && p.pos.y < -50.0;
+    if last && p.size == 0.0 {
+        return;
+    }
+    if !last && (p.size == 0.0 || fetched) {
         p = arrive(i, p.seed);
     } else if last {
         let shown = select(1.0, 1.0 - params.supply.z, p.size < 0.0);
