@@ -1,5 +1,6 @@
 use super::{Bytes, Cat, FrameSet};
 use effects_core::CatCoat;
+use effects_core::retry::{RetryBackoff, now_ns};
 use std::{
     fs::File,
     io::Read,
@@ -98,14 +99,26 @@ impl Captures {
         self.failed.call_once(|| (self.report)(reason));
     }
 
-    fn load(&'static self, coat: CatCoat) -> Option<FrameSet> {
-        let (f, len) = open(&self.dir.join(file(coat)))?;
-        let bytes = (self.read)(f, len as usize).filter(|b| b.len() as u64 == len)?;
-        let mut frames = FrameSet::open(bytes)?;
+    fn load(&'static self, coat: CatCoat) -> Loaded {
+        let bytes = open(&self.dir.join(file(coat)))
+            .and_then(|(f, len)| (self.read)(f, len as usize).filter(|b| b.len() as u64 == len))
+            .ok_or(Missing::Refused)?;
+        let mut frames = FrameSet::open(bytes).ok_or(Missing::Damaged)?;
         frames.source = Some(self);
-        Some(frames)
+        Ok(frames)
     }
 }
+
+type Loaded = Result<FrameSet, Missing>;
+
+enum Missing {
+    /// The system could not give the file for now, as when memory is short.
+    Refused,
+    Damaged,
+}
+
+/// Refusals in a row, over some minutes, after which the files count as gone.
+const TRIES: u32 = 8;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Load {
@@ -117,11 +130,13 @@ pub enum Load {
 #[derive(Default)]
 pub struct Loader {
     active: Option<CatCoat>,
-    pending: Option<(CatCoat, mpsc::Receiver<Option<FrameSet>>)>,
+    pending: Option<(CatCoat, mpsc::Receiver<Loaded>)>,
+    refused: Option<(CatCoat, RetryBackoff)>,
 }
 
 impl Loader {
-    /// Retire the renderer's texture keys only once the new coat is installed.
+    /// Retire the renderer's texture keys only once the new coat is installed. Until then the old
+    /// one stays.
     pub fn update(&mut self, cat: &mut Cat, coat: CatCoat, source: &'static Captures) -> Load {
         if !source.available() {
             if self.active.take().is_some() || self.pending.is_some() {
@@ -132,42 +147,63 @@ impl Loader {
         }
         if let Some((requested, rx)) = &self.pending {
             let result = match rx.try_recv() {
-                Ok(frames) => frames,
+                Ok(loaded) => loaded,
                 Err(mpsc::TryRecvError::Empty) => return Load::Unchanged,
-                Err(mpsc::TryRecvError::Disconnected) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Err(Missing::Damaged),
             };
             let current = *requested == coat;
             self.pending = None;
             if current {
-                if let Some(frames) = result {
-                    cat.set_frames(Some(frames));
-                    self.active = Some(coat);
-                    return Load::Installed;
+                match result {
+                    Ok(frames) => {
+                        cat.set_frames(Some(frames));
+                        self.active = Some(coat);
+                        self.refused = None;
+                        return Load::Installed;
+                    }
+                    Err(Missing::Refused) => return self.refuse(cat, coat, source),
+                    Err(Missing::Damaged) => return self.fail(cat, coat, source),
                 }
-                source.fail(file(coat));
-                cat.set_frames(None);
-                self.active = None;
-                return Load::Unavailable;
             }
         }
         if self.active == Some(coat) {
             return Load::Unchanged;
         }
+        // Another coat is worth a try at once.
+        self.refused = self.refused.filter(|&(refused, _)| refused == coat);
+        if self
+            .refused
+            .is_some_and(|(_, retry)| !retry.is_due(now_ns()))
+        {
+            return Load::Unchanged;
+        }
         let (tx, rx) = mpsc::channel();
-        if std::thread::Builder::new()
+        let started = std::thread::Builder::new()
             .name("cat-frames".into())
             .spawn(move || {
                 let _ = tx.send(source.load(coat));
-            })
-            .is_err()
-        {
-            source.fail("cannot start frame loader");
-            cat.set_frames(None);
-            self.active = None;
-            return Load::Unavailable;
+            });
+        if started.is_err() {
+            return self.refuse(cat, coat, source);
         }
         self.pending = Some((coat, rx));
         Load::Unchanged
+    }
+
+    fn refuse(&mut self, cat: &mut Cat, coat: CatCoat, source: &Captures) -> Load {
+        let (_, retry) = self.refused.get_or_insert((coat, RetryBackoff::REFUSED));
+        retry.record_failure(now_ns());
+        if retry.failures() < TRIES {
+            return Load::Unchanged;
+        }
+        self.fail(cat, coat, source)
+    }
+
+    fn fail(&mut self, cat: &mut Cat, coat: CatCoat, source: &Captures) -> Load {
+        source.fail(file(coat));
+        cat.set_frames(None);
+        self.active = None;
+        Load::Unavailable
     }
 }
 
@@ -176,12 +212,15 @@ mod tests {
     use super::*;
     use crate::{
         Snow,
-        cat::{frames::tests::corrupt_rest, testing::fixture_frames},
+        cat::{
+            frames::tests::corrupt_rest,
+            testing::{fixture, fixture_frames},
+        },
     };
     use effects_core::{DENSITIES, cat::CatTiming, plow::Plow, visit::Visit};
     use std::sync::{
         LazyLock,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     };
 
     #[test]
@@ -223,12 +262,12 @@ mod tests {
         cat.set_frames(Some(fixture_frames()));
         let mut loader = Loader {
             active: Some(CatCoat::Ginger),
-            pending: None,
+            ..Loader::default()
         };
         for coat in [CatCoat::Ginger, CatCoat::Grey] {
             let (tx, rx) = mpsc::channel();
             loader.pending = Some((CatCoat::Grey, rx));
-            tx.send(None).unwrap();
+            tx.send(Err(Missing::Damaged)).unwrap();
             let state = loader.update(&mut cat, coat, &SOURCE);
             if coat == CatCoat::Ginger {
                 assert_eq!(state, Load::Unchanged);
@@ -240,6 +279,73 @@ mod tests {
                 assert!(cat.drawing.frames.is_none());
             }
         }
+    }
+
+    /// A folder with every coat, whose files the system refuses while `refuse` says so.
+    fn refusing(name: &str, read: fn(File, usize) -> Option<Bytes>) -> Captures {
+        let dir = std::env::temp_dir().join(format!("mistle-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for coat in ["ginger.mcat", "grey.mcat", "black.mcat", "white.mcat"] {
+            std::fs::write(dir.join(coat), fixture()).unwrap();
+        }
+        Captures::new(dir, |_| {}).mapped(read)
+    }
+
+    fn settle(
+        loader: &mut Loader,
+        cat: &mut Cat,
+        coat: CatCoat,
+        source: &'static Captures,
+    ) -> Load {
+        let mut state = loader.update(cat, coat, source);
+        while loader.pending.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            state = loader.update(cat, coat, source);
+        }
+        state
+    }
+
+    #[test]
+    fn a_refused_coat_keeps_the_old_one_and_is_tried_again() {
+        static REFUSE: AtomicBool = AtomicBool::new(false);
+        static SOURCE: LazyLock<Captures> = LazyLock::new(|| {
+            refusing("refused-coat", |file, len| {
+                (!REFUSE.load(Relaxed)).then(|| read(file, len))?
+            })
+        });
+        let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        let mut loader = Loader::default();
+        let mut load = |coat| settle(&mut loader, &mut cat, coat, &SOURCE);
+        assert_eq!(load(CatCoat::Ginger), Load::Installed);
+        REFUSE.store(true, Relaxed);
+        assert_eq!(load(CatCoat::Grey), Load::Unchanged);
+        REFUSE.store(false, Relaxed);
+        assert_eq!(load(CatCoat::Grey), Load::Unchanged, "asked again at once");
+        assert_eq!(load(CatCoat::Black), Load::Installed);
+        assert!(SOURCE.available());
+        assert_eq!(loader.active, Some(CatCoat::Black));
+        assert!(cat.drawing.frames.is_some());
+        std::fs::remove_dir_all(&SOURCE.dir).unwrap();
+    }
+
+    #[test]
+    fn files_that_stay_away_end_the_tries() {
+        static SOURCE: LazyLock<Captures> = LazyLock::new(|| refusing("gone-coat", |_, _| None));
+        let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        let mut loader = Loader {
+            refused: Some((CatCoat::Ginger, RetryBackoff::new(0, 0))),
+            ..Loader::default()
+        };
+        let mut load = || settle(&mut loader, &mut cat, CatCoat::Ginger, &SOURCE);
+        for _ in 1..TRIES {
+            assert_eq!(load(), Load::Unchanged);
+            assert!(SOURCE.available());
+        }
+        assert_eq!(load(), Load::Unavailable);
+        assert!(!SOURCE.available());
+        std::fs::remove_dir_all(&SOURCE.dir).unwrap();
     }
 
     #[test]
@@ -264,10 +370,11 @@ mod tests {
         let mut loader = Loader {
             active: Some(CatCoat::Ginger),
             pending: Some((CatCoat::Grey, rx)),
+            ..Loader::default()
         };
         let mut frames = corrupt_rest();
         frames.source = Some(&SOURCE);
-        tx.send(Some(frames)).unwrap();
+        tx.send(Ok(frames)).unwrap();
         assert_eq!(
             loader.update(&mut cat, CatCoat::Grey, &SOURCE),
             Load::Installed
