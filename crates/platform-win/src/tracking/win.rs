@@ -831,10 +831,22 @@ mod tests {
     fn tracker_starts_pauses_resumes_and_shuts_down_cleanly() {
         let snapshot = SharedSnapshot::default();
         let tracker = Tracker::start(Arc::clone(&snapshot), || {}).expect("start tracker");
-        assert!(tracker.counters().snapshot().full_enumerations >= 1);
+        let listed = || tracker.counters().snapshot().full_enumerations;
+        let soon = |done: &dyn Fn() -> bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                done()
+            })
+        };
+        assert!(listed() >= 1);
         tracker.pause();
+        assert!(soon(&|| tracker.is_paused()));
+        let before = listed();
         tracker.resume();
+        assert!(soon(&|| !tracker.is_paused() && listed() > before));
+        let before = listed();
         tracker.refresh();
+        assert!(soon(&|| listed() > before));
         tracker.shutdown();
     }
 }

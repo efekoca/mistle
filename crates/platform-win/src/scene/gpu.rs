@@ -2443,6 +2443,11 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(
+            drained.gpu_frames + drained.dropped > 0,
+            "no timing came back"
+        );
+        assert_eq!(drained.gpu_ns > 0, drained.gpu_frames > 0);
         let after = crate::stats::COUNTERS.snapshot();
         assert!(
             after.gpu_frames >= before.gpu_frames + drained.gpu_frames,

@@ -850,6 +850,12 @@ mod tests {
         assert!(text.contains("Thread: render"));
         assert!(read_crash_report_text(&dir, 999).is_err());
 
+        let huge = vec![b'x'; MAX_CRASH_REPORT_BYTES as usize + 1];
+        fs::write(&report, &huge[1..]).unwrap();
+        assert!(read_crash_report_text(&dir, 1_797_345_000_000).is_ok());
+        fs::write(&report, &huge).unwrap();
+        assert!(read_crash_report_text(&dir, 1_797_345_000_000).is_err());
+
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -308,7 +308,7 @@ mod tests {
 
         let backend = DesktopWallpaperBackend::open().expect("open IDesktopWallpaper");
         let monitors = backend.monitors().expect("read monitor wallpapers");
-        assert!(monitors.iter().all(|m| !m.id.is_empty()));
+        assert!(!monitors.is_empty() && monitors.iter().all(|m| !m.id.is_empty()));
         let pos = backend.position().expect("read wallpaper position");
         assert!(pos <= 5, "unexpected DESKTOP_WALLPAPER_POSITION {pos}");
 
@@ -319,7 +319,8 @@ mod tests {
             &live_monitors,
         );
         let live = MonitorTarget::from_resolved(&resolved);
-        let (_, has_duplicates) = match_monitors(&live, &monitors);
+        let (pairs, has_duplicates) = match_monitors(&live, &monitors);
         assert!(!has_duplicates);
+        assert_eq!(pairs.len(), live.len(), "{live:?} {monitors:?}");
     }
 }
