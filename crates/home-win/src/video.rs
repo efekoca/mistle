@@ -2,6 +2,7 @@
 //! RGBA-to-bottom-up-BGRA conversion tested on all hosts.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::bridge::decode_base64_bounded;
@@ -174,26 +175,51 @@ pub fn rgba_to_bgra_bottom_up(
     Ok(())
 }
 
-/// Builds a free sibling `.mp4` path beside `target` so a cancelled or failed encode never
-/// overwrites an existing file and `MFCreateSinkWriterFromURL` selects the MP4 container.
-pub fn temp_mp4_path(target: &Path, job_id: u64) -> PathBuf {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let stem = target
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Postcard");
-    let name = format!(".{stem}.mistle-{}-{job_id}", std::process::id());
-    let mut temp = parent.join(format!("{name}.mp4"));
-    let mut n = 0;
-    while fs::symlink_metadata(&temp).is_ok() {
-        temp = parent.join(format!("{name}-{n}.mp4"));
-        n += 1;
+/// The clip while it is encoded, in a new folder of its own beside `target`: a cancelled or failed
+/// encode can then remove only what it wrote.
+#[derive(Debug)]
+pub struct UnfinishedClip {
+    folder: PathBuf,
+    /// `MFCreateSinkWriterFromURL` takes the container from the extension.
+    pub file: PathBuf,
+}
+
+impl UnfinishedClip {
+    pub fn beside(target: &Path, job_id: u64) -> io::Result<Self> {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let stem = target
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Postcard");
+        let name = format!(".{stem}.mistle-{}-{job_id}", std::process::id());
+        let mut folder = parent.join(&name);
+        let mut n = 0;
+        loop {
+            match fs::create_dir(&folder) {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    folder = parent.join(format!("{name}-{n}"));
+                    n += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Self {
+            file: folder.join("Postcard.mp4"),
+            folder,
+        })
     }
-    temp
+}
+
+impl Drop for UnfinishedClip {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir(&self.folder);
+    }
 }
 
 /// Events emitted by the MP4 exporter back to the UI thread.
@@ -452,8 +478,8 @@ mod win {
 
     use super::job_sync::{JobShared, NextWork, PushResult};
     use super::{
-        Mp4ExportParams, VideoEvent, decode_rgba_frame, pack_u64_pair, rgba_to_bgra_bottom_up,
-        temp_mp4_path,
+        Mp4ExportParams, UnfinishedClip, VideoEvent, decode_rgba_frame, pack_u64_pair,
+        rgba_to_bgra_bottom_up,
     };
 
     struct ActiveJob {
@@ -904,29 +930,30 @@ mod win {
     fn run_mf_encode(
         job_id: u64,
         params: Mp4ExportParams,
-        temp_path: &Path,
         target_path: &Path,
         shared: &JobShared,
         on_event: &Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) -> Result<(), (bool, String)> {
         let _com = ComGuard::init().map_err(|err| (false, err))?;
         let _mf = MfGuard::init().map_err(|err| (false, err))?;
+        // Goes after the writer, which holds the file open.
+        let clip = UnfinishedClip::beside(target_path, job_id).map_err(|err| {
+            (
+                false,
+                format!("Could not save a clip in this folder: {err}"),
+            )
+        })?;
 
         // Prefer hardware H.264 transforms; automatically fall back to inbox software H.264 MFT.
-        let (writer, stream_index) = match create_sink_writer(temp_path, params, true) {
+        let (writer, stream_index) = match create_sink_writer(&clip.file, params, true) {
             Ok(pair) => pair,
             Err(_) => {
-                let _ = fs::remove_file(temp_path);
-                create_sink_writer(temp_path, params, false).map_err(|err| {
-                    let _ = fs::remove_file(temp_path);
-                    (false, err)
-                })?
+                let _ = fs::remove_file(&clip.file);
+                create_sink_writer(&clip.file, params, false).map_err(|err| (false, err))?
             }
         };
 
         if shared.is_cancelled() {
-            drop(writer);
-            let _ = fs::remove_file(temp_path);
             return Err((true, String::new()));
         }
 
@@ -992,16 +1019,12 @@ mod win {
         // and before `_mf` (`MFShutdown`) / `_com` (`CoUninitialize`) drop.
         drop(writer);
 
-        let result = outcome.and_then(|()| {
+        outcome.and_then(|()| {
             shared.save_finalized(
-                || fs::rename(temp_path, target_path),
+                || fs::rename(&clip.file, target_path),
                 || thread::sleep(std::time::Duration::from_millis(50)),
             )
-        });
-        if result.is_err() {
-            let _ = fs::remove_file(temp_path);
-        }
-        result
+        })
     }
 
     fn run_encoder_worker(
@@ -1011,8 +1034,7 @@ mod win {
         shared: Arc<JobShared>,
         on_event: Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) {
-        let temp_path = temp_mp4_path(&target_path, job_id);
-        let outcome = run_mf_encode(job_id, params, &temp_path, &target_path, &shared, &on_event);
+        let outcome = run_mf_encode(job_id, params, &target_path, &shared, &on_event);
         // `_mf` (`MFShutdown`) and `_com` (`CoUninitialize`) have already dropped inside
         // `run_mf_encode`, so emitting `Done` happens after full teardown.
         shared.mark_worker_done();
@@ -1107,29 +1129,12 @@ mod tests {
     }
 
     #[test]
-    fn decodes_exact_rgba_frame_and_generates_sibling_temp_mp4_path() {
+    fn decodes_exact_rgba_frame() {
         let params = Mp4ExportParams::validate(2, 2, 30, 10).unwrap();
         let raw = vec![1u8; 16];
         let b64 = BASE64.encode(&raw);
         assert_eq!(decode_rgba_frame(&b64, &params).unwrap(), raw);
         assert!(decode_rgba_frame(&BASE64.encode([1u8; 12]), &params).is_err());
-
-        let temp = temp_mp4_path(Path::new(r"C:\Users\Alice\Videos\Postcard.mp4"), 42);
-        assert_eq!(temp.extension().and_then(|e| e.to_str()), Some("mp4"));
-        assert!(
-            temp.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains("Postcard.mistle-")
-        );
-
-        let dir = std::env::temp_dir().join(format!("mistle-clip-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let taken = temp_mp4_path(&dir.join("Postcard.mp4"), 42);
-        fs::write(&taken, b"not ours").unwrap();
-        let free = temp_mp4_path(&dir.join("Postcard.mp4"), 42);
-        fs::remove_dir_all(dir).unwrap();
-        assert_ne!(free, taken);
         assert_eq!(pack_u64_pair(2560, 1440), (2560u64 << 32) | 1440);
         assert_eq!(
             Mp4ExportParams::validate(2560, 1440, 30, 180)
@@ -1137,6 +1142,28 @@ mod tests {
                 .bottom_up_default_stride_u32() as i32,
             -(2560 * 4)
         );
+    }
+
+    #[test]
+    fn an_unfinished_clip_leaves_nothing_behind_and_takes_nothing_else_with_it() {
+        let dir = std::env::temp_dir().join(format!("mistle-clip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("Winter.mp4");
+        let [ours, theirs] = [0, 1].map(|_| UnfinishedClip::beside(&target, 42).unwrap());
+        assert_ne!(ours.file, theirs.file);
+        assert!(ours.file.extension().is_some_and(|e| e == "mp4"));
+        for clip in [&ours, &theirs] {
+            fs::write(&clip.file, b"clip").unwrap();
+        }
+        drop(ours);
+        assert!(theirs.file.is_file());
+        fs::rename(&theirs.file, &target).unwrap();
+        drop(theirs);
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path(), target);
+        assert!(UnfinishedClip::beside(&dir.join("gone").join("a.mp4"), 1).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

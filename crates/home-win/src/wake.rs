@@ -14,12 +14,11 @@ pub struct Wake(AtomicU8);
 impl Wake {
     /// Called after adding to the queue. `post` says whether the message went out.
     pub fn request(&self, post: impl FnOnce() -> bool) {
-        let asked = self
-            .0
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                (state != POSTED).then_some(ASKED)
-            });
-        if asked.is_ok() && post() {
+        if self.0.load(Ordering::Acquire) == POSTED {
+            return;
+        }
+        self.0.store(ASKED, Ordering::Release);
+        if post() {
             let _ = self
                 .0
                 .compare_exchange(ASKED, POSTED, Ordering::AcqRel, Ordering::Acquire);
