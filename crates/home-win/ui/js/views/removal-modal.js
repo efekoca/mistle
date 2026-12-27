@@ -257,6 +257,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
 
   openDialog({
     ariaLabel: "Prepare to Uninstall Mistle",
+    initialFocus: (dialog) => dialog.querySelector('[data-focus-id="removal-close"]'),
     canClose: () => !isBusy(),
     onCleanup: () => {
       disposed = true;
@@ -264,7 +265,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
       unregister();
     },
     renderContent(dialog, handle) {
-      const scroll = h("div", { className: "modal-scroll" });
+      const scroll = h("div", {
+        className: "modal-scroll",
+        tabIndex: 0,
+        dataset: { focusId: "removal-steps" },
+      });
       const footer = h("div", { className: "modal-footer modal-actions spread" });
       dialog.appendChild(scroll);
       dialog.appendChild(footer);

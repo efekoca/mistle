@@ -81,6 +81,8 @@ test("a second wallpaper restore gets its own identical acknowledgement", (t) =>
   tick();
   for (let attempt = 0; attempt < 2; attempt++) {
     button("general-prepare-uninstall").listeners.click();
+    const body = [...modal].find((el) => el.className === "modal-scroll");
+    assert.equal(body.attributes.tabIndex, "0");
     button("removal-primary", modal).listeners.click();
     assert.deepEqual(sent.at(-1).command, restored.applied);
     state(restored);
