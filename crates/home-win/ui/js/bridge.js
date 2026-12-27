@@ -12,7 +12,6 @@ let nextJobId = 1;
 const pendingActions = new Map();
 const pendingClipboard = new Map();
 const exportListeners = new Map();
-const pendingSharedRings = new Map();
 const releasedBuffers = new WeakSet();
 const messageHandlers = new Set();
 
@@ -175,14 +174,6 @@ export function beginMp4Export({
 }) {
   const listener = { onSharedRing, onProgress, onDone, sharedBuffer: null };
   exportListeners.set(jobId, listener);
-  const pending = pendingSharedRings.get(jobId);
-  if (pending) {
-    pendingSharedRings.delete(jobId);
-    listener.sharedBuffer = pending.buffer;
-    if (listener.onSharedRing) {
-      listener.onSharedRing(pending);
-    }
-  }
   postRaw({
     type: "begin_mp4_export",
     job_id: jobId,
@@ -226,13 +217,6 @@ export function clearMp4ExportListener(jobId) {
     exportListeners.delete(jobId);
     const buffer = listener.sharedBuffer;
     listener.sharedBuffer = null;
-    if (buffer) releaseSharedBuffer(buffer);
-  }
-  const pending = pendingSharedRings.get(jobId);
-  if (pending) {
-    pendingSharedRings.delete(jobId);
-    const buffer = pending.buffer;
-    pending.buffer = null;
     if (buffer) releaseSharedBuffer(buffer);
   }
 }
@@ -284,13 +268,6 @@ function dispatchHostMessage(msg) {
           });
         }
       }
-      const pending = pendingSharedRings.get(msg.job_id);
-      if (pending) {
-        pendingSharedRings.delete(msg.job_id);
-        const buffer = pending.buffer;
-        pending.buffer = null;
-        if (buffer) releaseSharedBuffer(buffer);
-      }
       break;
     }
     default:
@@ -335,13 +312,8 @@ if (webview) {
         listener.onSharedRing(ring);
       }
     } else {
-      const prev = pendingSharedRings.get(meta.job_id);
-      if (prev && prev.buffer && prev.buffer !== buffer) {
-        const prevBuffer = prev.buffer;
-        prev.buffer = null;
-        releaseSharedBuffer(prevBuffer);
-      }
-      pendingSharedRings.set(meta.job_id, ring);
+      // The listener is installed before the request, so this job is already over.
+      releaseSharedBuffer(buffer);
     }
   });
 }

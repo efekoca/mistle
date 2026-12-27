@@ -265,3 +265,28 @@ test("Open Postcard moves focus to the preview below the tour", (t) => {
   assert.equal(focused.className, "postcard-stage");
   assert.equal(focused.attributes.tabIndex, "-1");
 });
+
+test("a shared frame buffer delivered after export ends is released", async (t) => {
+  const { allocExportJobId, beginMp4Export } = await import("../ui/js/bridge.js");
+  const released = [];
+  webview.releaseBuffer = (buffer) => released.push(buffer);
+  t.after(() => { delete webview.releaseBuffer; });
+  const deliver = (jobId, buffer) => webview.listeners.sharedbufferreceived({
+    additionalData: { type: "mp4_ring", job_id: jobId, slots: 2, frame_bytes: 4 },
+    getBuffer: () => buffer,
+  });
+  const active = new ArrayBuffer(8);
+  const late = new ArrayBuffer(8);
+  const first = allocExportJobId();
+  beginMp4Export({ jobId: first, onSharedRing: ({ buffer }) => assert.equal(buffer, active) });
+  deliver(first, active);
+  assert.equal(released.length, 0);
+  host({ type: "export_done", job_id: first, ok: true });
+  const second = allocExportJobId();
+  beginMp4Export({ jobId: second });
+  host({ type: "export_done", job_id: second, ok: false });
+  deliver(second, late);
+  assert.equal(released.length, 2);
+  assert.equal(released[0], active);
+  assert.equal(released[1], late);
+});
