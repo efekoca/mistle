@@ -173,6 +173,34 @@ mod tests {
     }
 
     #[test]
+    fn undo_finds_separate_places_around_a_ball_held_over_the_blade() {
+        let mut desks = Desks {
+            path: Some("objects.json".into()),
+            ..Desks::default()
+        };
+        let size = [800., 460.];
+        let displays = [("A".into(), size)];
+        desks.kept.screens.insert(
+            "A".into(),
+            vec![saved(108., &[8.]), saved(126., &[8.]), saved(300., &[20.])],
+        );
+        desks.desk("A", size, |d| {
+            assert!(d.grab([300., 440.], 0.));
+            d.drag([100., 410.], 0.1);
+        });
+        run(&mut desks, &displays);
+        desks.desk("A", size, |d| {
+            d.release(1.);
+            for _ in 0..30 {
+                d.step_on_desktop(DT, None, &[]);
+            }
+        });
+        desks.undo_removal(&displays, |_| Ok(())).unwrap();
+        let saved = &desks.to_save().unwrap().1.screens["A"];
+        assert!((saved[1].x - saved[2].x).abs() >= 16., "{saved:?}");
+    }
+
+    #[test]
     fn undo_brings_back_all_that_one_run_broke() {
         let objects = [
             saved(150., &[20., 14., 9.]),

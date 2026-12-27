@@ -137,7 +137,7 @@ impl Desks {
             }
             let mut restored_saved = removed.saved.clone();
             if !removed.replace && !existing.is_empty() {
-                let probe = Desk::new(size[0], size[1], &existing);
+                let mut probe = Desk::new(size[0], size[1], &existing);
                 for saved in &mut restored_saved {
                     let widest = saved.radii.iter().copied().fold(0.0, f64::max);
                     let height: f64 = saved.radii.iter().map(|r| 2.0 * r).sum();
@@ -150,6 +150,7 @@ impl Desks {
                     {
                         saved.x = x;
                     }
+                    probe.place(vec![Ball::new(saved.x, widest)]);
                 }
             }
             let mut desk = Desk::new(size[0], size[1], &restored_saved);
