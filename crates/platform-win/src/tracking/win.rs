@@ -693,24 +693,24 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
     })
 }
 
-fn shows_app(hwnd: HWND) -> bool {
+fn shown_app(hwnd: HWND) -> Option<WindowCandidate> {
     let own_pid = std::process::id();
-    read_candidate(hwnd, own_pid, false).is_some_and(|c| is_app_window(&c, own_pid))
+    read_candidate(hwnd, own_pid, false).filter(|c| is_app_window(c, own_pid))
 }
 
 /// Whether an app's window is in front, not the desktop, the taskbar or one of ours.
 pub(crate) fn app_in_front() -> bool {
-    // SAFETY: Takes nothing; `shows_app` tolerates a missing window.
-    shows_app(unsafe { GetForegroundWindow() })
+    // SAFETY: Takes nothing; `shown_app` tolerates a missing window.
+    shown_app(unsafe { GetForegroundWindow() }).is_some()
 }
 
 /// The apps' windows on show, the front one first.
-pub(crate) fn app_windows() -> Vec<HWND> {
+pub(crate) fn app_windows() -> Vec<(HWND, WindowCandidate)> {
     unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
-        if shows_app(hwnd) {
+        if let Some(app) = shown_app(hwnd) {
             // SAFETY: `found` points to the local below for the synchronous duration of
             // `EnumWindows`.
-            unsafe { &mut *(found.0 as *mut Vec<HWND>) }.push(hwnd);
+            unsafe { &mut *(found.0 as *mut Vec<(HWND, WindowCandidate)>) }.push((hwnd, app));
         }
         TRUE
     }
@@ -758,7 +758,8 @@ fn hand_back(front: HWND, others: &[usize]) {
     // SAFETY: Takes nothing.
     let active = unsafe { GetForegroundWindow() };
     let first = |w: &HWND| *w == front || *w == active;
-    if others.contains(&(active.0 as usize)) && app_windows().into_iter().find(first) == Some(front)
+    if others.contains(&(active.0 as usize))
+        && app_windows().into_iter().map(|(w, _)| w).find(first) == Some(front)
     {
         let (command, window) = (WPARAM(SC_HOTKEY as usize), LPARAM(front.0 as isize));
         // SAFETY: Tolerates windows that are gone.

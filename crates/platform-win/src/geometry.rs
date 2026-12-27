@@ -107,6 +107,17 @@ pub struct PixelRect {
     pub bottom: i32,
 }
 
+impl From<PixelRect> for Rect {
+    fn from(r: PixelRect) -> Self {
+        Self::new(
+            f64::from(r.left),
+            f64::from(r.top),
+            f64::from(r.width()),
+            f64::from(r.height()),
+        )
+    }
+}
+
 impl PixelRect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self {

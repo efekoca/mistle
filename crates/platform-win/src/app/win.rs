@@ -73,13 +73,13 @@ use super::{
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
-use crate::geometry::{DisplayLayout, is_candidate_ignored};
+use crate::geometry::{DisplayLayout, WindowCandidate, is_candidate_ignored};
 use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
 use crate::overlay::OverlayWindow;
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
-use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
+use crate::tracking::{self, SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
 use crate::wallpaper::{self, ComApartment, Library, MonitorTarget, WallpaperTime, WinManager};
 use crate::{Options, crash, displays, hide, instance, login, overlay, stats};
@@ -957,6 +957,17 @@ impl App {
             &self.monitor_rects,
             &self.monitor_keys,
         )
+    }
+
+    /// Whether the display at `anchor` is free of full-screen apps, also one without an overlay.
+    fn on_desktop(&self, shown: &[WindowCandidate], anchor: Option<(i32, i32)>) -> bool {
+        let monitors = &self.resolved_monitors.monitors;
+        let displays: Vec<_> = monitors.iter().map(|m| m.monitor.frame.into()).collect();
+        let inputs = PauseInputs {
+            monitors: &displays,
+            ..self.pause_inputs()
+        };
+        on_desktop(&inputs, shown, anchor)
     }
 
     fn update_foreground(&mut self, reading: ForegroundReading) -> ForegroundUpdate {
@@ -2302,9 +2313,15 @@ fn tray_anchor_or_cursor() -> Option<(i32, i32)> {
         .or_else(read_cursor_pos)
 }
 
+fn shown_apps() -> Vec<WindowCandidate> {
+    let windows = tracking::app_windows();
+    windows.into_iter().map(|(_, app)| app).collect()
+}
+
 fn build_panel() -> Panel {
     // `WM_TIMER` is low-priority in Win32; expire an overdue break before rendering the menu.
     let anchor = tray_anchor_or_cursor();
+    let shown = shown_apps();
     let (settings, status, event, event_available, can_remove, can_undo_remove, can_hide_else) =
         match try_with_app(|app| {
             if app
@@ -2337,7 +2354,7 @@ fn build_panel() -> Panel {
                 app.event_available(),
                 can_remove,
                 can_undo_remove,
-                on_desktop(&app.pause_inputs(), anchor),
+                app.on_desktop(&shown, anchor),
             )
         }) {
             BorrowApp::Ran(state) => state,
@@ -2457,9 +2474,10 @@ fn refused(refusals: &[(Action, &str)]) {
 
 fn hide_else() {
     let anchor = tray_anchor_or_cursor();
+    let shown = shown_apps();
     let BorrowApp::Ran(Some((control, settings))) = try_with_app(|app| {
         // A full-screen app can have come up while the menu was open.
-        if hide::active() || !on_desktop(&app.pause_inputs(), anchor) {
+        if hide::active() || !app.on_desktop(&shown, anchor) {
             return None;
         }
         app.layout_shown = Some(app.layout.clone());

@@ -78,7 +78,7 @@ pub(crate) fn start(control: HWND, settings: &Path) {
         eprintln!("Could not note what is hidden: {err}");
         return;
     }
-    let windows = tracking::app_windows();
+    let windows: Vec<_> = tracking::app_windows().into_iter().map(|w| w.0).collect();
     if !windows.is_empty() {
         minimise(true);
     }

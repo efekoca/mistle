@@ -36,7 +36,7 @@ use effects_render::{Params, SLOTS, Snow};
 
 use crate::ambient;
 use crate::displays::{self, KeyedMonitor, ResolvedMonitors};
-use crate::geometry::{DisplayLayout, Monitor, Taskbar, taskbar_surface};
+use crate::geometry::{DisplayLayout, Monitor, Taskbar, WindowCandidate, taskbar_surface};
 use crate::login::{Login, ProtocolStatus};
 use crate::objects;
 use crate::overlay;
@@ -465,16 +465,35 @@ fn full_screen(inputs: &PauseInputs<'_>) -> Vec<bool> {
     }
 }
 
-/// Whether the display at `anchor`, or any if it is on none, is free of full-screen apps.
-fn on_desktop(inputs: &PauseInputs<'_>, anchor: Option<(i32, i32)>) -> bool {
+/// Whether the display at `anchor`, or any if it is on none, is free of full-screen apps. `shown`
+/// are the apps' windows, the front one first: with the menu open the taskbar is the foreground.
+fn on_desktop(
+    inputs: &PauseInputs<'_>,
+    shown: &[WindowCandidate],
+    anchor: Option<(i32, i32)>,
+) -> bool {
     let full = full_screen(inputs);
+    let free = |i: usize| {
+        let display = inputs.monitors[i];
+        // Smaller windows can lie in front of a full-screen app as well as of a maximised one.
+        let filled = shown.iter().find_map(|w| {
+            let frame = Rect::from(w.frame);
+            let center = [frame.x + frame.width / 2.0, frame.y + frame.height / 2.0];
+            if is_framed_maximised(w.style) {
+                display.contains(center).then_some(false)
+            } else {
+                system::foreground_covers_monitor(frame, display).then_some(true)
+            }
+        });
+        !full[i] && filled != Some(true)
+    };
     let at = anchor.and_then(|(x, y)| {
         let at = [f64::from(x), f64::from(y)];
         inputs.monitors.iter().position(|m| m.contains(at))
     });
     match at {
-        Some(display) => !full[display],
-        None => full.contains(&false),
+        Some(display) => free(display),
+        None => (0..full.len()).any(free),
     }
 }
 
@@ -978,12 +997,7 @@ fn plan_monitor_specs(
                 monitor: *m,
                 key: keyed.key.clone(),
                 overlay_rect,
-                pixel_rect: Rect::new(
-                    f64::from(m.frame.left),
-                    f64::from(m.frame.top),
-                    f64::from(m.frame.width()),
-                    f64::from(m.frame.height()),
-                ),
+                pixel_rect: m.frame.into(),
                 taskbar,
             })
         })
@@ -3069,8 +3083,49 @@ mod tests {
                 monitor_keys: &[],
                 screens_off: &[],
             };
-            let found = [left, right, None].map(|anchor| on_desktop(&inputs, anchor));
+            let found = [left, right, None].map(|anchor| on_desktop(&inputs, &[], anchor));
             assert_eq!(found, free, "{notification:?} {foreground:?}");
+        }
+        // The taskbar is the foreground, and the windows behind it tell.
+        let inputs = PauseInputs {
+            user_paused: true,
+            on_break: false,
+            game_active: false,
+            system: SystemState::default(),
+            foreground: None,
+            foreground_verified_non_fullscreen: true,
+            monitors: &monitors,
+            monitor_keys: &[],
+            screens_off: &[],
+        };
+        let shown = |frame: [i32; 4], style| WindowCandidate {
+            id: 1,
+            pid: 7,
+            frame: PixelRect::from_xywh(frame[0], frame[1], frame[2], frame[3]),
+            work_area: Default::default(),
+            dwm_confirmed: true,
+            visible: true,
+            iconic: false,
+            cloaked: false,
+            style,
+            ex_style: 0,
+            has_owner: false,
+            layered_alpha: None,
+            class_name: "App".into(),
+        };
+        let film = shown([0, 0, 1920, 1080], 0);
+        let small = shown([100, 100, 800, 600], WS_CAPTION);
+        let maximised = shown(
+            [0, 0, 1920, 1032],
+            WS_CAPTION | crate::geometry::WS_MAXIMIZE,
+        );
+        for (windows, free) in [
+            (vec![film.clone()], [false, true, true]),
+            (vec![small.clone(), film.clone()], [false, true, true]),
+            (vec![small, maximised, film], [true, true, true]),
+        ] {
+            let found = [left, right, None].map(|anchor| on_desktop(&inputs, &windows, anchor));
+            assert_eq!(found, free, "{windows:?}");
         }
     }
 
