@@ -135,6 +135,10 @@ impl Target {
             .collect()
     }
 
+    pub fn available(&self) -> bool {
+        !self.surfaces.is_empty()
+    }
+
     #[cfg(test)]
     pub fn present(&self, draw: impl FnOnce(&Texture)) -> bool {
         self.present_if(|texture| {

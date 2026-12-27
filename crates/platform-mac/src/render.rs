@@ -658,7 +658,7 @@ impl ScreenRender {
                 cat::Display {
                     floor: s.frame.get().height,
                     dock: shelf,
-                    enabled: s.enabled.load(Relaxed),
+                    enabled: s.enabled.load(Relaxed) && s.target.available(),
                 }
             }),
         );
@@ -765,7 +765,7 @@ fn request_event(
 
 impl ScreenRender {
     fn can_start(&self) -> bool {
-        crate::pause::can_start_event(&self.paused, &self.pausing)
+        self.target.available() && crate::pause::can_start_event(&self.paused, &self.pausing)
     }
 
     fn visit_windows(&self, automatic: bool) -> Option<Vec<Window>> {
@@ -970,7 +970,7 @@ fn snowball_action(
                 .map(|(_, t)| t.ivars())
                 .find(|s| s.key.as_ref() == key)
                 .ok_or("Try again on a connected display.")?;
-            if s.paused.load(Relaxed) {
+            if s.paused.load(Relaxed) || !s.target.available() {
                 return Err("Wait for snow to resume on this display, then try again.");
             }
             let frame = s.frame.get();
