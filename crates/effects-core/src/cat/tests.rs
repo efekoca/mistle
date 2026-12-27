@@ -1287,6 +1287,29 @@ fn a_dock_cat_near_an_end_stays_on_a_shrinking_dock() {
 }
 
 #[test]
+fn a_cat_at_the_end_of_a_dock_that_has_shrunk_walks_back_in() {
+    for (x, facing) in [(750., Facing::Right), (350., Facing::Left)] {
+        for less in [0., 1., 28., 49.] {
+            let mut input = IDLE;
+            input.surface.dock = Some([300., 800.]);
+            let mut c = CatSchedule::new(1, x, stroll_timing());
+            c.facing = facing;
+            c.update(0, input, &[]);
+            input.surface.dock = Some([300. + less, 800. - less]);
+            // Hesper can meet her there as well.
+            c.update(50, input, &[]);
+            assert_eq!(c.seat(), Some(x), "{less}");
+            let mut now = 50;
+            while (c.x - x).abs() < 48. {
+                now += 50;
+                assert!(now < 600_000, "{facing:?} {less}");
+                assert!(c.update(now, input, &[]).on_dock);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_grows_beside_the_cat_pushes_her_along() {
     for (left, right) in [(560., 900.), (100., 440.)] {
         let mut input = IDLE;

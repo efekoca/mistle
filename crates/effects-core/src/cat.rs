@@ -1053,13 +1053,17 @@ impl CatSchedule {
         }
     }
 
+    /// Where the ground has been cut short before her, her tail may hang over its end in a turn.
+    /// Otherwise she could never leave that place.
     fn can_turn(&self) -> bool {
-        !self.nap.inside
-            && fits(
-                self.span,
-                self.x,
-                self.turn_margin.max(self.timing.edge_margin),
-            )
+        let edge = self.timing.edge_margin;
+        let room = edge.max(self.turn_margin);
+        let [left, right] = self.span;
+        let [behind, ahead] = match self.facing {
+            Facing::Right => [self.x - left, right - self.x],
+            Facing::Left => [right - self.x, self.x - left],
+        };
+        !self.nap.inside && behind >= room && (ahead >= room || ahead < edge)
     }
 
     /// Whether a guest has got behind her.
