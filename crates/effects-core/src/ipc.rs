@@ -498,6 +498,10 @@ impl Message {
     pub fn line(&self) -> String {
         let mut line = serde_json::to_string(self).expect("messages serialise");
         line.push('\n');
+        // Quoting a rejected command can make its error longer than the input.
+        if line.len() > MAX_LINE && matches!(self, Self::Error { .. }) {
+            return "{\"type\":\"error\",\"message\":\"line too long\"}\n".into();
+        }
         line
     }
 }
@@ -1347,6 +1351,21 @@ mod tests {
         assert!(send("a".repeat(62_000)).is_err());
         send("1-2-3".into()).unwrap();
         assert_eq!(settings.screens_off, ["1-2-3"]);
+    }
+
+    #[test]
+    fn rejecting_a_long_preset_name_keeps_the_reply_within_one_line() {
+        let mut input = String::from(r#"{"type":"set_wind","name":""#);
+        input.push_str(&"x".repeat(MAX_LINE - input.len() - 3));
+        input.push_str("\"}\n");
+        assert_eq!(input.len(), MAX_LINE);
+        let message = Command::parse(&input).unwrap().check().unwrap_err();
+        let reply = Message::Error { message }.line();
+        assert!(reply.len() <= MAX_LINE);
+        assert!(matches!(
+            serde_json::from_str(&reply),
+            Ok(Message::Error { .. })
+        ));
     }
 
     #[test]
