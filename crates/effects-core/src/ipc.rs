@@ -19,9 +19,9 @@ pub const VERSION: u32 = 3;
 /// The longest line either side accepts, newline included.
 pub const MAX_LINE: usize = 64 * 1024;
 
-/// Home to the agent. A setting is given its value rather than toggled, so sending it twice is
-/// harmless. Actions on the desktop and breaks happen again each time: never resend one because its
-/// answer was lost.
+/// Home to the agent. A setting is given its value rather than toggled, so sending it twice stores
+/// the same. What it asks of the system, actions on the desktop and breaks happen again each time:
+/// never resend a command because its answer was lost.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {

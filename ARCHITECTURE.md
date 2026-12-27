@@ -29,7 +29,7 @@ flowchart LR
 
 The agent is a Rust binary and owns every setting. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and a named pipe on Windows, one JSON object per line.
 
-Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. Commands set a value instead of toggling it, so sending one twice does no harm. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
+Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. A setting is sent as its new value and never as a toggle, so a second copy of the command stores the same thing. It may still ask the system again, and actions such as making a snowball happen every time. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
 
 ## Crates
 
