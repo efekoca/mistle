@@ -147,6 +147,27 @@ impl Game {
 }
 
 #[test]
+fn a_ball_pinned_against_a_snowman_cannot_keep_the_cat_off_screen() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.cat = g.cat.arriving(&g.snow);
+    let saved = [
+        Saved {
+            x: 10.,
+            radii: vec![8.],
+        },
+        Saved {
+            x: 34.,
+            radii: vec![8., 8.],
+        },
+    ];
+    g.desk = Desk::new(576., 324., &saved);
+    for _ in 0..30 * 30 {
+        g.step();
+    }
+    assert!(g.cat.drawing.uniforms.anchor[0] >= REACH as f32);
+}
+
+#[test]
 fn no_capture_leaves_the_snowball_in_motion_without_a_hit_target() {
     let mut g = Game::empty(30, CatTiming::default());
     g.throw(50., 30., -150., -30.);

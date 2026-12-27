@@ -1013,6 +1013,7 @@ impl CatSchedule {
     fn room(&self, distance: f64) -> bool {
         let margin = self.timing.edge_margin;
         let [mut a, mut b] = self.span;
+        let entering = self.arrival.is_some() && self.x < a + margin;
         if self.arrival.is_some() {
             // It has to clear the edge it comes in over, even if a Dock turns up right there.
             b = b.max(a + 2. * margin + self.timing.cycle_distance);
@@ -1023,7 +1024,7 @@ impl CatSchedule {
         let clear = if to < self.x {
             to - NOSE >= left
         } else {
-            to + NOSE <= right
+            entering || to + NOSE <= right
         };
         clear && !self.nap.inside && fits([a, b], to, margin)
     }
