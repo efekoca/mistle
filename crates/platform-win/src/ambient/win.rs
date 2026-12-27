@@ -1264,7 +1264,6 @@ impl HostState {
                 return;
             }
             self.topology = discovered;
-            self.topology_retry.reset();
             need_reconcile = true;
             stats::event(format!("scene motion · attached topology {discovered:?}"));
         }
@@ -1287,7 +1286,6 @@ impl HostState {
                 Ok(mgpu) => {
                     self.gpu_was_hardware = mgpu.gpu.info().driver == Driver::Hardware;
                     self.gpu = Some(mgpu);
-                    self.gpu_retry.reset();
                     need_reconcile = true;
                 }
                 Err(err) => {
@@ -1302,6 +1300,7 @@ impl HostState {
             if !self.reconcile_monitors(&desired) {
                 return;
             }
+            self.topology_retry.reset();
             self.reconcile_needed = false;
             self.last_reconcile_ns = Some(now_ns);
         } else {
@@ -1514,6 +1513,7 @@ impl HostState {
     fn render_due_frames(&mut self) {
         let now = stats::since_start();
         let mut device_loss_reason: Option<String> = None;
+        let mut presented = false;
         self.frame_busy = false;
         let wind = self.state.weather.at(now, 1.0).presets.1;
 
@@ -1568,6 +1568,7 @@ impl HostState {
                         }
                         mon.clock = Some(next_clock);
                         mon.light = light;
+                        presented = true;
                     }
                     Ok(false) => {
                         self.frame_busy = true;
@@ -1587,6 +1588,9 @@ impl HostState {
 
         if let Some(reason) = device_loss_reason {
             self.handle_device_loss(&reason);
+        } else if presented {
+            // A device that was created can still fail with every surface.
+            self.gpu_retry.reset();
         }
     }
 
