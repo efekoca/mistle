@@ -581,7 +581,7 @@ impl DesktopStore {
     /// Queues an asynchronous save of every display's desktop objects on `"mistle-objects"`.
     pub fn save_async(&self) {
         self.send_async(|inner| {
-            let pending = inner.desktop.lock().unwrap().desks.to_save();
+            let pending = inner.desktop.lock().unwrap().desks.take_write();
             let Some(snapshot) = pending else { return };
             let result = write_objects(snapshot);
             let changed = {
@@ -1160,21 +1160,26 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_saves_a_box_released_after_the_last_frame() {
-        let dir = TempDir::new("last-release");
-        let store =
-            DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
-        store.desk("A", [800., 500.], |desk, _, _, _| {
-            desk.set_cozy_box(true);
-            desk.step_on_desktop(1. / 30., None, &[]);
-            let [x, y] = desk.cozy_box_base().unwrap();
-            assert!(desk.grab([x, y - 12.], 0.));
-            desk.drag([300., y - 12.], 0.1);
-            desk.release(0.2);
-        });
-        store.shutdown();
-        let saved = Objects::load(&dir.path().join("objects.json"));
-        assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
+    fn shutdown_saves_a_box_released_either_side_of_the_last_frame() {
+        for stepped in [true, false] {
+            let dir = TempDir::new("last-release");
+            let store =
+                DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+            store.desk("A", [800., 500.], |desk, _, _, _| {
+                desk.set_cozy_box(true);
+                desk.step_on_desktop(1. / 30., None, &[]);
+                let [x, y] = desk.cozy_box_base().unwrap();
+                assert!(desk.grab([x, y - 12.], 0.));
+                desk.drag([300., y - 12.], 0.1);
+                desk.release(0.2);
+                if stepped {
+                    assert!(desk.step_on_desktop(1. / 30., None, &[]));
+                }
+            });
+            store.shutdown();
+            let saved = Objects::load(&dir.path().join("objects.json"));
+            assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
+        }
     }
 
     #[test]

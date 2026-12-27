@@ -160,7 +160,7 @@ fn report_error() {
 /// Writes every screen's objects.
 pub(crate) fn save() {
     WRITES.exec_async(|| {
-        let pending = DESKTOP.lock().unwrap().desks.to_save();
+        let pending = DESKTOP.lock().unwrap().desks.take_write();
         let Some(snapshot) = pending else { return };
         let result = write_objects(snapshot);
         let mut desktop = DESKTOP.lock().unwrap();

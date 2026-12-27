@@ -566,6 +566,8 @@ pub struct Desk {
     splats: Vec<Splat>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
+    /// A frame requested a write, but the writer may still be waiting on the main thread.
+    save_requested: bool,
     snowballs_edited: bool,
     /// Balls in a snowman the user has just built or grown, or zero.
     new_snowman: usize,
@@ -604,6 +606,7 @@ impl Desk {
             grooves: Vec::new(),
             splats: Vec::new(),
             unsaved: false,
+            save_requested: false,
             snowballs_edited: false,
             new_snowman: 0,
             last_dock: None,
@@ -1211,6 +1214,7 @@ impl Desk {
         let save = self.unsaved && settled;
         if save {
             self.unsaved = false;
+            self.save_requested = true;
             self.before_drag = None;
         }
         save
@@ -2327,9 +2331,19 @@ impl Desks {
         Some((path, objects))
     }
 
-    /// A release can happen after the last render tick that would have requested a save.
+    /// Only the writer taking a snapshot can retire a frame's request.
+    pub fn take_write(&mut self) -> Option<(PathBuf, Objects)> {
+        for (_, desk) in &mut self.desks {
+            desk.save_requested = false;
+        }
+        self.to_save()
+    }
+
+    /// A release can happen either side of the last frame before quit.
     pub fn has_unsaved_changes(&self) -> bool {
-        self.desks.iter().any(|(_, desk)| desk.unsaved)
+        self.desks
+            .iter()
+            .any(|(_, desk)| desk.unsaved || desk.save_requested)
     }
 
     /// Let each screen choose a fresh spot on its next frame, including after reconnecting.
