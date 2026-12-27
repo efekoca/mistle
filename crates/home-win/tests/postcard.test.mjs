@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadPostcardScene, PostcardRenderer, postcardTreeLayout } from "../ui/js/postcard-render.js";
 
@@ -37,6 +38,38 @@ test("a postcard is never made without artwork that its design shows", async (t)
   }
   await assert.rejects(
     loadPostcardScene({ ...spec, tree: null, mode: "rich" }), /^Error: The crystal artwork is unavailable/);
+});
+
+test("a snow without its crystals or their preset is never shown as plain dots", async (t) => {
+  const { Image, DOMParser, Path2D, fetch } = globalThis;
+  t.after(() => Object.assign(globalThis, { Image, DOMParser, Path2D, fetch }));
+  const { presets } = JSON.parse(readFileSync(new URL("../../../assets/art/flakes.json", import.meta.url)));
+  const path = { getAttribute: () => "M0 0 L1 1 L0 1 Z" };
+  const symbol = { getAttribute: () => "a", querySelector: () => path };
+  const manifest = { cell: 16, flakes: [{ id: "a", smallPool: true }], presets };
+  globalThis.Image = class { set src(url) { this.onload(); } };
+  globalThis.DOMParser = class { parseFromString() { return { querySelectorAll: () => [symbol] }; } };
+  globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() {} };
+  globalThis.fetch = async () => ({ ok: true, text: async () => "", json: async () => manifest });
+  const load = (mode, size) =>
+    loadPostcardScene({ scene: "pine-valley", mode, size, balls: [], density: "Heavy" });
+  for (const mode of ["subtle", "rich"]) {
+    for (const size of ["small", "medium"]) {
+      const { snow } = await load(mode, size);
+      assert.ok([...snow.near, ...snow.far].some((flake) => flake.crystal), `${mode} ${size}`);
+    }
+  }
+  const lost = /^Error: The crystal artwork is unavailable/;
+  const { modes, sizeScales } = presets;
+  const [rich] = modes.filter((mode) => mode.id === "rich");
+  for (const field of ["minDepth", "crystalShare", "crystalSizePt", "crystalAlpha"]) {
+    manifest.presets = { sizeScales, modes: [{ ...rich, [field]: undefined }] };
+    await assert.rejects(load("rich", "small"), lost, field);
+  }
+  manifest.presets = { sizeScales, modes: [] };
+  await assert.rejects(load("rich", "small"), lost);
+  manifest.presets = { sizeScales: {}, modes };
+  await assert.rejects(load("rich", "medium"), lost);
 });
 
 test("both layers of snow loop for every clip length and wind", async () => {

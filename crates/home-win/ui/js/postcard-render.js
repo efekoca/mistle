@@ -346,20 +346,13 @@ const STAGE_SPAN_Y = 800; // -40..760
 const TWO_PI = Math.PI * 2;
 
 class PostcardSnow {
-  constructor(card, crystalArt) {
+  constructor(card, crystals) {
     this.wind = WIND_PRESETS[card.wind] ?? WIND_PRESETS.Breeze;
     this.near = [];
     this.far = [];
 
     const count = DENSITY_COUNTS[card.density] ?? 420;
-    const modePreset =
-      crystalArt && card.mode !== "natural"
-        ? crystalArt.manifest.presets.modes.find((m) => m.id === card.mode) || null
-        : null;
-    const sizeScale =
-      crystalArt && crystalArt.manifest.presets.sizeScales
-        ? crystalArt.manifest.presets.sizeScales[card.size] ?? 1.0
-        : 1.0;
+    const preset = crystals?.preset;
 
     let seed = 0x91c4ea39n;
     const MASK64 = 0xffffffffffffffffn;
@@ -378,13 +371,13 @@ class PostcardSnow {
       let alpha = 0.28 + 0.6 * depth;
       let crystal = null;
 
-      if (modePreset && depth > modePreset.minDepth && roll < modePreset.crystalShare) {
-        const accent = depth > 0.86 && roll < modePreset.rareHeroShare;
-        const range = accent ? modePreset.rareHeroSizePt : modePreset.crystalSizePt;
-        size = (range[0] + (range[1] - range[0]) * depth) * sizeScale;
-        const op = modePreset.crystalAlpha;
+      if (preset && depth > preset.minDepth && roll < preset.crystalShare) {
+        const accent = depth > 0.86 && roll < preset.rareHeroShare;
+        const range = accent ? preset.rareHeroSizePt : preset.crystalSizePt;
+        size = (range[0] + (range[1] - range[0]) * depth) * crystals.scale;
+        const op = preset.crystalAlpha;
         alpha = op[0] + (op[1] - op[0]) * depth;
-        const pool = accent || size >= 15.5 ? crystalArt.all : crystalArt.small;
+        const pool = accent || size >= 15.5 ? crystals.all : crystals.small;
         crystal = pool[Math.min(pool.length - 1, Math.floor(variant * pool.length))];
       }
 
@@ -512,6 +505,23 @@ function artwork(name, loading) {
   });
 }
 
+/** The crystals, with how many, how large and how clear they are in this snow. */
+async function loadCrystals({ mode, size }) {
+  const { manifest, all, small } = await loadFlakeCrystals();
+  const { modes, sizeScales } = manifest.presets;
+  const preset = modes.find((m) => m.id === mode);
+  const scale = sizeScales[size];
+  const { minDepth, crystalShare, rareHeroShare, crystalSizePt, rareHeroSizePt, crystalAlpha } = preset;
+  const ranges = [...crystalSizePt, ...rareHeroSizePt, ...crystalAlpha];
+  if (
+    ranges.length !== 6 ||
+    ![scale, minDepth, crystalShare, rareHeroShare, ...ranges].every(Number.isFinite)
+  ) {
+    throw new Error(`The preset of ${mode} snow is incomplete.`);
+  }
+  return { all, small, preset, scale };
+}
+
 export async function loadPostcardScene(spec, hostInfo) {
   if (!spec.scene) {
     throw new Error("Choose a Mistle scene in Wallpaper to make a postcard.");
@@ -519,15 +529,15 @@ export async function loadPostcardScene(spec, hostInfo) {
   const ownGifts =
     spec.tree && !spec.tree.plain && spec.treeGifts?.enabled && spec.treeGifts.items.length > 0;
   const dressed = spec.balls.length > 0 && spec.style !== "plain";
-  const [background, treeAtlas, giftsAtlas, outfitAtlas, crystalArt] = await Promise.all([
+  const [background, treeAtlas, giftsAtlas, outfitAtlas, crystals] = await Promise.all([
     artwork("scene", loadImage(wallpaperPreviewUrl(hostInfo, spec.scene, spec.time))),
     spec.tree ? artwork("tree", loadTreeAtlas()) : null,
     ownGifts ? artwork("tree", loadGiftsAtlas()) : null,
     dressed ? artwork("character", loadSnowmanAtlas()) : null,
-    spec.mode !== "natural" ? artwork("crystal", loadFlakeCrystals()) : null,
+    spec.mode !== "natural" ? artwork("crystal", loadCrystals(spec)) : null,
   ]);
 
-  const snow = new PostcardSnow(spec, crystalArt);
+  const snow = new PostcardSnow(spec, crystals);
   return { spec, background, treeAtlas, giftsAtlas, outfitAtlas, snow };
 }
 
