@@ -1172,34 +1172,18 @@ fn persist_wallpaper_before(
 }
 
 /// While a monitor's EDID cannot be read, the monitor goes by the serial 0. The picture recorded
-/// then follows it to its own key, or nothing would bring it back. Two such twins are told apart by
-/// their connections.
+/// then follows it to its own key, or nothing would bring it back.
 fn follow_serials(before: &mut Previous, keys: &DisplayKeys, monitors: &[KeyedMonitor]) -> bool {
     let recorded = before.keys();
     let mut moved = false;
     for (key, _) in &mut before.0 {
-        let mut parts = key.splitn(4, '-');
-        let (Some(vendor), Some(model), Some("0")) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let model = format!("{vendor}-{model}-");
-        let unit = match parts.next().map(|twin| twin.strip_prefix('u')) {
-            None => keys.primary(key),
-            Some(twin) => match twin.map(|unit| u32::from_str_radix(unit, 16)) {
-                Some(Ok(unit)) => Some(unit),
-                _ => continue,
-            },
-        };
-        let mut same = monitors.iter().filter(|m| {
-            m.key.starts_with(&model) && unit.is_none_or(|unit| m.monitor.display.unit == unit)
-        });
-        // A twin that has no serial either is another monitor, and so is one with its own picture.
-        if let (Some(only), None) = (same.next(), same.next())
-            && !only.key.starts_with(key.as_str())
-            && !recorded.contains(&only.key)
+        let place = keys.place(key);
+        let known = |m: &&KeyedMonitor| place == Some(m.monitor.display.id);
+        // A monitor with a picture of its own keeps that one.
+        if let Some(now) = monitors.iter().find(known)
+            && !recorded.contains(&now.key)
         {
-            key.clone_from(&only.key);
+            key.clone_from(&now.key);
             moved = true;
         }
     }
@@ -4434,7 +4418,7 @@ mod tests {
             id: 200,
         };
 
-        // Single monitor at startup needs no collision record.
+        // A single monitor at startup keeps the plain key. Without a serial, its place is noted.
         let dir = std::env::temp_dir().join(format!(
             "mistle-win-app-display-keys-{}",
             std::process::id()
@@ -4443,9 +4427,13 @@ mod tests {
         let path = dir.join("settings.json");
         let mut store = SettingsStore::open(Settings::default(), Some(path.clone()));
         let initial = store.remember_displays(&[], &[twin_a]);
-        assert!(!initial.changed);
-        assert!(store.settings.display_keys.is_empty());
         assert_eq!(initial.keys(), ["10ac-d0e4-0"]);
+        assert_eq!(store.settings.display_keys.place("10ac-d0e4-0"), Some(100));
+        assert!(
+            !store
+                .remember_displays(&initial.displays(), &[twin_a])
+                .changed
+        );
 
         // Plugging in an identical twin on a screens-changed rebuild updates `display_keys` and
         // preserves the existing monitor's key.
@@ -4512,24 +4500,35 @@ mod tests {
             store.settings.wallpaper_before.keys()
         };
         let keys = ["10ac-d0e4-0", "10ac-d0e-0"];
-        assert_eq!(recorded(&keys, &[], &[known]), ["10ac-d0e4-b0b", keys[1]]);
-        // It could belong to either of two twins, and still belongs to one without a serial.
-        for monitors in [&[known, other][..], &[monitor(0, 1)], &[]] {
-            assert_eq!(recorded(&keys, &[], monitors), keys);
+        let unread = monitor(0, 1);
+        for monitors in [&[known][..], &[other, known]] {
+            let followed = ["10ac-d0e4-b0b", keys[1]];
+            assert_eq!(recorded(&keys, &[unread], monitors), followed);
+        }
+        // It is not for a monitor elsewhere, nor for any while its own still has no serial.
+        for monitors in [&[other][..], &[unread, other], &[]] {
+            assert_eq!(recorded(&keys, &[unread, other], monitors), keys);
         }
         // A monitor that has its own record keeps it.
         let own = ["10ac-d0e4-0", "10ac-d0e4-b0b"];
-        assert_eq!(recorded(&own, &[], &[known]), own);
+        assert_eq!(recorded(&own, &[unread], &[known]), own);
 
         // Of twins that were both without a serial, each goes on with its own.
-        let twins = [monitor(0, 1), monitor(0, 2)];
-        let keys = ["10ac-d0e4-0", "10ac-d0e4-0-u2"];
-        for (monitors, followed) in [
-            (&[known][..], ["10ac-d0e4-b0b", keys[1]]),
-            (&[other], [keys[0], "10ac-d0e4-ca7"]),
-            (&[other, known], ["10ac-d0e4-b0b", "10ac-d0e4-ca7"]),
+        let mut across = [monitor(0, 1), monitor(0, 1), other];
+        across[1].display.id = 2;
+        across[2].display.unit = 1;
+        for (twins, second, other) in [
+            ([unread, monitor(0, 2)], "10ac-d0e4-0-u2", other),
+            ([across[0], across[1]], "10ac-d0e4-0-d2", across[2]),
         ] {
-            assert_eq!(recorded(&keys, &twins, monitors), followed);
+            let keys = ["10ac-d0e4-0", second];
+            for (monitors, followed) in [
+                (&[known][..], ["10ac-d0e4-b0b", second]),
+                (&[other], [keys[0], "10ac-d0e4-ca7"]),
+                (&[other, known], ["10ac-d0e4-b0b", "10ac-d0e4-ca7"]),
+            ] {
+                assert_eq!(recorded(&keys, &twins, monitors), followed);
+            }
         }
     }
 

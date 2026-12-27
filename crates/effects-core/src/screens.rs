@@ -23,9 +23,14 @@ impl DisplayKeys {
         self.0.is_empty()
     }
 
-    /// The connection that goes by the plain `key`, once another screen had the same one.
-    pub fn primary(&self, key: &str) -> Option<u32> {
-        self.0.get(key).copied()
+    /// Notes where the screen is that goes by `key` without a serial.
+    pub fn note_place(&mut self, key: &str, id: u32) {
+        self.0.insert(format!("{key}/at"), id);
+    }
+
+    /// Where that screen was last.
+    pub fn place(&self, key: &str) -> Option<u32> {
+        self.0.get(&format!("{key}/at")).copied()
     }
 
     pub fn resolve(&mut self, before: &[Display], now: &[Display]) -> Vec<String> {

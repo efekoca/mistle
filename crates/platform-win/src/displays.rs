@@ -266,6 +266,11 @@ pub fn resolve_monitor_keys(
     let now: Vec<Display> = monitors.iter().map(|m| m.display).collect();
     let mut display_keys = previous_keys.clone();
     let keys = display_keys.resolve(before, &now);
+    for (display, key) in now.iter().zip(&keys) {
+        if display.serial == 0 {
+            display_keys.note_place(key, display.id);
+        }
+    }
     let changed = display_keys != *previous_keys;
     let monitors = monitors
         .iter()
@@ -601,7 +606,10 @@ mod tests {
         let r2 = resolve(Some(&r1), &[mon(2, 0, 2560, 1440, r"\\.\DISPLAY1", &p2)]);
         assert_eq!(r1.keys(), ["10ac-d0e4-0"]);
         assert_eq!(r2.keys(), ["10ac-d0e4-0"]);
-        assert!(r2.display_keys.is_empty());
+        // What follows it is only the note of where it was last.
+        let place = |r: &ResolvedMonitors| r.display_keys.place("10ac-d0e4-0");
+        assert_eq!(place(&r2), Some(r2.monitors[0].monitor.display.id));
+        assert_ne!(place(&r1), place(&r2));
     }
 
     #[test]
