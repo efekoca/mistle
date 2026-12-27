@@ -59,16 +59,17 @@ use super::{
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
     WALLPAPER_OPENING, advance_wallpaper_with, align_wallpaper_ownership,
-    apply_wallpaper_command_with, build_motion_state, build_panel_model, classify_foreground_game,
-    copy_wallpaper_fields, covered_motion_monitors, effective_taskbars, evaluate_pause,
-    format_power_setup, format_screen_setup, format_snow_setup, is_framed_maximised,
-    is_wallpaper_setting_change, merge_wallpaper_ownership, pair_wallpaper_ownership,
-    plan_break_timer, plan_console_attach, plan_layout_change, plan_monitor_specs,
-    recipe_scene_command, recovery_delay_ms, recovery_pause_decision, resolve_home_exe_current,
-    resolve_tray_make_screen, resolve_wallpaper_timer, restore_wallpaper_on_exit_with,
-    sync_tracking_counters, sync_wallpaper_with, system_time_to_unix_ms,
-    system_transition_rechecks_break, take_tray_sync, taskbar_wait, unix_ms_to_filetime_ticks,
-    update_resolved_monitors, wallpaper_open_delay_ms, window_corner_radius,
+    apply_wallpaper_command_with, build_motion_state, build_panel_model, clamp_timer_ms,
+    classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors, effective_taskbars,
+    evaluate_pause, format_power_setup, format_screen_setup, format_snow_setup,
+    is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership,
+    pair_wallpaper_ownership, plan_break_timer, plan_console_attach, plan_layout_change,
+    plan_monitor_specs, recipe_scene_command, recovery_delay_ms, recovery_pause_decision,
+    resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
+    restore_wallpaper_on_exit_with, sync_tracking_counters, sync_wallpaper_with,
+    system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync, taskbar_wait,
+    unix_ms_to_filetime_ticks, update_resolved_monitors, wallpaper_open_delay_ms,
+    window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
@@ -112,6 +113,7 @@ const TIMER_WALLPAPER_CHANGE: usize = 5;
 const TIMER_HESPER_POLL: usize = 6;
 const TIMER_MOTION_COVER_PAUSE: usize = 7;
 const TIMER_HIDE_FOLLOW: usize = 8;
+const TIMER_HOME: usize = 9;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 /// The taskbar is back in its place well before this after it was told to stay.
@@ -371,10 +373,26 @@ struct App {
     login_slot: Arc<LoginSlot>,
     reports: ReportSession,
     home: Option<Home>,
+    home_retry: RetryBackoff,
     updates: StateUpdates,
 }
 
 impl App {
+    /// Tries again later when it fails, or Home could not reach the agent until the next launch.
+    fn listen_for_home(&mut self) {
+        if !self.store.is_saving() {
+            return;
+        }
+        let window = UiWindow::new(self.control_hwnd);
+        self.home = Home::listen(window, self.store.wallpaper_time());
+        let retry = &mut self.home_retry;
+        let wait = self.home.is_none().then(|| retry.record_failure(0));
+        self.set_timer(
+            TIMER_HOME,
+            wait.map(|ns| clamp_timer_ms(u128::from(ns / 1_000_000))),
+        );
+    }
+
     fn set_timer(&self, id: usize, ms: Option<u32>) {
         apply_timer(self.control_hwnd, id, ms);
     }
@@ -1270,6 +1288,7 @@ impl App {
             TIMER_HESPER_POLL,
             TIMER_MOTION_COVER_PAUSE,
             TIMER_HIDE_FOLLOW,
+            TIMER_HOME,
         ] {
             self.set_timer(id, None);
         }
@@ -2702,12 +2721,6 @@ fn run_inner(options: Options) -> Result<(), String> {
     TRACKING_PENDING.with(|cell| *cell.borrow_mut() = Some(tracking_pending));
     let mut pause_events = PauseEventTracker::default();
     pause_events.reset(built.rects.len(), stats::since_start());
-    let initial_wallpaper_time = store.wallpaper_time();
-    let home = if saving {
-        Home::listen(ui_window, initial_wallpaper_time)
-    } else {
-        None
-    };
     let ambient = saving.then(ambient::Controller::new);
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -2762,10 +2775,12 @@ fn run_inner(options: Options) -> Result<(), String> {
             login: LoginState::default(),
             login_slot: Arc::new(LoginSlot::new()),
             reports,
-            home,
+            home: None,
+            home_retry: RetryBackoff::REFUSED,
             updates: StateUpdates::default(),
         });
     });
+    let _ = try_with_app(App::listen_for_home);
 
     WATCHER.with(|cell| *cell.borrow_mut() = Some(watcher));
     FOREGROUND_HOOK.set(EventHook::foreground());
@@ -2944,6 +2959,9 @@ unsafe extern "system" fn control_wnd_proc(
             }
             TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
+            TIMER_HOME => {
+                let _ = try_with_app(App::listen_for_home);
+            }
             TIMER_HIDE_FOLLOW => {
                 apply_timer(hwnd, TIMER_HIDE_FOLLOW, None);
                 if hide::follow(TIMER_HIDE_FOLLOW, false, None) {
