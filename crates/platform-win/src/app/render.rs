@@ -162,10 +162,10 @@ const SURPRISE_MAX_AGE: Duration = Duration::from_millis(500);
 
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
-    /// `fades` lets the snow fall on for a moment where it stops, since only the user stops it.
+    /// Where it `fades`, the snow falls on for a moment, since only the user stops it.
     SetActive {
         active: Vec<bool>,
-        fades: bool,
+        fades: Vec<bool>,
     },
     SnowfallStopped,
     SetEnabled(Vec<bool>),
@@ -636,7 +636,7 @@ struct RenderState {
     refused_retry: RetryBackoff,
     /// The monitors the last pause decision left on, and whether the others may fade out.
     active: Vec<bool>,
-    fades: bool,
+    fades: Vec<bool>,
     kept_cat: Option<KeptResident>,
     ledger: Ledger<ID3D11Buffer>,
     surface_check: SurfaceCheck,
@@ -692,7 +692,7 @@ impl RenderState {
             refused: Vec::new(),
             refused_retry: RetryBackoff::REFUSED,
             active: Vec::new(),
-            fades: false,
+            fades: Vec::new(),
             kept_cat: None,
             ledger: Ledger::default(),
             surface_check: SurfaceCheck::new(),
@@ -1281,7 +1281,7 @@ impl RenderState {
             self.emit(RenderEvent::SurfacesDropped(generation));
         }
         self.active = layout.active;
-        self.fades = false;
+        self.fades.clear();
         self.refused = layout.monitors.into_iter().enumerate().collect();
         self.add_refused();
         self.discard_missing_cat();
@@ -1384,7 +1384,8 @@ impl RenderState {
         for mon in &mut self.monitors {
             let should_render = self.active.get(mon.ui_index).copied().unwrap_or(false);
             let was_active = mon.active;
-            if !should_render && self.fades && mon.fade_out(now_ns) {
+            let fades = self.fades.get(mon.ui_index).copied().unwrap_or(false);
+            if !should_render && fades && mon.fade_out(now_ns) {
                 clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
                 continue;
             }

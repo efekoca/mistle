@@ -395,11 +395,6 @@ impl PauseDecision {
         !self.stops_snowfall() || system.notification.is_user_away()
     }
 
-    /// Whether only the user's own pause stops the snow. Anything else needs the screen at once.
-    fn fades(&self, system: SystemState) -> bool {
-        self.state == PanelState::Paused && !is_system_idle(system)
-    }
-
     fn paused(count: usize, state: PanelState, poll_fullscreen: bool) -> Self {
         Self {
             active: vec![false; count],
@@ -531,6 +526,19 @@ fn evaluate_pause(inputs: &PauseInputs<'_>) -> PauseDecision {
         poll_fullscreen,
         state,
     }
+}
+
+/// Where only the user's own pause stops the snow. Anything else needs the screen at once.
+fn fading(inputs: &PauseInputs<'_>) -> Vec<bool> {
+    let without_it = PauseInputs {
+        user_paused: false,
+        ..inputs.clone()
+    };
+    let falls = evaluate_pause(&without_it).active;
+    falls
+        .iter()
+        .map(|&falls| falls && inputs.user_paused)
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2953,21 +2961,32 @@ mod tests {
 
     #[test]
     fn only_the_pause_the_user_asked_for_lets_the_snow_fade() {
-        let monitors = [Rect::new(0.0, 0.0, 1920.0, 1080.0)];
+        let monitors = [0.0, 1920.0].map(|x| Rect::new(x, 0.0, 1920.0, 1080.0));
         let awake = SystemState::default();
         let locked = SystemState {
             session_locked: true,
             ..awake
         };
         for (user_paused, on_break, game_active, system, foreground, fades) in [
-            (true, false, false, awake, None, true),
-            (true, false, false, locked, None, false),
-            (false, false, false, locked, None, false),
-            (false, true, false, awake, None, false),
-            (false, false, true, awake, None, false),
-            (false, false, false, awake, Some(monitors[0]), false),
+            (true, false, false, awake, None, [true, true]),
+            (true, false, false, locked, None, [false, false]),
+            (false, false, false, locked, None, [false, false]),
+            (false, true, false, awake, None, [false, false]),
+            (false, false, true, awake, None, [false, false]),
+            (
+                false,
+                false,
+                false,
+                awake,
+                Some(monitors[0]),
+                [false, false],
+            ),
+            // Another reason beside the pause.
+            (true, true, false, awake, None, [false, false]),
+            (true, false, true, awake, None, [false, false]),
+            (true, false, false, awake, Some(monitors[0]), [false, true]),
         ] {
-            let decision = evaluate_pause(&PauseInputs {
+            let inputs = PauseInputs {
                 user_paused,
                 on_break,
                 game_active,
@@ -2977,9 +2996,9 @@ mod tests {
                 monitors: &monitors,
                 monitor_keys: &[],
                 screens_off: &[],
-            });
-            assert_eq!(decision.active, [false]);
-            assert_eq!(decision.fades(system), fades, "{:?}", decision.state);
+            };
+            assert!(!evaluate_pause(&inputs).active[0]);
+            assert_eq!(fading(&inputs), fades, "{inputs:?}");
         }
     }
 

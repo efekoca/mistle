@@ -61,7 +61,7 @@ use super::{
     WALLPAPER_OPENING, WALLPAPER_RETRY_MS, advance_wallpaper_with, align_wallpaper_ownership,
     apply_wallpaper_command_with, build_motion_state, build_panel_model, clamp_timer_ms,
     classify_foreground_game, copy_wallpaper_fields, covered_motion_monitors, effective_taskbars,
-    evaluate_pause, format_power_setup, format_screen_setup, format_snow_setup,
+    evaluate_pause, fading, format_power_setup, format_screen_setup, format_snow_setup,
     is_framed_maximised, is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop,
     pair_wallpaper_ownership, plan_break_timer, plan_console_attach, plan_layout_change,
     plan_monitor_specs, recipe_scene_command, recovery_delay_ms, recovery_pause_decision,
@@ -351,7 +351,7 @@ struct App {
     fullscreen_poll_active: bool,
     panel_state: PanelState,
     pause_events: PauseEventTracker,
-    last_sent_active: Option<(Vec<bool>, bool)>,
+    last_sent_active: Option<(Vec<bool>, Vec<bool>)>,
     tray_synced: Option<(Status, bool, Option<u64>)>,
     recovery_attempts: u32,
     gpu_recovery_attempts: u32,
@@ -1022,8 +1022,7 @@ impl App {
                     .then_some(FULLSCREEN_POLL_INTERVAL_MS),
             );
         }
-        let fades = decision.fades(self.system);
-        let next = (decision.active, fades);
+        let next = (decision.active, fading(&self.pause_inputs()));
         if send_to_render && !self.recovering && self.last_sent_active.as_ref() != Some(&next) {
             self.last_sent_active = Some(next.clone());
             let (active, fades) = next;
