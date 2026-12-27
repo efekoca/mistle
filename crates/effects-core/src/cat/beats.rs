@@ -263,7 +263,7 @@ impl Beats {
     }
 
     pub fn seated(&self) -> bool {
-        self.active.is_some() && self.active == self.last_seated()
+        self.active.is_some() && !self.snow_watch && self.active == self.last_seated()
     }
 
     pub fn finishing_sit_action(&self) -> bool {

@@ -581,6 +581,26 @@ fn seated_memory_decays_in_active_time_and_ignores_pauses_and_polling() {
 }
 
 #[test]
+fn a_glance_at_new_snow_after_a_seated_watch_outlasts_the_return_to_work() {
+    let mut cat = fixed_sit(17, 12, 60_000);
+    for b in &mut cat.timing.beats {
+        if b.beat != Beat::Watch {
+            b.states = &[];
+            b.working_states = &[];
+        }
+    }
+    let (at, beat) = first(&mut cat, 0);
+    assert_eq!(beat, Beat::Watch);
+    let started = cat.update(at + 6200, IDLE, &[Event::SnowfallStarted]);
+    let due = started.next_change_ms.unwrap();
+    assert_eq!(cat.update(due, IDLE, &[]).beat, Some((Beat::Watch, 0.)));
+    let working = cat.update(due + 100, WORK, &[]);
+    assert_eq!(working.beat, Some((Beat::Watch, 100.)));
+    assert_eq!(cat.update(due + 5200, WORK, &[]).beat, None);
+    assert!(!cat.beats.finishing_sit_action());
+}
+
+#[test]
 fn snowfall_start_triggers_watch_after_delay_once_with_five_minute_cooldown() {
     let watch_ms = CatTiming::desktop().beats[Beat::Watch as usize].duration[0];
     assert_eq!(watch_ms, 5200);
