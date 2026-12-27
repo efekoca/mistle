@@ -70,9 +70,9 @@ fn skein_film() {
     let size = var("MISTLE_SKEIN_SIZE", "3024x1890");
     let (w, h) = size.split_once('x').unwrap();
     let screen = [w.parse::<f32>().unwrap(), h.parse::<f32>().unwrap()];
-    let step: f64 = var("MISTLE_SKEIN_STEP", "0.0333333333").parse().unwrap();
+    let step = std::env::var("MISTLE_SKEIN_STEP").map_or(1.0 / 30.0, |s| s.parse::<f64>().unwrap());
     assert!(
-        step > 0.0333,
+        step >= 1.0 / 30.0,
         "the geese have no more than 30 frames a second"
     );
     let daylight: f32 = var("MISTLE_SKEIN_DAYLIGHT", "1").parse().unwrap();
