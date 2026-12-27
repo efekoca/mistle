@@ -267,7 +267,7 @@ mod win {
         SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
         WA_ACTIVE, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE,
         WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SETICON,
-        WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+        WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_TIMECHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
         WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
         WS_VISIBLE,
     };
@@ -2053,6 +2053,11 @@ mod win {
                     }
                     return Some(LRESULT(1));
                 }
+                None
+            }
+            WM_TIMECHANGE => {
+                // The local break time can change while the agent's deadline stays the same.
+                state.post_to_ui(&state.build_host_info(false));
                 None
             }
             WM_SETTINGCHANGE => {
