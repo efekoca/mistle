@@ -591,6 +591,8 @@ impl Matches {
     /// back when it quit, or before its settings write failed.
     fn pending(&self, monitors: &[MonitorTarget], previous: &Previous) -> (Previous, Vec<String>) {
         let mut pending = previous.clone();
+        // A damaged fit outside DWPOS_CENTER..=DWPOS_SPAN must not strand the originals.
+        pending.1 = pending.1.filter(|&position| position <= 5);
         let mut put_back = Vec::new();
         for &(ti, di) in &self.pairs {
             let key = &monitors[ti].key;
@@ -1674,6 +1676,25 @@ mod tests {
         }
         assert!(mgr.backend().writes.borrow().is_empty());
         assert!(mgr.backend().positions_set.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_invalid_saved_fit_cannot_prevent_restoring_the_picture() {
+        let dir = TempDir::new("invalid-fit");
+        let frame = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("a", frame)];
+        let backend = MockBackend::new(vec![desk("a", Some(frame), Some("original"))], 2);
+        write_scheduled(&dir.0, "aurora-fjord", 1920, 1080, &["06:30", "12:00"]);
+        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+        let mut prev = Previous::default();
+        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
+            .unwrap();
+        prev.1 = Some(u32::MAX);
+        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+            .unwrap();
+        assert_eq!(mgr.backend().wp("a").as_deref(), Some("original"));
+        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
+        assert_eq!(prev, Previous::default());
     }
 
     #[test]
