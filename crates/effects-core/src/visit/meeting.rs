@@ -373,6 +373,35 @@ mod tests {
     }
 
     #[test]
+    fn a_window_behind_the_cat_keeps_nobody_away() {
+        // A 14-inch laptop with a browser down to the Dock.
+        let size = [1512., 982.];
+        let dock = Some(Rect::new(256., 915., 1000., 67.));
+        let browser = [Window {
+            id: 1,
+            frame: Rect::new(0., 33., 1512., 882.),
+            seen: 0.,
+        }];
+        let desk = Desk::new(size[0], size[1], &[]);
+        let place = CatPlace {
+            space: Rect::new(852., 863., 96., 52.),
+            seat: Some(900.),
+        };
+        for (layer, met) in [
+            (ObjectLayer::Behind, false),
+            (ObjectLayer::Moving, false),
+            (ObjectLayer::Front, true),
+        ] {
+            let objects = Some((&desk, layer));
+            for arrival in [Arrival::Invited, Arrival::Surprise { preferred: false }] {
+                let plan = Plan::new(size, dock, &browser, objects, arrival).unwrap();
+                let plan = plan.meet(place, &browser, dock);
+                assert_eq!(plan.destination == Destination::Cat, met, "{layer:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_cat_comes_first_as_long_as_there_is_room_for_hesper() {
         for (dock, seat) in [(None, 111.), (DOCK, 171.), (DOCK, 939.)] {
             let cat = plan(dock, Some(seat));

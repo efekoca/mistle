@@ -148,17 +148,11 @@ impl Lane {
     fn address(
         &self,
         desk: &Desk,
-        layer: ObjectLayer,
         windows: &[Window],
         dock: Option<Rect>,
     ) -> Option<(f64, Destination)> {
-        let visible = if layer == ObjectLayer::Front {
-            &[]
-        } else {
-            windows
-        };
         let center = (self.left + self.right) * 0.5;
-        desk.settled_stacks(visible)
+        desk.settled_stacks(windows)
             .filter_map(|(base, radius, snowman)| {
                 if (base.y + base.r - self.y).abs() > 0.01
                     || !(self.left..self.right).contains(&base.x)
@@ -391,6 +385,8 @@ pub struct Plan {
     destination: Destination,
     arrival: Arrival,
     covered: bool,
+    /// The objects and the cat stand in front of the windows, where none is in Hesper's way.
+    front: bool,
 }
 
 impl Plan {
@@ -403,23 +399,25 @@ impl Plan {
     ) -> Option<Self> {
         let lane = Lane::walkable(size, dock)?;
         let covered = matches!(arrival, Arrival::Surprise { .. }) && !lane.clear(windows);
-        let (stop, destination) = if let Some(address) =
-            objects.and_then(|(desk, layer)| lane.address(desk, layer, windows, dock))
-        {
-            address
-        } else if let Some(x) = lane.greeting(windows, dock, None) {
-            (x, Destination::Open)
-        } else if !windows.is_empty() {
-            (lane.greeting(&[], dock, None)?, Destination::OverWindow)
-        } else {
-            return None;
-        };
+        let front = objects.is_some_and(|(_, layer)| layer == ObjectLayer::Front);
+        let before = if front { &[] } else { windows };
+        let (stop, destination) =
+            if let Some(address) = objects.and_then(|(desk, _)| lane.address(desk, before, dock)) {
+                address
+            } else if let Some(x) = lane.greeting(windows, dock, None) {
+                (x, Destination::Open)
+            } else if !windows.is_empty() {
+                (lane.greeting(&[], dock, None)?, Destination::OverWindow)
+            } else {
+                return None;
+            };
         Some(Self {
             lane,
             stop,
             destination,
             arrival,
             covered,
+            front,
         })
     }
 
@@ -427,7 +425,8 @@ impl Plan {
     pub fn meet(mut self, cat: CatPlace, windows: &[Window], dock: Option<Rect>) -> Self {
         let level = (cat.space.y + cat.space.height - self.lane.y).abs() < 1.;
         let stop = cat.seat.map(|x| x - GAP);
-        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, windows, dock)) {
+        let before = if self.front { &[] } else { windows };
+        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, before, dock)) {
             (self.stop, self.destination) = (stop, Destination::Cat);
             return self;
         }
@@ -470,6 +469,7 @@ impl Plan {
             destination,
             arrival,
             covered,
+            ..
         } = self;
         let automatic = matches!(arrival, Arrival::Surprise { .. });
         // Include the furthest reach of the lantern before the first visible step.
@@ -929,6 +929,11 @@ mod tests {
         assert_eq!(plan(&desk, &[], Arrival::Invited).stop, stop);
         let head = obstacle(200., 78., 20., 22.);
         assert!(plan(&desk, &[head], Arrival::Invited).stop > 230.);
+        // Nor does a window that they stand in front of keep Hesper away.
+        let browser = obstacle(0., 0., 384., 144.);
+        let front = Some((&desk, ObjectLayer::Front));
+        let over = Plan::new(SCREEN, None, &[browser], front, Arrival::Invited).unwrap();
+        assert_eq!(over.stop, stop);
         assert!(desk.grab([210., 128.], 0.));
         assert!(plan(&desk, &[], SURPRISE).stop > 230.);
         desk.drag([270., 50.], 0.5);
