@@ -1072,15 +1072,15 @@ mod win {
             }
         }
 
-        /// Does the work whose wake was refused.
+        /// Does the work that no message is sure to come for.
         fn drain_refused(&self) {
-            if self.ipc_wake.was_refused() {
+            if self.ipc_wake.needs_a_look() {
                 self.drain_ipc_events();
             }
-            if self.video_wake.was_refused() {
+            if self.video_wake.needs_a_look() {
                 self.drain_video_events();
             }
-            if self.ui_wake.was_refused() {
+            if self.ui_wake.needs_a_look() {
                 self.drain_ui_messages();
             }
             self.handle_webview_failed();
