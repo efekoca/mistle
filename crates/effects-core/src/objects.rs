@@ -916,6 +916,8 @@ impl Desk {
                 } else if gap.abs() > 0.01
                     || dock.is_some_and(|d| d.contains([b.x, b.y]))
                     || o.kept_x() != b.x && !free()
+                    || self.roller.is_some_and(|r| r.id == o.id && r.ball == 0)
+                        && self.overlaps_resting(i)
                 {
                     // A window covering a saved spot must not move the stack sideways
                     // when the Dock moves up or down.
@@ -938,6 +940,18 @@ impl Desk {
         };
         self.advance(dt, windows, Some(cat));
         self.splats.extend(cat.splat.take());
+    }
+
+    /// A ball can grow after landing, when the last scoop arrives.
+    fn overlaps_resting(&self, i: usize) -> bool {
+        let b = self.objects[i].bottom();
+        self.objects.iter().enumerate().any(|(k, o)| {
+            let other = o.bottom();
+            k != i
+                && !self.holding_balls(o.id)
+                && o.flight.is_none()
+                && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
+        })
     }
 
     /// A window alone is no reason to move a stack if there is no clear spot for it.
@@ -1685,13 +1699,7 @@ impl Desk {
                 };
                 let stack = &self.objects[landed];
                 let b = stack.bottom();
-                let occupied = self.objects.iter().enumerate().any(|(k, o)| {
-                    let other = o.bottom();
-                    k != landed
-                        && self.grasp_id() != Some(o.id)
-                        && o.flight.is_none()
-                        && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
-                });
+                let occupied = self.overlaps_resting(landed);
                 let required = occupied || self.last_dock.is_some_and(|d| d.contains([b.x, b.y]));
                 if required || (flight.released && stack.covered(windows)) {
                     self.reposition(landed, windows, required);
@@ -2605,6 +2613,45 @@ mod tests {
                 assert!(b.x + b.r <= 200., "{b:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_held_ball_cannot_shift_a_previous_roller_when_the_dock_moves() {
+        let mut desk = desk();
+        desk.add(100.);
+        desk.add(300.);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([180., 492.], 0.2);
+        desk.release(0.3);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.take_scoop().is_some());
+        assert!(desk.grab([300., 492.], 1.));
+        desk.drag([180., 480.], 1.1);
+        desk.step_on_desktop(DT, Some(Rect::new(500., 450., 200., 50.)), &[]);
+        assert_eq!(desk.objects[0].bottom().x, 180.);
+    }
+
+    #[test]
+    fn a_late_scoop_leaves_room_for_the_neighbour() {
+        let mut desk = desk();
+        desk.add(100.);
+        desk.add(208.);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([192., 492.], 0.2);
+        desk.release(0.3);
+        assert!(desk.step_on_desktop(DT, None, &[]));
+        assert!(desk.take_scoop().is_some());
+        desk.gain(100.);
+        desk.step_on_desktop(DT, None, &[]);
+        let a = desk.objects[0].bottom();
+        let b = desk.objects[1].bottom();
+        assert_eq!(a.x, 208.);
+        assert!(
+            (a.x - b.x).hypot(a.y - b.y) + 0.01 >= a.r + b.r,
+            "{a:?} {b:?}"
+        );
     }
 
     #[test]
