@@ -31,10 +31,16 @@ struct Change {
 }
 
 impl Change {
-    /// Whether `now` is the picture `url` of this Space. One of `ours` can stand for another photo
-    /// in the next Space.
-    fn is(&self, now: &Shown, url: &str, ours: bool) -> bool {
-        now.url == url && (!ours || now.mark == self.mark || now.mark == Some(mark(&self.original)))
+    /// Whether `now` is still what it found. A picture of ours can stand for another photo in the
+    /// next Space.
+    fn found(&self, now: &Shown) -> bool {
+        now.url == self.from && (!self.was_ours || now.mark == self.mark)
+    }
+
+    /// Whether `now` is what it put up, a picture of ours if `on`.
+    fn put_up(&self, now: &Shown, on: bool) -> bool {
+        let ours = |found| found == mark(&self.original);
+        now.url == self.to && (!on || now.mark.is_none_or(ours))
     }
 }
 
@@ -148,8 +154,7 @@ impl Plan {
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
                 // A Space switch can invalidate the snapshot between display writes.
-                let still = |now: Shown| change.is(&now, &change.from, change.was_ours);
-                if !current(change.display).is_some_and(still) {
+                if !current(change.display).is_some_and(|now| change.found(&now)) {
                     return Err(CHANGED.into());
                 }
                 let original = on.then_some(change.original.as_str());
@@ -168,9 +173,8 @@ impl Plan {
         let mut failed = Vec::new();
         for change in self.changes[..applied].iter().rev() {
             // The getter may still report the old picture while the write is in flight.
-            let expected = current(change.display).is_some_and(|now| {
-                change.is(&now, &change.from, change.was_ours) || change.is(&now, &change.to, on)
-            });
+            let expected = current(change.display)
+                .is_some_and(|now| change.found(&now) || change.put_up(&now, on));
             let original = change.was_ours.then_some(change.original.as_str());
             if !expected || set(change.display, &change.from, original).is_err() {
                 failed.push(&change.key);
@@ -587,6 +591,41 @@ mod tests {
         assert_eq!(result, Err(CHANGED.into()));
         assert_eq!(*visible[0].borrow(), "winter-a");
         assert_eq!(disk, old);
+    }
+
+    #[test]
+    fn a_change_taken_back_leaves_the_winter_picture_of_another_space() {
+        // The colour behind the user's own picture reads as the mark of the other Space's photo.
+        let [lake, forest] = ["file:///lake.jpg", "file:///forest12.jpg"];
+        let by_chance = Some(mark(forest));
+        let mut old = Settings::default();
+        old.wallpaper_before.push("a", forest);
+        let next = Settings {
+            wallpaper: true,
+            ..old.clone()
+        };
+        let mut here = screen("a", lake);
+        here.mark = by_chance;
+        let plan = Plan::prepare(next, false, &[here], |_| true).unwrap();
+        let wrote = RefCell::new(Vec::new());
+        let result = plan.execute(
+            &old,
+            |_| {
+                let switched = !wrote.borrow().is_empty();
+                let url = if switched { "winter-a" } else { lake };
+                Some(Shown {
+                    url: url.into(),
+                    mark: by_chance,
+                })
+            },
+            |s| (!s.wallpaper).then_some(()).ok_or("disk full".into()),
+            |_, url, _| {
+                wrote.borrow_mut().push(url.to_owned());
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("could not be reverted"));
+        assert_eq!(*wrote.borrow(), ["winter-a"]);
     }
 
     #[test]
