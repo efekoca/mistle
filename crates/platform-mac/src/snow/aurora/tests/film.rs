@@ -71,7 +71,10 @@ fn skein_film() {
     let (w, h) = size.split_once('x').unwrap();
     let screen = [w.parse::<f32>().unwrap(), h.parse::<f32>().unwrap()];
     let step: f64 = var("MISTLE_SKEIN_STEP", "0.0333333333").parse().unwrap();
-    assert!(step >= 0.001, "a step of {step} s");
+    assert!(
+        step > 0.0333,
+        "the geese have no more than 30 frames a second"
+    );
     let daylight: f32 = var("MISTLE_SKEIN_DAYLIGHT", "1").parse().unwrap();
     let artwork = [0.0, 0.0, 3840.0, 2400.0, 3840.0, 2400.0];
     for number in var("MISTLE_SKEIN", "0 1 2 3").split(' ') {
