@@ -152,7 +152,8 @@ mod tests {
                 last = next;
             }
             for (i, flashes) in flashes.iter().enumerate() {
-                assert!(flashes.len() >= 10, "{mode:?} {i} hardly moves");
+                let many = flashes.len();
+                assert!((10..=90).contains(&many), "{mode:?} {i}: {many} a minute");
                 // No second of any minute holds more than two.
                 let crowded = flashes.windows(3).find(|f| f[2] - f[0] < 1.);
                 assert_eq!(crowded, None, "{mode:?} {i}");
