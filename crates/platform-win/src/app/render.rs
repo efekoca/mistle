@@ -52,8 +52,8 @@ use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    self, Clock, DeviceLossSignal, Fade, GateDecision, HIDE_RETRY, MonitorWaitState, PresentStatus,
-    RenderWait, SCENE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome,
+    self, Clock, DeviceLossSignal, Fade, GateDecision, MonitorWaitState, PresentStatus, RenderWait,
+    SCENE_RETRY, SURFACE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome,
     evaluate_frame_gate, plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
 use crate::scene::{PileCopy, Scene, cat::KeptResident, plow};
@@ -532,6 +532,7 @@ struct MonitorRender {
     monitor: Monitor,
     taskbar: Option<Rect>,
     surface: Surface,
+    show_retry: RetryBackoff,
     hide_retry: RetryBackoff,
     scene: Option<Scene>,
     scene_retry: RetryBackoff,
@@ -1343,7 +1344,8 @@ impl RenderState {
                 monitor: item.monitor,
                 taskbar: item.taskbar,
                 surface,
-                hide_retry: HIDE_RETRY,
+                show_retry: SURFACE_RETRY,
+                hide_retry: SURFACE_RETRY,
                 scene: None,
                 scene_retry: SCENE_RETRY,
                 snow,
@@ -1433,6 +1435,8 @@ impl RenderState {
             }
             if was_active {
                 mon.hide_retry.reset();
+            } else {
+                mon.show_retry.reset();
             }
             if let Err(reason) = mon.hide(self.gpu.as_ref(), now_ns) {
                 device_lost = Some(reason);
@@ -1566,16 +1570,22 @@ impl RenderState {
                 mon.cancel_paused_tick();
                 continue;
             }
-            if mon.leaving.is_none()
-                && let Err(err) = mon.surface.show(tick.now_ns)
-            {
-                if let Some(reason) = surface_device_loss(&err, Some(gpu)) {
-                    device_lost = Some(reason);
-                    break;
+            if mon.leaving.is_none() {
+                if !mon.show_retry.is_due(tick.now_ns) {
+                    COUNTERS.skipped.fetch_add(1, Relaxed);
+                    continue;
                 }
-                eprintln!("Surface::show failed on monitor {screen_index}: {err}");
-                COUNTERS.skipped.fetch_add(1, Relaxed);
-                continue;
+                if let Err(err) = mon.surface.show(tick.now_ns) {
+                    if let Some(reason) = surface_device_loss(&err, Some(gpu)) {
+                        device_lost = Some(reason);
+                        break;
+                    }
+                    eprintln!("Surface::show failed on monitor {screen_index}: {err}");
+                    mon.show_retry.record_failure(tick.now_ns);
+                    COUNTERS.skipped.fetch_add(1, Relaxed);
+                    continue;
+                }
+                mon.show_retry.reset();
             }
 
             // Recheck right before acquiring a back buffer so a pause during config or visual

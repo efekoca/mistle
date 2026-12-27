@@ -236,8 +236,9 @@ pub const fn evaluate_frame_gate(active: bool, gate_open: bool) -> GateDecision 
 /// After a transient non-device-loss `Scene::new` failure: one second, then up to thirty.
 pub const SCENE_RETRY: RetryBackoff = RetryBackoff::new(1_000_000_000, 30_000_000_000);
 
-/// After a failed hide, which leaves the last frame over whatever paused the monitor.
-pub const HIDE_RETRY: RetryBackoff = RetryBackoff::new(100_000_000, 5_000_000_000);
+/// After an overlay could not be shown or hidden. A failed hide leaves the last frame over whatever
+/// paused the monitor.
+pub const SURFACE_RETRY: RetryBackoff = RetryBackoff::new(100_000_000, 5_000_000_000);
 
 /// Per-monitor readiness snapshot used by [`plan_render_wait`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

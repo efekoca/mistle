@@ -454,7 +454,9 @@ impl Surface {
 
     /// Fades the overlay out. It can go on presenting frames meanwhile.
     pub fn fade_out(&mut self, now_ns: u64) -> Result<(), Error> {
-        self.fade_to(0.0, now_ns)
+        let fade = self.fade_to(0.0, now_ns);
+        let effect = self.effect(fade)?;
+        self.put_up(Some((fade, effect)))
     }
 
     /// Brings the overlay back after [`Self::hide`] or [`Self::fade_out`]. Call it before every
@@ -466,36 +468,38 @@ impl Surface {
             None if shown => Ok(()),
             Some(fade) if shown && fade.to == 1.0 => {
                 if fade.is_over(now_ns) {
-                    self.show_at_once()?;
+                    self.put_up(None)?;
                 }
                 Ok(())
             }
-            _ => self.fade_to(1.0, now_ns).or_else(|err| {
-                eprintln!("The overlay comes back without a fade: {err}");
-                self.show_at_once()
-            }),
+            _ => {
+                let fade = self.fade_to(1.0, now_ns);
+                match self.effect(fade) {
+                    Ok(effect) => self.put_up(Some((fade, effect))),
+                    Err(err) if err.device_loss().is_some() => Err(err),
+                    Err(err) => {
+                        eprintln!("The overlay comes back without a fade: {err}");
+                        self.put_up(None)
+                    }
+                }
+            }
         }
     }
 
-    fn show_at_once(&mut self) -> Result<(), Error> {
-        self.dcomp
-            .with(|dcomp| unsafe {
-                self.visual.0.SetEffect(None::<&IDCompositionEffect>)?;
-                self.visual.0.SetContent(self.swap_chain.raw())?;
-                dcomp.Commit()
-            })
-            .map_err(|err| map_dcomp_error("DirectComposition show", err))?;
-        self.swap_chain.gate.note_show();
-        self.fade = None;
-        Ok(())
-    }
-
-    fn fade_to(&mut self, to: f32, now_ns: u64) -> Result<(), Error> {
+    fn fade_to(&self, to: f32, now_ns: u64) -> Fade {
         let from = if self.is_hidden() {
             0.0
         } else {
             self.fade.map_or(1.0, |fade| fade.opacity(now_ns))
         };
+        Fade {
+            from,
+            to,
+            start_ns: now_ns,
+        }
+    }
+
+    fn effect(&self, Fade { from, to, .. }: Fade) -> Result<IDCompositionEffect, Error> {
         self.dcomp
             .with(|dcomp| unsafe {
                 let animation = dcomp.CreateAnimation()?;
@@ -503,17 +507,23 @@ impl Surface {
                 animation.End(Fade::SECONDS.into(), to)?;
                 let effect = dcomp.CreateEffectGroup()?;
                 effect.SetOpacity(&animation)?;
-                self.visual.0.SetEffect(&effect)?;
+                effect.cast()
+            })
+            .map_err(|err| map_dcomp_error("DirectComposition fade", err))
+    }
+
+    /// Shows the overlay, with the effect that runs its fade or without one.
+    fn put_up(&mut self, fade: Option<(Fade, IDCompositionEffect)>) -> Result<(), Error> {
+        let (fade, effect) = fade.unzip();
+        self.dcomp
+            .with(|dcomp| unsafe {
+                self.visual.0.SetEffect(effect.as_ref())?;
                 self.visual.0.SetContent(self.swap_chain.raw())?;
                 dcomp.Commit()
             })
-            .map_err(|err| map_dcomp_error("DirectComposition fade", err))?;
+            .map_err(|err| map_dcomp_error("DirectComposition show", err))?;
         self.swap_chain.gate.note_show();
-        self.fade = Some(Fade {
-            from,
-            to,
-            start_ns: now_ns,
-        });
+        self.fade = fade;
         Ok(())
     }
 }
