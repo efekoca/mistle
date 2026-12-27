@@ -2,7 +2,7 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 1.1.2
 
 Kiri finds the way to the Cozy Box.
 
