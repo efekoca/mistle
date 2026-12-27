@@ -37,10 +37,15 @@ impl Change {
         now.url == self.from && (!self.was_ours || now.mark == self.mark)
     }
 
-    /// Whether `now` is what it put up, a picture of ours if `on`.
+    /// Whether `now` is what it put up: a picture of ours if `on`, or the user's, behind which the
+    /// mark stays as it was.
     fn put_up(&self, now: &Shown, on: bool) -> bool {
-        let ours = |found| found == mark(&self.original);
-        now.url == self.to && (!on || now.mark.is_none_or(ours))
+        let mark = if on {
+            Some(mark(&self.original))
+        } else {
+            self.mark
+        };
+        now.url == self.to && (now.mark.is_none() || now.mark == mark)
     }
 }
 
@@ -591,6 +596,48 @@ mod tests {
         assert_eq!(result, Err(CHANGED.into()));
         assert_eq!(*visible[0].borrow(), "winter-a");
         assert_eq!(disk, old);
+    }
+
+    #[test]
+    fn a_failed_restore_puts_ours_back_only_in_the_space_that_had_it() {
+        let lake = "file:///lake.jpg";
+        let ours = Some(mark(lake));
+        let mut old = enabled();
+        old.wallpaper_before.push("a", lake);
+        let next = Settings {
+            wallpaper: false,
+            ..old.clone()
+        };
+        for (seen, writes) in [(ours, &[lake, "winter-a"][..]), (Some(221), &[lake])] {
+            let mut here = screen("a", "winter-a");
+            here.mark = ours;
+            let plan = Plan::prepare(next.clone(), true, &[here], |_| true).unwrap();
+            let written = RefCell::new(Vec::new());
+            let shown = |_| {
+                let before = written.borrow().is_empty();
+                let (url, mark) = if before {
+                    ("winter-a", ours)
+                } else {
+                    (lake, seen)
+                };
+                Some(Shown {
+                    url: url.into(),
+                    mark,
+                })
+            };
+            let result = plan.execute(
+                &old,
+                shown,
+                |_| Err("disk full".into()),
+                |_, url, _| {
+                    written.borrow_mut().push(url.to_owned());
+                    Ok(())
+                },
+            );
+            let error = result.unwrap_err();
+            assert_eq!(*written.borrow(), writes);
+            assert_eq!(error.contains("could not be reverted"), seen != ours);
+        }
     }
 
     #[test]
