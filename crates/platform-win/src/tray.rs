@@ -91,7 +91,8 @@ pub struct MenuModel {
 }
 
 impl MenuModel {
-    pub fn from_panel(panel: &Panel) -> Self {
+    /// `esc` tells whether that key brings back what is hidden.
+    pub fn from_panel(panel: &Panel, esc: bool) -> Self {
         let mut actions = Vec::new();
         let mut item = |b: Button, check: Check| {
             let id = b.enabled().then(|| {
@@ -100,7 +101,7 @@ impl MenuModel {
             });
             let text = match b.action {
                 Action::Dock => "Taskbar Support",
-                Action::ShowElse => "Show Everything\tEsc",
+                Action::ShowElse if esc => "Show Everything\tEsc",
                 _ => b.label,
             };
             Entry::Item {
@@ -268,7 +269,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         "Remove Snowballs…" => Some(3),
         "Run Snowplow" => Some(9),
         "End Visit" => Some(4),
-        "Show Everything\tEsc" => Some(1),
+        "Show Everything" | "Show Everything\tEsc" => Some(1),
         "1 Hour" => Some(2),
         "Very heavy" => Some(6),
         "Blizzard" => Some(3),
@@ -545,7 +546,7 @@ mod tests {
     }
 
     fn build(settings: &Settings, context: Context, mins: u64) -> MenuModel {
-        let m = MenuModel::from_panel(&Panel::new(settings, context, |_| mins));
+        let m = MenuModel::from_panel(&Panel::new(settings, context, |_| mins), true);
         fn visit(entries: &[Entry], ids: &mut BTreeSet<u16>, m: &MenuModel) {
             for e in entries {
                 match e {
@@ -782,6 +783,20 @@ mod tests {
         );
         assert!(has(&visit, Action::EndVisit));
         assert!(!has(&visit, Action::Plow) && !has(&visit, Action::Invite));
+    }
+
+    #[test]
+    fn show_everything_names_esc_only_while_the_key_does_it() {
+        let hidden = Context {
+            else_hidden: true,
+            ..ctx()
+        };
+        let panel = Panel::new(&Settings::default(), hidden, |_| 0);
+        for (esc, text) in [(true, "Show Everything\tEsc"), (false, "Show Everything")] {
+            let menu = MenuModel::from_panel(&panel, esc);
+            assert!(menu.entries().iter().any(|entry| label(entry) == text));
+            assert_eq!(menu_mnemonic_offset(text), Some(1));
+        }
     }
 
     #[test]
@@ -1190,7 +1205,7 @@ mod tests {
         for b in &mut panel.wind {
             b.checked = false;
         }
-        let fallback = MenuModel::from_panel(&panel);
+        let fallback = MenuModel::from_panel(&panel, true);
         let fallback_top: Vec<&str> = fallback.entries().iter().map(label).collect();
         assert!(fallback_top.contains(&"Density"));
         assert!(fallback_top.contains(&"Wind"));

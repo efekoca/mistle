@@ -34,6 +34,8 @@ const SLIDE: Duration = Duration::from_secs(5);
 
 struct Away {
     control: HWND,
+    /// Whether no other app had the key.
+    esc: bool,
     since: Instant,
     restored: HWND,
     /// The windows that were on show, the front one first.
@@ -54,10 +56,15 @@ pub(crate) fn active() -> bool {
     AWAY.with_borrow(Option::is_some)
 }
 
-/// Hides everything; `control` hears Esc from now on. Returns whether it can.
-pub(crate) fn start(control: HWND, settings: &Path) -> bool {
+/// Whether Esc brings everything back.
+pub(crate) fn hears_esc() -> bool {
+    AWAY.with_borrow(|away| away.as_ref().is_some_and(|away| away.esc))
+}
+
+/// Hides everything; `control` hears Esc from now on, if it can.
+pub(crate) fn start(control: HWND, settings: &Path) {
     if active() {
-        return false;
+        return;
     }
     let icons = icons().filter(|&list| unsafe { IsWindowVisible(list) }.as_bool());
     let marker = marker(settings);
@@ -69,7 +76,7 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     };
     if let Err(err) = touched.save(&marker) {
         eprintln!("Could not note what is hidden: {err}");
-        return false;
+        return;
     }
     let windows = tracking::app_windows();
     if !windows.is_empty() {
@@ -87,6 +94,7 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     }
     AWAY.set(Some(Away {
         control,
+        esc: heard.is_ok(),
         since: Instant::now(),
         restored: HWND::default(),
         windows,
@@ -95,7 +103,6 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
         touched,
         marker,
     }));
-    heard.is_ok()
 }
 
 /// Whether an app that came to the front ends it. A window that was minimised may still be on its

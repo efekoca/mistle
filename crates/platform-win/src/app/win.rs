@@ -2456,9 +2456,9 @@ fn hide_else() {
     }) else {
         return;
     };
-    let esc = hide::start(control, &settings);
+    hide::start(control, &settings);
     if hide::active() {
-        let back = if esc {
+        let back = if hide::hears_esc() {
             "Press Esc to show it again"
         } else {
             "Choose Show Everything from the Mistle icon to bring it back"
