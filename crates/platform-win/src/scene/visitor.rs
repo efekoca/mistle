@@ -198,6 +198,10 @@ mod sys {
         BindResources, GraphicsPipeline, Shared, compile_graphics, create_bgra_atlas,
         create_bgra_target, create_dynamic_cbuffer, upload_cbuffer,
     };
+    use crate::scene::plan::LazyPass;
+
+    /// The front of the visitor and what is behind the cat.
+    pub(crate) type Halves = [Option<Joints>; 2];
 
     pub(crate) struct Pass {
         plan: BindPlan,
@@ -205,9 +209,9 @@ mod sys {
         layer: GraphicsPipeline,
         _atlas: ID3D11Texture2D,
         atlas_srv: ID3D11ShaderResourceView,
-        uniforms: ID3D11Buffer,
+        uniforms: [ID3D11Buffer; 2],
         /// What `layer` lays on the screen: a fading visitor by itself.
-        alone: Option<Alone>,
+        alone: LazyPass<Alone>,
     }
 
     struct Alone {
@@ -268,15 +272,15 @@ mod sys {
                 ATLAS_MIP_LEVELS,
                 "visitor",
             )?;
-            let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
+            let uniforms = || create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES);
             Ok(Self {
                 plan,
                 joints,
                 layer,
                 _atlas: atlas,
                 atlas_srv,
-                uniforms,
-                alone: None,
+                uniforms: [uniforms()?, uniforms()?],
+                alone: LazyPass::default(),
             })
         }
 
@@ -284,13 +288,20 @@ mod sys {
             (0, self.plan.vs_srv_slots, self.plan.ps_srv_slots)
         }
 
-        pub(crate) fn draw(&self, shared: &Shared, next: usize, joints: &Joints) {
-            if !upload_cbuffer(&shared.context, &self.uniforms, joints, "VisitorSprite") {
-                return;
-            }
+        /// Hands over what `draw` or `draw_layer` need for both halves. Without memory for one of
+        /// them neither is to be drawn: an arm would stand there without its visitor.
+        pub(crate) fn upload(&self, shared: &Shared, halves: &Halves) -> bool {
+            let context = &shared.context;
+            halves.iter().zip(&self.uniforms).all(|(half, buffer)| {
+                (half.as_ref())
+                    .is_none_or(|half| upload_cbuffer(context, buffer, half, "VisitorSprite"))
+            })
+        }
+
+        pub(crate) fn draw(&self, shared: &Shared, next: usize, behind: bool) {
             let bindings = VisitorFrame {
                 shared,
-                uniforms: &self.uniforms,
+                uniforms: &self.uniforms[usize::from(behind)],
                 atlas: &self.atlas_srv,
                 next,
             };
@@ -304,56 +315,48 @@ mod sys {
             );
         }
 
-        /// Draws the front of a fading visitor and what is behind the cat by themselves, for
-        /// `draw_layer` to lay on a screen of `size` pixels. False without memory for it: the
-        /// visitor then has to fade part by part.
+        /// Draws both halves of a fading visitor by themselves, for `draw_layer` to lay on a screen
+        /// of `size` pixels. False without memory for it: the visitor then has to fade part by part.
         pub(crate) fn draw_alone(
             &mut self,
             shared: &Shared,
             next: usize,
-            parts: [Option<Joints>; 2],
+            halves: &Halves,
             layer: Layer,
             size: [u32; 2],
         ) -> bool {
             let needed = layer.texture_size();
-            let fits = |alone: &&Alone| (0..2).all(|i| alone.size[i] >= needed[i]);
-            if self.alone.as_ref().filter(fits).is_none() {
-                match create_bgra_target(&shared.device, needed, "visitor") {
-                    Ok((rtv, srv)) => {
-                        self.alone = Some(Alone {
-                            size: needed,
-                            rtv,
-                            srv,
-                        });
-                    }
-                    Err(err) => {
-                        eprintln!("platform-win: {err}");
-                        return false;
-                    }
-                }
+            let fits = |alone: &Alone| (0..2).all(|i| alone.size[i] >= needed[i]);
+            if self.alone.as_ref().is_some_and(|alone| !fits(alone)) {
+                self.alone = LazyPass::Empty;
             }
-            let Some(alone) = &self.alone else {
+            let make = || {
+                let (rtv, srv) = create_bgra_target(&shared.device, needed, "visitor")?;
+                let size = needed;
+                Ok(Alone { size, rtv, srv })
+            };
+            let target = (self.alone.get_or_init("visitor's layer", make)).map(|a| a.rtv.clone());
+            let Some(target) = target.filter(|_| self.upload(shared, halves)) else {
                 return false;
             };
-            shared.begin_pass(&alone.rtv);
-            for (joints, behind) in parts.iter().zip([false, true]) {
-                if let Some(joints) = joints {
+            shared.begin_pass(&target);
+            for behind in [false, true] {
+                if halves[usize::from(behind)].is_some() {
                     shared.set_screen(layer.screen(behind), size);
-                    self.draw(shared, next, joints);
+                    self.draw(shared, next, behind);
                 }
             }
             shared.end_transparent_pass();
             true
         }
 
-        pub(crate) fn draw_layer(&self, shared: &Shared, next: usize, sprites: &Joints) {
-            let Some(alone) = &self.alone else { return };
-            if !upload_cbuffer(&shared.context, &self.uniforms, sprites, "VisitorSprite") {
+        pub(crate) fn draw_layer(&self, shared: &Shared, next: usize, behind: bool) {
+            let Some(alone) = self.alone.as_ref() else {
                 return;
-            }
+            };
             let bindings = VisitorFrame {
                 shared,
-                uniforms: &self.uniforms,
+                uniforms: &self.uniforms[usize::from(behind)],
                 atlas: &alone.srv,
                 next,
             };
@@ -532,7 +535,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub(super) use sys::Pass;
+pub(super) use sys::{Halves, Pass};
 
 #[cfg(test)]
 mod tests {

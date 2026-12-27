@@ -111,8 +111,11 @@ impl Layer {
         [if behind { self.size[0] as i32 } else { 0 } - x, -y]
     }
 
-    /// Only the first counts for `visitor_layer_vs`.
-    pub fn sprites(self, behind: bool, scale: f32, opacity: f32) -> Joints {
+    /// Only the first counts for `visitor_layer_vs`. None if there is nothing `behind`.
+    pub fn sprites(self, behind: bool, scale: f32, opacity: f32) -> Option<Joints> {
+        if behind && !self.has_behind {
+            return None;
+        }
         let mut sprites = [Sprite::default(); visitor::PARTS];
         sprites[0] = Sprite {
             origin: self.origin.map(|v| v as f32 / scale),
@@ -122,6 +125,6 @@ impl Layer {
             feather: if behind { self.size[0] as f32 } else { 0. },
             ..Sprite::default()
         };
-        sprites
+        Some(sprites)
     }
 }

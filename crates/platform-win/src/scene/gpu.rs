@@ -521,6 +521,14 @@ impl Shared {
     }
 }
 
+/// How a frame shows the visitor.
+#[derive(Clone, Copy)]
+struct VisitorDraw {
+    /// It was drawn by itself and is laid on the screen as one picture.
+    alone: bool,
+    has_behind: bool,
+}
+
 /// Core snow simulation and drawing state for one monitor overlay on a shared D3D11 device.
 ///
 /// Optional passes live in their own submodules under `scene/` and attach lazily through
@@ -1311,27 +1319,18 @@ impl Scene {
         Some((pass, shared))
     }
 
-    /// What is `behind` comes before the cat. `alone` is the visitor drawn by itself for a screen
-    /// with so many pixels a point.
-    fn draw_visitor(
-        &mut self,
-        params: &Params,
-        next: usize,
-        alone: Option<(Layer, f32)>,
-        behind: bool,
-    ) {
-        let opacity = self.visitor_opacity;
-        let Some(joints) = self.visitor_joints(params, behind, opacity) else {
+    /// What is `behind` comes before the cat.
+    fn draw_visitor(&mut self, next: usize, visitor: Option<VisitorDraw>, behind: bool) {
+        let Some(visitor) = visitor.filter(|visitor| visitor.has_behind || !behind) else {
             return;
         };
         let Some((pass, shared)) = self.visitor_pass() else {
             return;
         };
-        match alone {
-            Some((layer, scale)) => {
-                pass.draw_layer(shared, next, &layer.sprites(behind, scale, opacity));
-            }
-            None => pass.draw(shared, next, &joints),
+        if visitor.alone {
+            pass.draw_layer(shared, next, behind);
+        } else {
+            pass.draw(shared, next, behind);
         }
     }
 
@@ -1343,24 +1342,42 @@ impl Scene {
         visitor::joints(frame, opacity, self.stage.is_some(), params)
     }
 
-    /// Draws a fading visitor by itself first, to be laid on the screen as one picture.
-    fn draw_visitor_alone(
+    /// Readies the visitor for a screen of `size` pixels before anything is drawn there. One that
+    /// fades is drawn by itself first, to be laid on the screen as one picture.
+    fn prepare_visitor(
         &mut self,
         params: &Params,
         next: usize,
         size: [u32; 2],
-    ) -> Option<(Layer, f32)> {
-        let fading = self.visitor_opacity > 0.0 && self.visitor_opacity < 1.0;
-        if !fading {
-            return None;
+    ) -> Option<VisitorDraw> {
+        let opacity = self.visitor_opacity;
+        if opacity > 0.0 && opacity < 1.0 {
+            let halves = self.visitor_halves(params, 1.0)?;
+            let [front, behind] = halves.each_ref().map(Option::as_ref);
+            let scale = size[0] as f32 / params.screen[0];
+            let layer = Layer::new(front?, behind, params, scale);
+            let sprites = [false, true].map(|behind| layer.sprites(behind, scale, opacity));
+            let (pass, shared) = self.visitor_pass()?;
+            if pass.draw_alone(shared, next, &halves, layer, size) && pass.upload(shared, &sprites)
+            {
+                return Some(VisitorDraw {
+                    alone: true,
+                    has_behind: sprites[1].is_some(),
+                });
+            }
         }
-        let front = self.visitor_joints(params, false, 1.0)?;
-        let behind = self.visitor_joints(params, true, 1.0);
-        let scale = size[0] as f32 / params.screen[0];
-        let layer = Layer::new(&front, behind.as_ref(), params, scale);
+        let halves = self.visitor_halves(params, opacity)?;
         let (pass, shared) = self.visitor_pass()?;
-        pass.draw_alone(shared, next, [Some(front), behind], layer, size)
-            .then_some((layer, scale))
+        pass.upload(shared, &halves).then_some(VisitorDraw {
+            alone: false,
+            has_behind: halves[1].is_some(),
+        })
+    }
+
+    /// None while there is no visitor to be seen.
+    fn visitor_halves(&self, params: &Params, opacity: f32) -> Option<visitor::Halves> {
+        let halves = [false, true].map(|behind| self.visitor_joints(params, behind, opacity));
+        halves[0].is_some().then_some(halves)
     }
 
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
@@ -1433,7 +1450,7 @@ impl Scene {
         let next = 1 - self.current;
         let particles = active_particles(params);
         let ran_granular = self.simulate(params, copies, next);
-        let alone = self.draw_visitor_alone(params, next, [width, height]);
+        let visitor = self.prepare_visitor(params, next, [width, height]);
 
         self.shared.begin_transparent_pass(rtv, width, height);
         self.unseen = Unseen::default();
@@ -1523,7 +1540,7 @@ impl Scene {
                 pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
             }
         }
-        self.draw_visitor(params, next, alone, true);
+        self.draw_visitor(next, visitor, true);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         if !inside {
             drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
@@ -1547,7 +1564,7 @@ impl Scene {
             }
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        self.draw_visitor(params, next, alone, false);
+        self.draw_visitor(next, visitor, false);
         if let Some(path) = stage
             && let Some(pass) = self.stage_gpu.as_ref()
         {

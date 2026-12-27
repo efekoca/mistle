@@ -50,6 +50,7 @@ pub(super) struct Resources {
     layer: Render,
     /// What `layer` lays on the screen: a fading visitor by itself.
     alone: RefCell<Option<Texture>>,
+    refusals: Refusals,
 }
 
 impl Resources {
@@ -59,6 +60,7 @@ impl Resources {
             atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS)?,
             layer: render_pipeline(library, "visitor_layer_vs", "visitor_layer_fs")?,
             alone: RefCell::default(),
+            refusals: Refusals::default(),
         })
     }
 
@@ -70,14 +72,16 @@ impl Resources {
             .as_ref()
             .is_some_and(|t| t.width() >= width && t.height() >= height)
         {
-            let desc = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    FORMAT, width, height, false,
-                )
-            };
-            desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
-            desc.setStorageMode(MTLStorageMode::Private);
-            *alone = Some(self.atlas.device().newTextureWithDescriptor(&desc)?);
+            *alone = Some(self.refusals.ask(|| {
+                let desc = unsafe {
+                    MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                        FORMAT, width, height, false,
+                    )
+                };
+                desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+                desc.setStorageMode(MTLStorageMode::Private);
+                self.atlas.device().newTextureWithDescriptor(&desc)
+            })?);
         }
         alone.clone()
     }
@@ -168,14 +172,15 @@ impl Scene {
         behind: bool,
     ) {
         let opacity = self.visitor_opacity.get();
-        let Some(joints) = self.visitor_joints(params, behind, opacity) else {
-            return;
-        };
         let (Some(layer), Some(gpu)) = (alone, self.visitor_gpu.get()) else {
-            self.draw_visitor_joints(enc, &joints);
+            if let Some(joints) = self.visitor_joints(params, behind, opacity) {
+                self.draw_visitor_joints(enc, &joints);
+            }
             return;
         };
-        let sprites = layer.sprites(behind, pixels_per_point(target, params), opacity);
+        let Some(sprites) = layer.sprites(behind, pixels_per_point(target, params), opacity) else {
+            return;
+        };
         enc.setRenderPipelineState(&gpu.layer);
         unsafe {
             enc.setVertexBytes_length_atIndex(
