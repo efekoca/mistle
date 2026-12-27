@@ -268,6 +268,9 @@ impl Drop for AppWindow {
     }
 }
 
+// One wake covers the whole inbox. The main loop may drain it before dispatching that wake.
+static IPC_PENDING: AtomicBool = AtomicBool::new(false);
+
 struct Home {
     listener: ipc::Listener,
     events: mpsc::Receiver<IpcEvent>,
@@ -285,8 +288,11 @@ impl Home {
                 return;
             }
             let window = target.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ui) = *window {
-                ui.post(WM_APP_IPC, 0);
+            if let Some(ui) = *window
+                && !IPC_PENDING.swap(true, AcqRel)
+                && !ui.try_post(WM_APP_IPC, 0)
+            {
+                IPC_PENDING.store(false, Release);
             }
         })
         .inspect_err(|err| eprintln!("Could not listen for Home: {err}"))
@@ -2863,7 +2869,10 @@ unsafe extern "system" fn control_wnd_proc(
         }
         WM_HOTKEY => show_else(),
         WM_APP_LOGIN_RESULT => drain_login(),
-        WM_APP_IPC => drain_ipc(),
+        WM_APP_IPC => {
+            IPC_PENDING.swap(false, AcqRel);
+            drain_ipc();
+        }
         WM_APP_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
         WM_APP_TIME_CHANGE => handle_time_change(),
         WM_APP_EXPLORER_RESTARTED => handle_explorer_restarted(),
