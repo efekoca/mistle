@@ -98,6 +98,24 @@ test("a second wallpaper restore gets its own identical acknowledgement", (t) =>
   }
 });
 
+test("an answer that comes after eight seconds still completes its step", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const restored = { wallpaper_restore_keys: [], applied: { type: "set_wallpaper", on: false } };
+  state({ ...restored, applied: null });
+  tick();
+  button("general-prepare-uninstall").listeners.click();
+  const primary = () => button("removal-primary", modal);
+  primary().listeners.click();
+  t.mock.timers.tick(8000);
+  assert.equal(primary().textContent, "Retry");
+  state({ ...restored, applied: null });
+  assert.equal(primary().textContent, "Retry");
+  state(restored);
+  assert.equal(primary().textContent, "Pause Effects");
+  button("removal-close", modal).listeners.click();
+  tick();
+});
+
 test("holding a dialog key cannot confirm a second step", async () => {
   const { openDialog } = await import("../ui/js/dom.js");
   const keys = [];

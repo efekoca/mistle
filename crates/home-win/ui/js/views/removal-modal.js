@@ -123,11 +123,15 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
       flow.timeoutId = null;
       if (isBusy()) {
         failCurrentStep("Mistle didn’t confirm this step. Check the result and try again.");
+        // Windows can need longer. The answer still counts when it comes.
+        flow.results[step.id].late = true;
       }
     }, 8000);
     send(step.command);
     renderFn();
   };
+
+  const awaitsAnswer = (result) => result && (result.kind === "working" || result.late);
 
   const failCurrentStep = (message) => {
     const step = STEPS[flow.currentIdx];
@@ -148,7 +152,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
     // If we sent Quit and the agent disconnected, Quit succeeded!
     if (
       flow.results.quit &&
-      (flow.results.quit.kind === "working" || flow.quitConfirmed) &&
+      (awaitsAnswer(flow.results.quit) || flow.quitConfirmed) &&
       connection &&
       connection.kind === "not_running"
     ) {
@@ -196,8 +200,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
 
     const wasQuitConfirmed = flow.quitConfirmed;
     if (
-      flow.results.quit &&
-      flow.results.quit.kind === "working" &&
+      awaitsAnswer(flow.results.quit) &&
       commandsEqual(state.applied, STEPS[3].command)
     ) {
       clearStepTimer();
@@ -216,7 +219,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
       const existing = flow.results[step.id];
       if (!existing) continue;
       const shouldCheck =
-        (existing.kind === "working" && commandsEqual(state.applied, step.command)) ||
+        (awaitsAnswer(existing) && commandsEqual(state.applied, step.command)) ||
         existing.kind === "confirming" ||
         existing.kind === "pending" ||
         existing.kind === "done";
