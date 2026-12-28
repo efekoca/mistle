@@ -1227,12 +1227,12 @@ impl App {
             .iter()
             .zip(self.covered())
             .map(|(o, covered)| {
-                let name = if o.description.is_empty() {
-                    &o.name
-                } else {
-                    &o.description
+                // A screen without a maker is told with a space before its name.
+                let name = match o.description.trim() {
+                    "" => &o.name,
+                    told => told,
                 };
-                (o.key.clone(), name.clone(), covered)
+                (o.key.clone(), name.to_owned(), covered)
             })
             .collect()
     }
