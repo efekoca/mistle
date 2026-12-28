@@ -434,10 +434,12 @@ impl<S: Shell> Host<S> {
     fn start_agent(&self) -> Result<(), String> {
         let program = self.program.as_ref();
         let program = program.ok_or("Couldn’t find Mistle beside its settings.")?;
-        std::process::Command::new(program)
+        let mut agent = std::process::Command::new(program)
             .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Couldn’t start Mistle: {e}"))
+            .map_err(|e| format!("Couldn’t start Mistle: {e}"))?;
+        // Until somebody waits for it, one that quit stays in the list of processes.
+        std::thread::spawn(move || agent.wait());
+        Ok(())
     }
 
     fn save(&mut self, place: Option<PathBuf>) {

@@ -277,8 +277,23 @@ fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)?;
-    fs::remove_file(from)
+    match fs::hard_link(from, to) {
+        Ok(()) => fs::remove_file(from),
+        Err(e) if matches!(e.kind(), io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound) => {
+            Err(e)
+        }
+        // Memory sticks and many network folders know no links.
+        Err(_) => move_to_claimed(from, to),
+    }
+}
+
+/// Takes the name first, which fails where somebody has it.
+#[cfg(not(windows))]
+fn move_to_claimed(from: &Path, to: &Path) -> io::Result<()> {
+    fs::File::create_new(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 /// Events emitted by the MP4 exporter back to the UI thread.
@@ -1255,6 +1270,24 @@ mod tests {
         assert!(failed.starts_with("Could not save PNG file"), "{failed}");
 
         assert_eq!(fs::read(&beside).unwrap(), b"not ours");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn without_links_a_file_still_takes_only_a_free_name() {
+        let dir = std::env::temp_dir().join(format!("mistle-stick-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let (from, to) = (dir.join("part"), dir.join("Winter.png"));
+        fs::write(&from, b"card").unwrap();
+        super::move_to_claimed(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"card");
+        assert!(super::move_to_claimed(&from, &dir.join("Other.png")).is_err());
+        fs::write(&from, b"another").unwrap();
+        let taken = super::move_to_claimed(&from, &to).unwrap_err();
+        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&to).unwrap(), b"card");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
