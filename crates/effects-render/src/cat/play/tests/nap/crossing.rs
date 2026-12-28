@@ -136,6 +136,30 @@ fn snowballs_and_a_snowman_on_the_way_stay_where_they_are() {
     }
 }
 
+#[test]
+fn a_ball_beside_the_box_keeps_her_neither_out_nor_in() {
+    for radius in [14., 24., 40.] {
+        for gap in [70., 98.] {
+            let ball = [Saved {
+                x: RIGHT + gap,
+                radii: vec![radius],
+            }];
+            let mut s = furnished(30, 1230., RIGHT, DOCK, &ball);
+            for _ in 0..2 {
+                s.idle = None;
+                s.until(Sleep);
+                assert!(s.in_box(), "{radius} {gap}");
+                s.idle = IDLE;
+                s.until(Stretch);
+                assert!((s.at()[0] - RIGHT - 98.).abs() < 1., "{:?}", s.at());
+                s.until(Sit);
+            }
+            // She stands before it, and it stays where it was.
+            assert_eq!(s.g.desk.saved(), ball);
+        }
+    }
+}
+
 fn clears_edge(s: &Scene, dock: Rect) {
     let at = s.at();
     let outline = s.g.cat.drawing.outline(at).unwrap();

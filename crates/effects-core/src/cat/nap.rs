@@ -225,16 +225,20 @@ impl CatSchedule {
         (clear && near && fits(self.span, spot, SLACK + self.timing.edge_margin)).then_some(way)
     }
 
-    /// About every third nap is in the box, if she can get in and out again.
+    /// Close to the box she naps nowhere else, and doesn't lie down before. From further off she
+    /// goes there about every third time.
     pub(super) fn prefers_box(&mut self) -> bool {
         if self.nap.inside || self.passed() || self.reduced || !self.can_turn() {
             return false;
         }
-        let nearby = self.to_spot().is_some() && self.way_out().is_some();
-        if !nearby && self.nap.offer.is_none() || self.rng.draw([0, 2]) != 0 {
+        let steps = self.to_spot().is_some() && self.way_out().is_some();
+        let close = steps || self.nap.offer.is_some_and(|trip| trip.close);
+        let far = self.nap.offer.is_some() && self.state != Sit;
+        if !(close || far && self.rng.draw([0, 2]) == 0) {
             return false;
         }
-        self.nap.trip = self.nap.offer.take().filter(|_| !nearby);
+        self.nap.trip = self.nap.offer.take().filter(|_| !steps);
+        self.nap.sleepy = true;
         true
     }
 
@@ -250,7 +254,6 @@ impl CatSchedule {
     /// Beside a busy user one nap follows another, and she gets up only for one in the box.
     pub(super) fn nap_again(&mut self) {
         if self.prefers_box() {
-            self.nap.sleepy = true;
             self.enter(WakeUp);
         } else {
             self.nap.ends = self.now + self.rest_duration(self.timing.sleep_to_wake);

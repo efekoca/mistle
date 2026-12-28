@@ -1176,6 +1176,7 @@ impl CatSchedule {
                     self.enter(SitToStand);
                 }
             }
+            (Sit, _) if self.prefers_box() => self.hold(),
             (Sit, _) => self.enter(Loaf),
             (Crouch, Stage::Clip) if self.clock.duration > CROUCH_HOLD[self.reduced as usize] => {
                 self.enter(Pounce)
@@ -1187,10 +1188,7 @@ impl CatSchedule {
                 self.clock.reset(self.pet_until - self.now);
             }
             (SitFront | Petted, _) => self.exit(),
-            (Loaf, _) if self.prefers_box() => {
-                self.nap.sleepy = true;
-                self.exit();
-            }
+            (Loaf, _) if self.prefers_box() => self.exit(),
             (Loaf, _) => self.enter(LieDown),
             (LieDown, _) => self.enter(Sleep),
             (Sleep, _) if self.working => self.nap_again(),

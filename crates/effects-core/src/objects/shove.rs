@@ -115,6 +115,15 @@ impl Desk {
         true
     }
 
+    /// Whether a loose ball lies behind her body.
+    pub fn behind(&self, cat: &Body) -> bool {
+        self.objects.iter().any(|o| {
+            let b = o.bottom();
+            let span = cat.span(b, 0.).filter(|_| self.loose(o));
+            cat.paws != Some(o.id) && span.is_some_and(|[left, right]| left < b.x && b.x < right)
+        })
+    }
+
     /// Loose balls roll out of her body by the shorter way, or by the other if that is closed.
     /// Returns the radius of the largest one she pushes.
     pub fn make_way(&mut self, cat: &Body) -> Option<f64> {

@@ -30,6 +30,8 @@ pub(in crate::cat) struct Trip {
     screen: [f64; 2],
     dock: Rect,
     box_x: f64,
+    /// The box is on her own ground and not far to walk to.
+    pub(super) close: bool,
     /// Where she leaps into the box from its own ground.
     beside: f64,
     next: Option<Bound>,
@@ -54,7 +56,12 @@ fn seconds(arc: f64) -> f64 {
 }
 
 impl Trip {
-    fn plan(screen: [f64; 2], dock: Option<Rect>, x: f64, [box_x, y]: [f64; 2]) -> Option<Self> {
+    pub(super) fn plan(
+        screen: [f64; 2],
+        dock: Option<Rect>,
+        x: f64,
+        [box_x, y]: [f64; 2],
+    ) -> Option<Self> {
         let [width, floor] = screen;
         let dock = dock.unwrap_or(Rect::new(0., floor, 0., 0.));
         let height = floor - dock.y;
@@ -72,6 +79,7 @@ impl Trip {
             screen,
             dock,
             box_x,
+            close: from == to && (x - beside).abs() < NEAR,
             beside,
             next: None,
             last: None,
@@ -247,11 +255,8 @@ impl CatSchedule {
             && !self.nap.sleepy
             && !self.nap.inside
             && matches!(self.state, Sit | Loaf | LieDown | Sleep)
-            && let Some(base) = base
-            && let Some(trip) = plan()
         {
-            let way_out = desk.limits(base, self.strength(), None)[1] - NOSE;
-            self.nap.offer = (way_out >= base[0] + CLEAR).then_some(trip);
+            self.nap.offer = plan();
         }
     }
 

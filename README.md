@@ -25,7 +25,7 @@ Clicks go straight through the snow to the app underneath. Mistle stops drawing 
 
 ## Kiri
 
-Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs up a tree or a window nearby and watches it go by. You can pick Kiri up, choose one of four coats and change the name. Put out a gift box and Kiri naps in it now and then. Turn on the purr and you hear a real cat while you pet Kiri.
+Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs up a tree or a window nearby and watches it go by. You can pick Kiri up, choose one of four coats and change the name. Put out a gift box and Kiri naps in it. Turn on the purr and you hear a real cat while you pet Kiri.
 
 ![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
 

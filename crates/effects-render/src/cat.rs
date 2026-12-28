@@ -537,6 +537,8 @@ pub struct Cat {
     heard_at: u64,
     nest: Option<nest::Nest>,
     over_box: bool,
+    /// She has come out of the box and still stands before the balls beside it.
+    leaves_box: bool,
     behind_box: bool,
     within_box: f64,
     pub drawing: Drawing,
@@ -585,6 +587,7 @@ impl Cat {
             heard_at: 0,
             nest: None,
             over_box: false,
+            leaves_box: false,
             behind_box: false,
             within_box: 0.,
             bed: Bed::default(),

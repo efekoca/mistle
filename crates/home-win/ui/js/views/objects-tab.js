@@ -1918,7 +1918,7 @@ function renderCatCard({ cat, uiState, send }) {
   ];
 
   if (cat.cozyBox != null) {
-    const note = createNote(`A gift box with a soft blanket. ${cat.name ?? "The cat"} naps in it now and then. Drag it to where you want it.`);
+    const note = createNote(`A gift box with a soft blanket. ${cat.name ?? "The cat"} naps in it. Drag it to where you want it.`);
     note.id = "cozy-box-note";
     children.push(
       h(

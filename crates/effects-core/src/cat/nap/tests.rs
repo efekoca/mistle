@@ -155,12 +155,32 @@ fn she_crosses_the_front_of_the_box_in_the_air() {
 }
 
 #[test]
-fn about_every_third_nap_is_in_the_box() {
+fn close_to_the_box_she_lies_down_nowhere_else() {
+    for x in (100..=1150).step_by(50).map(f64::from) {
+        for input in [IDLE, WORK] {
+            let (mut cat, mut now) = (drowsy(x as u64, x, Facing::Right), 0);
+            let seen = until(&mut cat, &mut now, 20, input, Settle);
+            assert!(!seen.contains(&Loaf), "{x} {seen:?}");
+        }
+    }
+}
+
+/// A cat that has further to go to the box.
+fn far_off(seed: u64) -> CatSchedule {
+    let [x, base] = [100., 1000.];
+    let mut cat = drowsy(seed, x, Facing::Right);
+    cat.set_box(Some(base), true);
+    assert!(cat.to_spot().is_none());
+    cat.nap.offer = Trip::plan([1500., 982.], None, x, [base, 982.]);
+    cat
+}
+
+#[test]
+fn about_every_third_nap_is_in_a_box_further_off() {
     let naps = 600;
     let chosen = (0..naps)
         .filter(|&seed| {
-            let mut cat = drowsy(seed, BOX - 200., Facing::Right);
-            let mut now = 0;
+            let (mut cat, mut now) = (far_off(seed), 0);
             while cat.state != LieDown && !cat.nap.sleepy {
                 now += 50;
                 cat.update(now, IDLE, &[]);
@@ -215,22 +235,31 @@ fn she_lies_down_where_she_is_if_the_box_is_no_use() {
 fn a_busy_user_does_not_keep_her_out_of_the_box() {
     // She still wears the snow of a long sit beside a busy hand.
     for snow in [false, true] {
-        let mut boxed = 0;
-        for seed in 0..120 {
+        for seed in 0..12 {
             let (mut cat, mut now) = (drowsy(seed, BOX - 300., Facing::Left), 0);
             let snowfall = snow.then_some(Event::SnowAccumulated);
             cat.update(now, WORK, snowfall.as_slice());
             let seen = until(&mut cat, &mut now, 20, WORK, Sleep);
-            assert_eq!(seen.contains(&Shake), snow && cat.in_box());
-            boxed += usize::from(cat.in_box());
+            assert_eq!((cat.in_box(), seen.contains(&Shake)), (true, snow));
         }
-        assert!((28..52).contains(&boxed), "{boxed}");
     }
 }
 
-/// A cat asleep at `x` beside a busy user, and since when.
-fn asleep_at_work(seed: u64, x: f64, snow: bool) -> Option<(CatSchedule, Ms)> {
-    let (mut cat, mut now) = (drowsy(seed, x, Facing::Right), 0);
+#[test]
+fn a_box_put_down_beside_her_gets_her_up_after_her_nap() {
+    let (mut cat, mut now) = (drowsy(7, BOX - 300., Facing::Right), 0);
+    cat.set_box(None, false);
+    until(&mut cat, &mut now, 20, WORK, Sleep);
+    let slept = now;
+    cat.set_box(Some(BOX), true);
+    until(&mut cat, &mut now, 20, WORK, WakeUp);
+    assert!((now - slept).abs_diff(9000) <= 20);
+    until(&mut cat, &mut now, 20, WORK, Settle);
+}
+
+/// A cat asleep far from the box beside a busy user, and since when.
+fn asleep_at_work(seed: u64, snow: bool) -> Option<(CatSchedule, Ms)> {
+    let (mut cat, mut now) = (far_off(seed), 0);
     until(&mut cat, &mut now, 20, WORK, Sleep);
     let snowfall = snow.then_some(Event::SnowAccumulated);
     cat.update(now, WORK, snowfall.as_slice());
@@ -242,7 +271,7 @@ fn a_nap_that_a_busy_user_makes_last_goes_on_in_the_box() {
     for snow in [false, true] {
         let (mut first, mut all) = (0, 0);
         for seed in 0..240 {
-            let Some((mut cat, mut now)) = asleep_at_work(seed, BOX - 300., snow) else {
+            let Some((mut cat, mut now)) = asleep_at_work(seed, snow) else {
                 continue;
             };
             let slept = now;
@@ -254,9 +283,7 @@ fn a_nap_that_a_busy_user_makes_last_goes_on_in_the_box() {
             first += u32::from(naps == 1);
             let mut seen = until(&mut cat, &mut now, 20, WORK, Settle);
             seen.retain(|state| !matches!(state, Sit | Stand | Walk));
-            let mut way = vec![
-                WakeUp, Shake, Yawn, SitToStand, Start, Stop, Peer, Hop, Settle,
-            ];
+            let mut way = vec![WakeUp, Shake, Yawn, SitToStand, Start, Peer, Hop, Settle];
             way.retain(|&state| snow || state != Shake);
             assert_eq!(seen, way);
             until(&mut cat, &mut now, 20, WORK, Sleep);
@@ -272,9 +299,9 @@ fn a_nap_that_a_busy_user_makes_last_goes_on_in_the_box() {
 }
 
 #[test]
-fn a_break_wakes_her_beside_the_box_too() {
+fn a_break_wakes_her_with_a_box_around_too() {
     for seed in 0..40 {
-        let Some((mut cat, now)) = asleep_at_work(seed, BOX - 300., false) else {
+        let Some((mut cat, now)) = asleep_at_work(seed, false) else {
             continue;
         };
         if cat.update(now + 9010, WORK, &[]).state == Sleep {

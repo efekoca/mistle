@@ -101,7 +101,8 @@ impl Cat {
     }
 
     /// Loose balls roll out of her way while she is on the ground. A run passes in front of them,
-    /// and so does the way to the box: pushed ahead of her, they would stop her all the time.
+    /// and so does the way to the box and out of it: pushed ahead of her, they would stop her all
+    /// the time.
     fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
         let grounded = self.perch.is_none()
             && !self.schedule.in_box()
@@ -109,13 +110,8 @@ impl Cat {
                 self.state,
                 State::Carried | State::Dangle | State::Dash | State::Leap | State::Climb
             );
-        if self.schedule.in_box() {
-            // What stands in the way when she wants out.
-            let base = self.nest.map(|nest| [nest.x(), nest.y(0.)]);
-            let limits = base.map(|at| desk.limits(at, self.schedule.strength(), None));
-            return self.schedule.set_limits(limits.unwrap_or(FREE));
-        }
         if !grounded {
+            self.leaves_box = self.schedule.in_box();
             return self.schedule.set_limits(FREE);
         }
         self.drawing.ground(&self.bed, snow);
@@ -134,6 +130,10 @@ impl Cat {
                 .map(|b| b.id),
             hit_speed: self.schedule.timing().impact_speed,
         };
+        self.leaves_box &= desk.behind(&body);
+        if self.leaves_box {
+            return self.schedule.set_limits(FREE);
+        }
         if let Some(radius) = desk.make_way(&body) {
             self.schedule.meet(radius);
         }
