@@ -807,26 +807,31 @@ fn position_and_ownership_use_the_last_accepted_reading() {
 
 #[test]
 fn store_update_renewed_frames_still_restore_the_original() {
-    let (dir, mut p) = pair("package");
-    let version = |v: &str| {
-        let folder = dir
-            .0
-            .join("WindowsApps")
-            .join(format!("Mistle_{v}_x64__publisher"))
-            .join("Wallpapers");
-        std::fs::create_dir_all(&folder).unwrap();
-        write_scheduled(&folder, SCENE, 1920, 1080, &["06:30", "12:00"]);
-        Library::load(folder)
-    };
-    p.mgr.library = version("1.0");
-    p.run(On).unwrap();
-    p.w().advance(LATE);
-    p.mgr.library = version("2.0");
-    p.restart();
-    p.look();
-    assert!(p.w().wp("a").contains("2.0"));
-    p.run(Off).unwrap();
-    assert_eq!(p.w().wp("b"), "U");
+    for nameless in [false, true] {
+        let (dir, mut p) = pair("package");
+        let version = |v: &str| {
+            let folder = dir
+                .0
+                .join("WindowsApps")
+                .join(format!("Mistle_{v}_x64__publisher"))
+                .join("Wallpapers");
+            std::fs::create_dir_all(&folder).unwrap();
+            write_scheduled(&folder, SCENE, 1920, 1080, &["06:30", "12:00"]);
+            Library::load(folder)
+        };
+        p.mgr.library = version("1.0");
+        p.run(On).unwrap();
+        p.w().advance(LATE);
+        let old = p.w().wp("a");
+        p.w().files.borrow_mut().insert(old, FileState::Lost);
+        p.w().nameless.set(nameless);
+        p.mgr.library = version("2.0");
+        p.restart();
+        p.look();
+        assert!(p.w().wp("a").contains("2.0"));
+        p.run(Off).unwrap();
+        assert_eq!(p.w().wp("b"), "U");
+    }
 }
 
 #[test]
@@ -891,6 +896,19 @@ fn on_checks_visible_originals_just_once_and_never_writes_over_a_missing_one() {
     assert_eq!(p.w().looked_for.take(), ["U"]);
     p.quiet();
     assert!(p.w().looked_for.borrow().is_empty());
+}
+
+#[test]
+fn a_last_copy_without_a_name_is_not_covered_either() {
+    let (_dir, mut p) = pair("nameless");
+    p.w().nameless.set(true);
+    for state in [FileState::Away, FileState::Lost] {
+        p.w().files.borrow_mut().insert("U".into(), state);
+        assert_eq!(p.w().whole_desktop().unwrap(), "");
+        assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
+        assert!(p.w().writes.borrow().is_empty());
+        assert_eq!(p.saves, 0);
+    }
 }
 
 #[test]
@@ -1065,40 +1083,46 @@ fn a_scene_can_follow_right_after_winter_covered_a_colour() {
 
 #[test]
 fn a_start_never_covers_the_last_copy_of_a_picture() {
-    let (_dir, mut p) = pair("last-copy");
-    p.run(On).unwrap();
-    p.w().advance(LATE);
-    p.run(Quit).unwrap();
-    p.w().settle();
-    p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
-    p.restart();
-    for _ in 0..3 {
-        p.look();
+    for nameless in [false, true] {
+        let (_dir, mut p) = pair("last-copy");
+        p.run(On).unwrap();
+        p.w().advance(LATE);
+        p.run(Quit).unwrap();
+        p.w().settle();
+        p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+        p.w().nameless.set(nameless);
+        p.restart();
+        for _ in 0..3 {
+            p.look();
+            assert_eq!(p.w().wp("a"), "U");
+            p.w().advance(RETRY);
+        }
+        assert_eq!(p.records(), Records::default());
+        p.run(Off).unwrap();
         assert_eq!(p.w().wp("a"), "U");
-        p.w().advance(RETRY);
     }
-    assert_eq!(p.records(), Records::default());
-    p.run(Off).unwrap();
-    assert_eq!(p.w().wp("a"), "U");
 }
 
 #[test]
 fn a_start_covers_an_original_on_a_share_that_is_away() {
-    let (_dir, mut p) = pair("away-start");
-    p.run(On).unwrap();
-    p.w().advance(LATE);
-    p.run(Quit).unwrap();
-    p.w().settle();
-    p.w().files.borrow_mut().insert("U".into(), FileState::Away);
-    p.restart();
-    p.look();
-    assert_ne!(p.w().wp("a"), "U");
-    assert_eq!(p.run(Off), Err(NOT_RESTORED.into()));
-    p.w().files.borrow_mut().clear();
-    p.w().advance(RETRY);
-    p.look();
-    assert_eq!(p.w().wp("a"), "U");
-    assert_eq!(p.records(), Records::default());
+    for nameless in [false, true] {
+        let (_dir, mut p) = pair("away-start");
+        p.run(On).unwrap();
+        p.w().advance(LATE);
+        p.run(Quit).unwrap();
+        p.w().settle();
+        p.w().files.borrow_mut().insert("U".into(), FileState::Away);
+        p.w().nameless.set(nameless);
+        p.restart();
+        p.look();
+        assert_ne!(p.w().wp("a"), "U");
+        assert_eq!(p.run(Off), Err(NOT_RESTORED.into()));
+        p.w().files.borrow_mut().clear();
+        p.w().advance(RETRY);
+        p.look();
+        assert_eq!(p.w().wp("a"), "U");
+        assert_eq!(p.records(), Records::default());
+    }
 }
 
 #[test]

@@ -276,7 +276,7 @@ impl Backend for DesktopWallpaperBackend {
         named_monitors(look, pictures)
     }
 
-    fn behind_colour(&self) -> String {
+    fn recorded(&self) -> String {
         let bytes =
             binary(w!(r"Control Panel\Desktop"), w!("TranscodedImageCache")).unwrap_or_default();
         let text: Vec<_> = bytes

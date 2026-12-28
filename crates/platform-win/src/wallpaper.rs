@@ -611,7 +611,8 @@ pub trait Backend {
     /// Bit 0 is off over a solid colour, bit 1 stands for a slideshow.
     fn status(&self) -> Result<u32, String>;
     fn whole_desktop(&self) -> Result<String, String>;
-    fn behind_colour(&self) -> String;
+    /// The name Windows keeps on record, also for a picture that it doesn't name.
+    fn recorded(&self) -> String;
     fn windows_picture(&self) -> String;
     fn position(&self) -> Result<u32, String>;
     fn file(&self, path: &str) -> FileState;
@@ -755,15 +756,22 @@ impl<B: Backend> Manager<B> {
             // For about 0.3 s Windows still speaks of the colour that our picture covered.
             let covered = last.filter(|last| colour && !last.plain);
             let plain = colour && covered.is_none();
-            let whole = if let Some(last) = covered {
+            let mut whole = if let Some(last) = covered {
                 last.whole.clone()
             } else if colour {
-                b.behind_colour()
+                String::new()
             } else {
                 b.whole_desktop()?
             };
             let settling = last.is_some_and(|last| same(&whole, &last.whole));
-            let monitors = b.monitors(!settling && !plain && !whole.is_empty())?;
+            let monitors = b.monitors(!settling && !whole.is_empty())?;
+            if whole.is_empty() {
+                // Once Explorer starts again, Windows 11 names no picture whose file is gone.
+                let path = b.recorded();
+                if plain || b.file(&path) != FileState::Here {
+                    whole = path;
+                }
+            }
             let fit = b.position()?;
             if b.desktops()? != (desktop.clone(), all.clone()) {
                 continue;

@@ -33,6 +33,8 @@ pub struct MockBackend {
     pub(super) writes: RefCell<Vec<Write>>,
     pub fail_rules: RefCell<Vec<String>>,
     pub files: RefCell<BTreeMap<String, FileState>>,
+    /// Explorer has started again, and Windows 11 names no picture whose file is gone.
+    pub nameless: Cell<bool>,
     pub looked_for: RefCell<Vec<String>>,
     pub during_check: RefCell<Vec<String>>,
     pub during_fit: RefCell<Option<String>>,
@@ -70,6 +72,7 @@ impl MockBackend {
             writes: Default::default(),
             fail_rules: Default::default(),
             files: Default::default(),
+            nameless: Default::default(),
             looked_for: Default::default(),
             during_check: Default::default(),
             during_fit: Default::default(),
@@ -188,6 +191,11 @@ impl MockBackend {
         self.status().unwrap() & 1 != 0
     }
 
+    fn told(&self, path: &str) -> String {
+        let nameless = self.nameless.get() && self.files.borrow().contains_key(path);
+        if nameless { "" } else { path }.into()
+    }
+
     fn lagging(&self) -> bool {
         self.covered
             .get()
@@ -249,6 +257,7 @@ impl Backend for MockBackend {
             {
                 m.wallpaper.clone_from(&prev.wallpaper);
             }
+            m.wallpaper = m.wallpaper.as_deref().map(|path| self.told(path));
         }
         named_monitors(|_| Ok(desktop.clone()), pictures)
     }
@@ -259,12 +268,12 @@ impl Backend for MockBackend {
     }
     fn whole_desktop(&self) -> Result<String, String> {
         Ok(if self.shows_pictures() {
-            self.whole.borrow().clone()
+            self.told(&self.whole.borrow())
         } else {
             String::new()
         })
     }
-    fn behind_colour(&self) -> String {
+    fn recorded(&self) -> String {
         self.whole.borrow().clone()
     }
     fn windows_picture(&self) -> String {
