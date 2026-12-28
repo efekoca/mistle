@@ -8,7 +8,9 @@ To know where snow should land, Mistle looks at where each window is, how big it
 
 It follows the pointer so that you can brush snow away, and it notices when you drag a window so that the snow goes with it. It knows how long ago you last used the mouse or the keyboard, which keeps the cat calm while you work. It doesn't read what you type. While Hide Everything Else is on, it listens for Esc and nothing else.
 
-It checks which app is in front so that it can pause for games and full-screen apps. It also checks the battery, whether the computer runs hot and the time of day.
+It checks which app is in front so that it can pause for games and full-screen apps. On Windows, it can also go through the names of the running programs to see whether Steam started that app. It checks the battery and the time of day, and on the Mac whether the computer runs hot.
+
+When Mistle starts, it looks up the name of your account and of your home folder. It needs them only to leave them out of crash reports.
 
 On the Mac, Dock Support is optional and needs the Accessibility permission. macOS asks for it only when you turn Dock Support on. Mistle uses it to find the Dock, to see when a window is minimized and to put away menu bar apps while Hide Everything Else is on. It uses it for nothing else.
 
@@ -18,7 +20,9 @@ None of this leaves your computer. Mistle keeps only what the next part lists.
 
 ## What it saves
 
-Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which apps, icons and bars it put away, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
+Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which icons and bars it put away, and on the Mac which apps, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
+
+You can look at these files and delete them at any time. On the Mac they are in the folder `Mistle` in `~/Library/Application Support`. On Windows they are removed together with Mistle.
 
 ## What goes over the internet
 
