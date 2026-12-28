@@ -539,7 +539,6 @@ pub struct DesktopMonitor {
     pub wallpaper: Option<String>,
 }
 
-#[cfg(any(windows, test))]
 impl DesktopMonitor {
     /// Windows also lists monitors that are no longer connected, often without a picture.
     fn is_unnamed(&self) -> bool {
@@ -768,9 +767,12 @@ impl<B: Backend> Manager<B> {
             let settling = last.is_some_and(|last| same(&whole, &last.whole));
             let monitors = b.monitors(!settling && !whole.is_empty())?;
             if whole.is_empty() {
-                // Once Explorer starts again, Windows 11 names no picture whose file is gone.
+                // Once Explorer starts again, Windows 11 names no picture whose file is gone. When
+                // the file is back, it takes a moment.
                 let path = b.recorded();
-                if plain || b.file(&path) != FileState::Here {
+                let mut here = monitors.iter().filter(|m| m.rect.is_some());
+                if plain || here.all(DesktopMonitor::is_unnamed) || b.file(&path) != FileState::Here
+                {
                     whole = path;
                 }
             }
@@ -997,8 +999,7 @@ impl<B: Backend> Manager<B> {
         // Windows 11 can drop a picture whose file is gone just for being asked its name.
         let unasked = match cause {
             Cause::On => old == Records::default() && self.backend.shows_recorded(),
-            Cause::Look | Cause::Quit => idle,
-            Cause::Off => false,
+            Cause::Off | Cause::Look | Cause::Quit => idle,
         };
         if unasked {
             let path = self.backend.recorded();
@@ -1008,6 +1009,7 @@ impl<B: Backend> Manager<B> {
             {
                 return match cause {
                     Cause::On => Err(NO_ORIGINAL.into()),
+                    Cause::Off => save(Some(old.save())).map(|()| None),
                     _ => Ok(None),
                 };
             }

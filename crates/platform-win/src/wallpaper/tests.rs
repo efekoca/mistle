@@ -922,14 +922,29 @@ fn nobody_asks_windows_about_a_picture_without_its_file() {
     p.look();
     p.run(Quit).unwrap();
     assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
-    assert_eq!(p.w().reads.get(), 0);
-    // The switch can be on without any record.
+    // The removal guide switches it off in any case, and the switch can be on without any record.
+    p.run(Off).unwrap();
     p.settings.wallpaper = true;
     p.run(Off).unwrap();
+    assert_eq!(p.w().reads.get(), 0);
     assert!(!p.settings.wallpaper);
     p.w().files.borrow_mut().clear();
     p.look();
     assert_ne!(p.w().reads.get(), 0);
+}
+
+#[test]
+fn a_picture_whose_file_is_back_is_the_one_that_returns() {
+    let (_dir, mut p) = pair("file-back");
+    p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+    p.w().nameless.set(true);
+    assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
+    // Windows still names nothing.
+    p.w().files.borrow_mut().insert("U".into(), FileState::Here);
+    p.run(On).unwrap();
+    p.w().advance(LATE);
+    p.run(Off).unwrap();
+    assert_eq!(p.w().wp("a"), "U");
 }
 
 #[test]
@@ -1138,6 +1153,25 @@ fn a_start_never_covers_the_last_copy_of_a_picture() {
         assert_eq!(p.records(), Records::default());
         p.run(Off).unwrap();
         assert_eq!(p.w().wp("a"), "U");
+    }
+}
+
+#[test]
+fn right_after_a_start_off_and_quit_leave_the_last_copy_up_too() {
+    for cause in [Off, Quit] {
+        for nameless in [false, true] {
+            let (_dir, mut p) = pair("last-copy-early");
+            p.run(On).unwrap();
+            p.w().advance(LATE);
+            p.run(Quit).unwrap();
+            p.w().settle();
+            p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+            p.w().nameless.set(nameless);
+            p.restart();
+            p.look();
+            p.run(cause).unwrap();
+            assert_eq!(p.w().wp("a"), "U");
+        }
     }
 }
 

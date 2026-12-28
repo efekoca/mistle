@@ -563,6 +563,14 @@ impl Plan {
         }
         for mut write in std::mem::take(&mut self.writes) {
             match &mut write {
+                // What is left of it is still up.
+                Write::All(path)
+                    if state(path) == FileState::Lost
+                        && d.own.is_empty()
+                        && same(path, &d.whole) =>
+                {
+                    continue;
+                }
                 Write::All(path) if state(path) != FileState::Here => {
                     self.missing = true;
                     h.windows.clone_into(path);
