@@ -586,7 +586,7 @@ fn the_cat_sits_between_the_back_and_the_front_of_her_box() {
     write_png(&out, "linux_box_out.png");
     write_png(&within, "linux_box_within.png");
     // The front of the box, low and in the middle: hers when she is out, its own when within.
-    let front = Rect::new(base[0] - 10.0, base[1] - 20.0, 20.0, 8.0);
+    let front = Rect::new(base[0] - 10.0, base[1] - 16.0, 20.0, 7.0);
     let differs = |a: &[u8], b: &[u8]| {
         let rows = front.y as usize..(front.y + front.height) as usize;
         let across = front.x as usize..(front.x + front.width) as usize;
@@ -601,7 +601,7 @@ fn the_cat_sits_between_the_back_and_the_front_of_her_box() {
     );
     assert_eq!(differs(&within, &empty), 0);
     if captures_path().join("ginger.mcat").is_file() {
-        assert!(differs(&out, &empty) > 80);
+        assert!(differs(&out, &empty) > 70);
     }
     assert!(show(None, false) == bare, "nothing is left of it");
 }

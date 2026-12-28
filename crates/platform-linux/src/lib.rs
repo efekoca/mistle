@@ -25,6 +25,7 @@ pub mod motion;
 pub mod overlay;
 #[cfg(target_os = "linux")]
 pub mod plasma;
+pub mod purr;
 #[cfg(target_os = "linux")]
 pub mod scene;
 pub mod screens;

@@ -50,6 +50,8 @@ pub struct Control {
     pub game: bool,
     /// There are frames to draw a cat from.
     pub cats: bool,
+    /// There is something to play her purr with.
+    pub purrs: bool,
     /// There is a settings window to open.
     pub home: bool,
     /// Everything but the effects can be put out of sight.
@@ -108,6 +110,7 @@ impl Control {
             saving: false,
             game: false,
             cats: false,
+            purrs: false,
             home: false,
             can_hide: false,
             scenes: Vec::new(),
@@ -343,7 +346,7 @@ impl Control {
             snowplow_available: Some(self.lively && self.event != panel::Event::Hesper),
             cat_enabled: self.cats.then(|| s.cat_enabled()),
             cozy_box: self.cats.then(|| s.cozy_box()),
-            cat_purr: None,
+            cat_purr: (self.cats && self.purrs).then(|| s.cat_purr()),
             cat_coat: self.cats.then(|| s.cat_coat()),
             cat_name: self.cats.then(|| s.cat_name().to_owned()),
             cat_default_name: self.cats.then(|| DEFAULT_CAT_NAME.to_owned()),
@@ -510,6 +513,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
             | Command::SetCozyBox { .. }
+            | Command::SetCatPurr { .. }
             | Command::SetWallpaperMotion { .. }
             | Command::SetWallpaperMotionLevel { .. }
             | Command::SetWallpaperMotionDetails { .. }

@@ -41,6 +41,7 @@ use crate::ipc::Said;
 use crate::kwin::{self, Bar, Feed, Windows};
 use crate::overlay::{LOST, Overlay, Page, Place, REFUSED, Size};
 use crate::plasma::when_ready;
+use crate::purr;
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
@@ -633,17 +634,20 @@ impl App {
                 match self.hear(event) {
                     Heard::Fine => {}
                     Heard::Quit => {
+                        purr::OUTPUT.stop();
                         self.overlay.close();
                         self.leave_wallpaper();
                         return Ok(None);
                     }
                     Heard::Replaced(image) => {
+                        purr::OUTPUT.stop();
                         self.overlay.close();
                         return Ok(Some(image));
                     }
                 }
             }
             if rings(ending) {
+                purr::OUTPUT.stop();
                 self.overlay.close();
                 return Ok(None);
             }
@@ -1162,6 +1166,7 @@ impl App {
     fn state(&mut self) -> Message {
         self.control.owed = self.owed_pictures();
         self.control.crash = self.reports.as_ref().and_then(Reports::unreviewed);
+        self.control.purrs = purr::available();
         // The desktop's own settings can turn it off too.
         self.control.starts = login::starts_mistle();
         self.control.updates = self.updates.as_ref().map(Updates::state);
@@ -1350,6 +1355,7 @@ impl App {
         fall.snow.set_plow_frame(None);
         fall.snow.set_visit(None);
         if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
+            purr::OUTPUT.stop();
             self.desktop.on(name, fall.room, |desk| {
                 resident.cat.freeze(desk);
                 desk.cancel_cat();
@@ -1383,6 +1389,7 @@ impl App {
         if lives.is_some() && home != lives {
             self.resident = None;
             self.desktop.cancel_cat();
+            purr::OUTPUT.stop();
         }
         home
     }
@@ -1519,6 +1526,7 @@ impl App {
             }
             let hour = || (local_minutes() / 60.0).rem_euclid(24.0) as u8;
             resident.cat.set_local_hour(self.hour.hour(now, hour));
+            resident.cat.set_purr(settings.cat_purr());
         }
         match pointer.filter(|&at| *stays && frame.contains(at)) {
             Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
@@ -1588,6 +1596,7 @@ impl App {
         let bed = cat
             .filter(|cat| drawing.is_some() && cat.wants_bed())
             .map(|cat| cat.bed_frame(snow.params(), snow.frame()));
+        let seen_cat = drawing.is_some();
         *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
         let step = Frame {
@@ -1614,6 +1623,13 @@ impl App {
         };
         self.overlay
             .present(id, Place::Front, size, eased(*seen), picture)?;
+        if let Some(resident) = &resident {
+            if *stays && seen_cat {
+                purr::OUTPUT.update::<purr::Pulse>(resident.cat.purr());
+            } else {
+                purr::OUTPUT.stop();
+            }
+        }
         if let (Some(resident), Some(bed)) = (resident, bed) {
             resident.cat.set_bed(&scene.bed(), bed);
         }
