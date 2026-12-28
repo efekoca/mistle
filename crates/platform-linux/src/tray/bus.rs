@@ -92,6 +92,8 @@ type Shared = Arc<Mutex<State>>;
 pub struct Tray {
     state: Shared,
     connection: Connection,
+    /// The number of the last notification: the next one takes its place.
+    note: Arc<Mutex<u32>>,
 }
 
 impl Tray {
@@ -137,16 +139,31 @@ impl Tray {
         let connection = started
             .recv()
             .map_err(|_| "the session bus can't be reached".to_owned())?;
-        Ok(Self { state, connection })
+        Ok(Self {
+            state,
+            connection,
+            note: Arc::default(),
+        })
     }
 
-    /// Shows `why` as a notification: a choice from the menu did nothing.
-    pub fn tell(&self, why: &str) {
-        let (connection, why) = (self.connection.clone(), why.to_owned());
+    /// Shows `text` as a notification, with its first sentence as the title.
+    pub fn tell(&self, text: &str) {
+        self.note(super::told(text));
+    }
+
+    /// Shows that what `title` names didn't happen, and `why`.
+    pub fn refuse(&self, title: &str, why: &str) {
+        self.note((title.to_owned(), super::plain(why)));
+    }
+
+    fn note(&self, (title, more): (String, String)) {
+        let (connection, last) = (self.connection.clone(), self.note.clone());
         // The service that shows it may have to start first.
         thread::spawn(move || {
-            if let Err(e) = zbus::block_on(notify(&connection, &why)) {
-                eprintln!("{why} (no notification: {e})");
+            let mut last = last.lock().expect("no panic while held");
+            match zbus::block_on(notify(&connection, *last, &title, &more)) {
+                Ok(number) => *last = number,
+                Err(e) => eprintln!("{title}. {more} (no notification: {e})"),
             }
         });
     }
@@ -197,7 +214,9 @@ pub fn last_word(why: &str) {
     let (done, end) = std::sync::mpsc::channel();
     let why = why.to_owned();
     thread::spawn(move || {
-        let told = zbus::block_on(async { notify(&Connection::session().await?, &why).await });
+        let (title, more) = super::told(&why);
+        let told =
+            zbus::block_on(async { notify(&Connection::session().await?, 0, &title, &more).await });
         if let Err(e) = told {
             eprintln!("{why} (no notification: {e})");
         }
@@ -206,7 +225,8 @@ pub fn last_word(why: &str) {
     let _ = end.recv_timeout(Duration::from_secs(5));
 }
 
-async fn notify(connection: &Connection, text: &str) -> zbus::Result<()> {
+/// Gives back the number of the notification, which takes the place of the one called `last`.
+async fn notify(connection: &Connection, last: u32, title: &str, more: &str) -> zbus::Result<u32> {
     const NAME: &str = "org.freedesktop.Notifications";
     const ID: &str = "app.getmistle.mistle";
     let path = "/org/freedesktop/Notifications";
@@ -219,10 +239,9 @@ async fn notify(connection: &Connection, text: &str) -> zbus::Result<()> {
     let icon = own.as_deref().unwrap_or(ID);
     let hints = HashMap::from([("desktop-entry", Variant::from(ID))]);
     let actions = Vec::<&str>::new();
-    let (title, more) = super::told(text);
-    let note = ("Mistle", 0u32, icon, &*title, &*more, actions, hints, -1i32);
+    let note = ("Mistle", last, icon, title, more, actions, hints, -1i32);
     let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
-    told.await.map(drop)
+    told.await?.body().deserialize()
 }
 
 /// Tells the tray about the icon each time one appears, which may be long after the agent starts.

@@ -7,7 +7,9 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
 use effects_core::ipc::Snowballs;
-use effects_core::objects::{CatTarget, Desk, Desks, Objects, PlacementError, SnowballScope};
+use effects_core::objects::{
+    CatTarget, Desk, Desks, Objects, PlacementError, SnowballScope, SnowballState,
+};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, Settings, Window};
 
@@ -20,23 +22,36 @@ pub enum Touch {
     Down([f64; 2]),
     Drag([f64; 2]),
     Up([f64; 2]),
+    /// The button or the finger is lost, and with it where it was let go.
+    Lost,
 }
+
+type Saved = Result<(), String>;
+/// What to write, and who waits for that.
+type Job = ((PathBuf, Objects), Option<Sender<Saved>>);
 
 /// Writes the objects in order, away from the loop: every write waits for the disk.
 struct Saver {
-    queue: Option<Sender<(PathBuf, Objects)>>,
+    queue: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Saver {
-    fn start(told: impl Fn(Result<(), String>) + Send + 'static) -> io::Result<Self> {
-        let (queue, asked) = mpsc::channel::<(PathBuf, Objects)>();
+    fn start(told: impl Fn(Saved) + Send + 'static) -> io::Result<Self> {
+        let (queue, asked) = mpsc::channel::<Job>();
         let thread = thread::Builder::new()
             .name("objects".into())
             .spawn(move || {
-                while let Ok((path, objects)) = asked.recv() {
+                while let Ok(((path, objects), waits)) = asked.recv() {
                     let saved = objects.save(&path);
-                    told(saved.map_err(|e| format!("Couldn't save desktop positions. {e}")));
+                    let saved = saved.map_err(|e| format!("Couldn’t save desktop positions. {e}"));
+                    if let Err(e) = &saved {
+                        eprintln!("{e}");
+                    }
+                    if let Some(waits) = waits {
+                        let _ = waits.send(saved.clone());
+                    }
+                    told(saved);
                 }
             })?;
         Ok(Self {
@@ -47,8 +62,18 @@ impl Saver {
 
     fn save(&self, objects: (PathBuf, Objects)) {
         if let Some(queue) = &self.queue {
-            let _ = queue.send(objects);
+            let _ = queue.send((objects, None));
         }
+    }
+
+    /// Waits until `objects` are on the disk, for what may only happen then.
+    fn save_first(&self, objects: (PathBuf, Objects)) -> Saved {
+        let (tell, told) = mpsc::channel();
+        if let Some(queue) = &self.queue {
+            let _ = queue.send((objects, Some(tell)));
+        }
+        let gone = |_| Err("Desktop positions can’t be saved right now.".into());
+        told.recv().unwrap_or_else(gone)
     }
 }
 
@@ -68,18 +93,6 @@ pub struct Room {
     pub size: [f64; 2],
     /// Taken at the top by a panel.
     pub top: f64,
-}
-
-/// How many snowballs and snowmen there are.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Counts {
-    pub all: Snowballs,
-    /// What an undo would bring back.
-    pub undo: Option<Snowballs>,
-    /// The same by screen.
-    pub screens: Vec<(String, Snowballs, Option<Snowballs>)>,
-    /// The balls' radii of the tallest snowman, bottom first.
-    pub tallest: Option<Vec<f32>>,
 }
 
 /// What can be asked for on one screen.
@@ -117,7 +130,9 @@ pub struct Desktop {
     tree_scale: f64,
     layer: ObjectLayer,
     /// The screen whose object the user holds.
-    held: Option<String>,
+    held: Option<(String, Room)>,
+    /// Where the hand was last.
+    last: Option<[f64; 2]>,
     saver: Saver,
 }
 
@@ -126,7 +141,7 @@ impl Desktop {
     pub fn load(
         path: Option<PathBuf>,
         settings: &Settings,
-        told: impl Fn(Result<(), String>) + Send + 'static,
+        told: impl Fn(Saved) + Send + 'static,
     ) -> io::Result<Self> {
         let mut desktop = Self {
             desks: Desks::load(path),
@@ -135,6 +150,7 @@ impl Desktop {
             tree_scale: 1.0,
             layer: ObjectLayer::default(),
             held: None,
+            last: None,
             saver: Saver::start(told)?,
         };
         desktop.set(settings);
@@ -143,7 +159,7 @@ impl Desktop {
 
     pub fn load_error(&self) -> Option<String> {
         self.desks.load_error().map(|e| {
-            format!("Couldn't read desktop positions. Check objects.json and restart Mistle. {e}")
+            format!("Couldn’t read desktop positions. Check objects.json and restart Mistle. {e}")
         })
     }
 
@@ -155,7 +171,7 @@ impl Desktop {
     }
 
     pub fn holding(&self) -> bool {
-        self.held.is_some()
+        self.held.is_some() && self.desks.holding()
     }
 
     /// Runs `f` on what lies on the screen `key`.
@@ -168,18 +184,30 @@ impl Desktop {
         })
     }
 
-    pub fn save(&self) {
-        if let Some(objects) = self.desks.to_save() {
+    pub fn save(&mut self) {
+        if let Some(objects) = self.desks.take_write() {
             self.saver.save(objects);
         }
     }
 
-    /// The user's hand on the screen `key`.
+    /// What was to be written is still to be, at the latest when Mistle ends.
+    pub fn save_failed(&mut self) {
+        self.desks.write_failed();
+    }
+
+    /// Writes what no frame has got to: the last thing let go, or what failed before.
+    pub fn finish(&mut self) {
+        if self.desks.has_unsaved_changes() {
+            self.save();
+        }
+    }
+
+    /// The user's hand on the screen `key`, `now` or when it did that.
     /// True once a ball the user moved is let go.
     pub fn touch(&mut self, key: &str, room: Room, touch: Touch, now: f64) -> bool {
         let mut played = false;
-        let layer = self.layer;
-        let held = self.held.as_deref() == Some(key);
+        let (layer, last) = (self.layer, self.last);
+        let held = self.held.as_ref().is_some_and(|(held, _)| held == key);
         let holds = self.on(key, room, |desk| match touch {
             Touch::Down(at) => {
                 desk.hit_area(at, &[], None, layer, false).is_some() && desk.grab(at, now)
@@ -192,17 +220,24 @@ impl Desktop {
             }
             Touch::Up(at) => {
                 if held {
-                    if desk.holding_cat() {
-                        desk.drag(at, now);
-                    }
-                    played = desk.moved_balls();
-                    desk.release(now);
+                    let at = Some(at).filter(|at| last != Some(*at));
+                    (played, _) = desk.release_at(at, now);
+                }
+                false
+            }
+            Touch::Lost => {
+                if held {
+                    desk.cancel_drag(now);
                 }
                 false
             }
         });
+        self.last = match touch {
+            Touch::Down(at) | Touch::Drag(at) => Some(at),
+            Touch::Up(_) | Touch::Lost => None,
+        };
         if holds {
-            self.held = Some(key.to_owned());
+            self.held = Some((key.to_owned(), room));
         } else if held {
             self.held = None;
         }
@@ -217,8 +252,24 @@ impl Desktop {
     }
 
     /// The user holds nothing on a screen that is gone.
-    pub fn keep_screens(&mut self, there: impl Fn(&str) -> bool) {
-        self.held.take_if(|key| !there(key));
+    pub fn keep_screens(&mut self, there: impl Fn(&str) -> bool, now: f64) {
+        if let Some((key, room)) = self.held.take_if(|(key, _)| !there(key)) {
+            self.on(&key, room, |desk| desk.cancel_drag(now));
+        }
+    }
+
+    /// The snowplow has left, and what it broke since it came can be brought back together.
+    pub fn finish_plow(&mut self) {
+        self.desks.finish_plow();
+    }
+
+    /// What was removed can't come back where the user has played since; true when that is new.
+    pub fn discard_edited_removal(&mut self) -> bool {
+        self.desks.discard_edited_removal()
+    }
+
+    fn writable(&self) -> Result<(), String> {
+        self.load_error().map_or(Ok(()), Err)
     }
 
     pub fn grant(
@@ -254,55 +305,44 @@ impl Desktop {
         scope: SnowballScope<'_>,
         confirmed: Option<Snowballs>,
     ) -> Result<(), String> {
-        self.saver
-            .save(scope.prepare_removal(&self.desks, confirmed)?);
+        self.writable()?;
+        let objects = scope.prepare_removal(&self.desks, confirmed)?;
+        self.saver.save_first(objects)?;
         self.desks.clear(scope);
         Ok(())
     }
 
     /// Brings back what was removed from the screens that are on, given with their sizes.
     pub fn undo_removal(&mut self, on: &[(String, [f64; 2])]) -> Result<Snowballs, String> {
+        self.writable()?;
         let saver = &self.saver;
-        self.desks.undo_removal(on, |objects| {
-            saver.save(objects);
-            Ok(())
-        })
+        self.desks
+            .undo_removal(on, |objects| saver.save_first(objects))
     }
 
     pub fn forget_removal(&mut self) {
         self.desks.forget_removal();
     }
 
-    pub fn reset_tree_positions(&mut self) {
+    pub fn reset_tree_positions(&mut self) -> Result<(), String> {
+        self.writable()?;
+        let objects = self.desks.to_save();
+        let (path, mut objects) = objects.ok_or("Desktop positions can’t be saved right now.")?;
+        objects.reset_tree_positions();
+        self.saver.save_first((path, objects))?;
         self.desks.reset_tree_positions();
-        self.save();
+        Ok(())
     }
 
-    /// Of all screens, those in `keys` one by one. Only what is on one of them can be undone.
-    pub fn counts(&mut self, keys: &[String]) -> Counts {
-        let mut undo = self.desks.undo_counts();
-        let screens: Vec<_> = keys
-            .iter()
-            .map(|key| {
-                let here = SnowballScope::Screen(key).counts(&self.desks);
-                (key.clone(), here, undo.remove(key))
-            })
-            .collect();
-        let sum = |a: Snowballs, b: &Snowballs| Snowballs {
-            loose: a.loose + b.loose,
-            snowmen: a.snowmen + b.snowmen,
-        };
-        let undone = screens.iter().filter_map(|(_, _, undo)| undo.as_ref());
-        let undone = undone.fold(Snowballs::default(), sum);
-        Counts {
-            all: SnowballScope::All.counts(&self.desks),
-            undo: (undone != Snowballs::default()).then_some(undone),
-            screens,
-            tallest: self
-                .desks
-                .snowman_on(keys.iter().map(String::as_str))
-                .map(|radii| radii.into_iter().map(|r| r as f32).collect()),
-        }
+    /// Of all screens, those in `keys` one by one.
+    pub fn snowballs(&mut self, keys: Vec<String>) -> SnowballState {
+        self.desks.snowball_state(keys)
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
@@ -364,7 +404,7 @@ mod tests {
             let mut desktop = load(&path, &settings);
             step(&mut desktop, 2);
             assert_eq!(base(&mut desktop), [first[0] + 150.0, 500.0]);
-            desktop.reset_tree_positions();
+            desktop.reset_tree_positions().unwrap();
             step(&mut desktop, 2);
             assert_eq!(base(&mut desktop), first);
         });
@@ -404,25 +444,70 @@ mod tests {
                 desktop.grant(wish, "A", ROOM, None, &[], false).unwrap();
             }
             step(&mut desktop, 90);
-            let keys = ["A".to_owned()];
+            let keys = || vec!["A".to_owned()];
             let two = Snowballs {
                 loose: 2,
                 snowmen: 0,
             };
-            assert_eq!(desktop.counts(&keys).all, two);
+            assert_eq!(desktop.snowballs(keys()).total, two);
             let other = Some(Snowballs::default());
             assert!(desktop.remove_snowballs(SnowballScope::All, other).is_err());
             desktop
                 .remove_snowballs(SnowballScope::All, Some(two))
                 .unwrap();
-            let none = desktop.counts(&keys);
-            assert_eq!((none.all, none.undo), (Snowballs::default(), Some(two)));
+            let none = desktop.snowballs(keys());
+            assert_eq!(none.total, Snowballs::default());
+            assert_eq!(none.undo.get("A"), Some(&two));
             assert!(desktop.remove_snowballs(SnowballScope::All, None).is_err());
             desktop.undo_removal(&[("A".into(), ROOM.size)]).unwrap();
-            assert_eq!(desktop.counts(&keys).all, two);
-            assert_eq!(desktop.counts(&keys).undo, None);
+            assert_eq!(desktop.snowballs(keys()).total, two);
+            assert!(desktop.snowballs(keys()).undo.is_empty());
             drop(desktop);
-            assert_eq!(load(&path, &Settings::default()).counts(&keys).all, two);
+            let mut desktop = load(&path, &Settings::default());
+            assert_eq!(desktop.snowballs(keys()).total, two);
+        });
+    }
+
+    #[test]
+    fn what_could_not_be_written_stays_and_is_written_at_the_end() {
+        in_folder("failed", |path| {
+            let mut desktop =
+                Desktop::load(Some(path.clone()), &Settings::default(), |_| {}).unwrap();
+            let wish = Wish::Snowball(200.0);
+            desktop.grant(wish, "A", ROOM, None, &[], true).unwrap();
+            assert!(step(&mut desktop, 60), "there is something to save");
+            // A folder where the file should be.
+            let file = path.with_file_name("objects.json");
+            std::fs::create_dir_all(file.join("in the way")).unwrap();
+            assert!(desktop.remove_snowballs(SnowballScope::All, None).is_err());
+            assert!(desktop.reset_tree_positions().is_err());
+            assert_eq!(desktop.snowballs(vec!["A".into()]).total.loose, 1);
+            desktop.save();
+            desktop.save_failed();
+            std::fs::remove_dir_all(&file).unwrap();
+            drop(desktop);
+            let mut desktop = load(&path, &Settings::default());
+            assert_eq!(desktop.snowballs(vec!["A".into()]).total.loose, 1);
+        });
+    }
+
+    #[test]
+    fn only_a_ball_let_go_by_the_user_counts_as_played_with() {
+        in_folder("lost", |path| {
+            let mut desktop = load(&path, &Settings::default());
+            let wish = Wish::Snowball(400.0);
+            desktop.grant(wish, "A", ROOM, None, &[], true).unwrap();
+            let mut plays = |end: fn([f64; 2]) -> Touch, now: f64| {
+                step(&mut desktop, 60);
+                let ball = desktop.on("A", ROOM, |desk| desk.balls().next()).unwrap();
+                desktop.touch("A", ROOM, Touch::Down([ball.x, ball.y]), now);
+                desktop.touch("A", ROOM, Touch::Drag([ball.x, ball.y - 30.0]), now + 0.5);
+                let end = end([ball.x, ball.y - 30.0]);
+                let played = desktop.touch("A", ROOM, end, now + 1.0);
+                assert!(!desktop.holding());
+                played
+            };
+            assert!(!plays(|_| Touch::Lost, 10.0) && plays(Touch::Up, 20.0));
         });
     }
 
@@ -515,10 +600,11 @@ mod tests {
             let ball = desktop.on("A", ROOM, |desk| desk.balls().next().unwrap());
             desktop.touch("A", ROOM, Touch::Down([ball.x, ball.y]), 3.0);
             assert!(desktop.holding());
-            desktop.keep_screens(|key| key == "A");
+            desktop.keep_screens(|key| key == "A", 3.1);
             assert!(desktop.holding());
-            desktop.keep_screens(|key| key == "B");
+            desktop.keep_screens(|key| key == "B", 3.2);
             assert!(!desktop.holding());
+            assert!(!desktop.on("A", ROOM, |desk| desk.holding()));
         });
     }
 }

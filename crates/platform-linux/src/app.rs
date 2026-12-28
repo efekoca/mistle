@@ -17,7 +17,7 @@ use effects_core::hesper_schedule::{Activity, Calendar, returned};
 use effects_core::ipc::server::{Client, Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
 use effects_core::memory::Memories;
-use effects_core::objects::{Desk, SnowballScope, snowball_screen};
+use effects_core::objects::{Desk, SnowballScope, SnowballState, snowball_screen};
 use effects_core::panel::{self, Action};
 use effects_core::plow::Plow;
 use effects_core::power::PowerState;
@@ -34,7 +34,7 @@ use effects_render::{Snow, has_heap, object_windows, plow as vehicle, tree};
 
 use crate::cat::{self, Resident};
 use crate::control::Control;
-use crate::desktop::{self, Counts, Desktop, Room, Wish};
+use crate::desktop::{self, Desktop, Room, Wish};
 use crate::hesper::Hesper;
 use crate::hide::Curtain;
 use crate::ipc::Said;
@@ -67,6 +67,8 @@ const SETTLED: Duration = Duration::from_secs(60);
 const COPY: &str = "MISTLE_COPY_FRAMES";
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
+/// Seconds without a picture after which a screen counts as asleep.
+const ASLEEP: f64 = 1.0;
 
 enum Event {
     Kwin(Instant, kwin::Event),
@@ -302,6 +304,11 @@ impl Fall {
         self.shown && self.stays
     }
 
+    /// Something can cross it `now`: a screen that sleeps wants no pictures.
+    fn ready(&self, now: f64) -> bool {
+        self.lively() && now - self.drawn < ASLEEP
+    }
+
     fn event(&self) -> panel::Event {
         if self.plow.running() {
             panel::Event::Plow
@@ -368,6 +375,8 @@ struct App {
     here: Option<String>,
     /// Clients and the tray have yet to hear of a change.
     changed: bool,
+    /// Seconds from UTC to local time when they last heard.
+    zone: i64,
     start: Instant,
     /// When the next frame is due.
     due: Instant,
@@ -564,6 +573,7 @@ fn attend(
         outputs: Vec::new(),
         here: None,
         changed: true,
+        zone: 0,
         start,
         due: start,
     };
@@ -590,6 +600,7 @@ fn attend(
     if ended.as_ref().is_err_and(|e| e.starts_with(STUCK)) {
         // The driver would wait for the GPU before it lets go of anything.
         (app.feed, app.server, app.tray) = (None, None, None);
+        app.desktop.finish();
         std::mem::forget(app);
     }
     ended
@@ -729,15 +740,21 @@ impl App {
             }
             Event::Chosen(choice) => {
                 if let Some(command) = choice.command(self.control.settings())
-                    && let Err(e) = self.obey(command, None)
+                    && let Err(why) = self.obey(command, None)
                 {
-                    self.tell(&e);
+                    match (&self.tray, choice.refusal()) {
+                        (Some(tray), Some(title)) => tray.refuse(title, &why),
+                        _ => self.tell(&why),
+                    }
                 }
             }
             Event::Client(ServerEvent::Left(client)) => self.changed |= self.control.left(client),
             Event::System(change) => self.heed(change),
             Event::Saved(saved) => {
                 let error = saved.err();
+                if error.is_some() {
+                    self.desktop.save_failed();
+                }
                 self.changed |= self.control.objects_error != error;
                 self.control.objects_error = error;
             }
@@ -802,15 +819,22 @@ impl App {
 
     /// Lets the user's hand move what it holds.
     fn touch(&mut self) {
+        let touches = self.overlay.touches();
+        if touches.is_empty() {
+            return;
+        }
         let now = self.seconds(Instant::now());
-        for (output, touch) in self.overlay.touches() {
+        for (output, touch, ago) in touches {
             let name = self.outputs.iter().find(|(id, _)| *id == output);
             if let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output))
-                && self.desktop.touch(name, fall.room, touch, now)
+                && self
+                    .desktop
+                    .touch(name, fall.room, touch, now - ago.as_secs_f64())
             {
                 self.hesper.toy(Duration::from_secs_f64(now), name);
             }
         }
+        self.changed |= self.desktop.discard_edited_removal();
     }
 
     /// Where the pointer was last seen; nowhere before it has moved.
@@ -892,8 +916,8 @@ impl App {
                     self.control.restored = Some(restored);
                 })
             }
-            Command::KeepMemory => self.control.edit_memory(Memories::keep),
-            Command::ForgetMemory => self.control.edit_memory(Memories::forget),
+            Command::KeepMemory => self.control.settle_memory(Memories::keep),
+            Command::ForgetMemory => self.control.settle_memory(Memories::forget),
             Command::RunSnowplow => self.run_plow(),
             Command::InviteHesper => self.call_hesper(None),
             Command::EndHesperVisit => {
@@ -902,10 +926,7 @@ impl App {
                 }
                 Ok(())
             }
-            Command::ResetTreePositions => {
-                self.desktop.reset_tree_positions();
-                Ok(())
-            }
+            Command::ResetTreePositions => self.desktop.reset_tree_positions(),
             other => return Err(other),
         };
         self.changed = true;
@@ -917,7 +938,8 @@ impl App {
         if !self.control.event.admits(panel::Event::Plow)? {
             return Ok(());
         }
-        let mut lively = self.falls.values_mut().filter(|f| f.lively()).peekable();
+        let now = self.seconds(Instant::now());
+        let mut lively = self.falls.values_mut().filter(|f| f.ready(now)).peekable();
         if lively.peek().is_none() {
             return Err(NOT_NOW.into());
         }
@@ -937,11 +959,12 @@ impl App {
         if !self.control.event.admits(panel::Event::Hesper)? {
             return Ok(());
         }
+        let now = self.seconds(Instant::now());
         let layer = self.control.settings().object_layer();
         let mut lively = false;
         let mut best: Option<(u32, Plan)> = None;
         for (id, name) in &self.outputs {
-            let Some(fall) = self.falls.get(id).filter(|fall| fall.lively()) else {
+            let Some(fall) = self.falls.get(id).filter(|fall| fall.ready(now)) else {
                 continue;
             };
             lively = true;
@@ -1044,11 +1067,13 @@ impl App {
             Command::ApplyRecipe { code } => self.take_scene(code)?,
             _ => {}
         }
+        command.check_screen(|key| self.outputs.iter().any(|(_, name)| name == key))?;
         let now = self.seconds(Instant::now());
         let before = self.state();
+        let settings = self.control.settings().clone();
         let forget = command.invalidates_snowball_undo();
         let result = self.control.apply(command, from, clock(), now);
-        if forget && result.is_ok() {
+        if forget && (result.is_ok() || *self.control.settings() != settings) {
             self.desktop.forget_removal();
         }
         self.desktop.set(self.control.settings());
@@ -1110,7 +1135,7 @@ impl App {
                 tray.show(shown);
             }
         }
-        self.control.restored = None;
+        self.control.tell();
     }
 
     /// Which outputs a full-screen window covers.
@@ -1132,30 +1157,25 @@ impl App {
         // The desktop's own settings can turn it off too.
         self.control.starts = login::starts_mistle();
         self.control.updates = self.updates.as_ref().map(Updates::state);
-        let counts = self.counts();
-        Message::State(Box::new(self.control.state(&self.screens(), &counts)))
+        let balls = self.snowballs();
+        Message::State(Box::new(self.control.state(&self.screens(), &balls)))
     }
 
-    fn counts(&mut self) -> Counts {
-        let keys: Vec<String> = self
-            .overlay
-            .outputs()
-            .iter()
-            .map(|o| o.key.clone())
-            .collect();
-        self.desktop.counts(&keys)
+    fn snowballs(&mut self) -> SnowballState {
+        let keys = self.overlay.outputs().iter().map(|o| o.key.clone());
+        self.desktop.snowballs(keys.collect())
     }
 
     fn shown(&mut self) -> Shown {
         let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
-        let counts = self.counts();
+        let balls = self.snowballs();
         let here = self.here.as_deref();
         let offer = self.updates.as_ref().map(Updates::offer);
         let offer = offer.unwrap_or_default();
         let away = self.away.is_some();
         let panel = self
             .control
-            .panel(&self.screens(), &counts, here, away, minute);
+            .panel(&self.screens(), &balls, here, away, minute);
         let panel = panel.with_update(offer != Offer::None);
         Shown::new(&panel, self.control.settings(), self.control.cats, offer)
     }
@@ -1203,7 +1223,11 @@ impl App {
         let mut events = self.falls.values().map(Fall::event);
         let event = events.find(|event| *event != panel::Event::Idle);
         let event = event.unwrap_or(panel::Event::Idle);
-        self.changed |= std::mem::replace(&mut self.control.event, event) != event;
+        let before = std::mem::replace(&mut self.control.event, event);
+        self.changed |= before != event;
+        if before == panel::Event::Plow && event != before {
+            self.desktop.finish_plow();
+        }
     }
 
     /// Shows, hides and draws what is due; returns how long the loop may sleep.
@@ -1220,8 +1244,9 @@ impl App {
             self.falls
                 .retain(|id, _| outputs.iter().any(|(output, _)| output == id));
             self.forget_piles();
+            let now = self.seconds(Instant::now());
             self.desktop
-                .keep_screens(|key| outputs.iter().any(|(_, name)| name == key));
+                .keep_screens(|key| outputs.iter().any(|(_, name)| name == key), now);
             self.outputs.clone_from(&outputs);
             self.backdrop.settle_soon();
             self.changed = true;
@@ -1271,6 +1296,12 @@ impl App {
             let left = b.until_ms.saturating_sub(clock().unix_ms);
             Duration::from_millis(left.clamp(1, 60_000))
         });
+        // Its end is told in local time, and the user may have come to another zone.
+        if wake.is_some() {
+            let unix = unix_seconds();
+            let zone = local_seconds_at(unix) - unix as i64;
+            self.changed |= std::mem::replace(&mut self.zone, zone) != zone;
+        }
         if ready.is_empty() {
             return Ok(wake);
         }

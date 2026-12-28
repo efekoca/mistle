@@ -29,6 +29,14 @@ pub enum Choice {
 }
 
 impl Choice {
+    /// What a notification is called that says why it didn't happen.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Self::Panel(action) => action.refusal(),
+            Self::Cat | Self::Surprises => None,
+        }
+    }
+
     pub fn command(self, settings: &Settings) -> Option<Command> {
         match self {
             // On the screen the menu is on, without asking first: the entry after it takes it back.
@@ -52,9 +60,13 @@ impl Choice {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn told(text: &str) -> (String, String) {
     let (title, more) = text.split_once(". ").unwrap_or((text, ""));
-    // The text under the title may have markup, the title may not.
-    let more = more.replace('&', "&amp;").replace('<', "&lt;");
-    (title.trim_end_matches('.').into(), more)
+    (title.trim_end_matches('.').into(), plain(more))
+}
+
+/// The text under a notification's title may have markup, the title may not.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn plain(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

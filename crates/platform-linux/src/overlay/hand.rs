@@ -1,5 +1,7 @@
 //! The user's pointer or finger where a surface takes it: on what lies on the desktop.
 
+use std::time::Duration;
+
 use effects_core::Rect;
 use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
 use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
@@ -29,7 +31,10 @@ pub(super) struct Hand {
     screen: Option<WlTouch>,
     /// The one finger that counts, by its number, with the output it came down on and where it is.
     finger: Option<(i32, u32, [f64; 2])>,
-    touches: Vec<(u32, Touch)>,
+    /// By output, with the compositor's time of each.
+    touches: Vec<(u32, Touch, u32)>,
+    /// Milliseconds, from any beginning; they wrap around.
+    time: u32,
 }
 
 impl Hand {
@@ -44,6 +49,7 @@ impl Hand {
             screen: None,
             finger: None,
             touches: Vec::new(),
+            time: 0,
         }
     }
 
@@ -53,16 +59,20 @@ impl Hand {
         }
     }
 
+    fn note(&mut self, output: u32, touch: Touch) {
+        self.touches.push((output, touch, self.time));
+    }
+
     fn tell(&mut self, touch: impl FnOnce([f64; 2]) -> Touch) {
         if let Some((output, at)) = self.over {
-            self.touches.push((output, touch(at)));
+            self.note(output, touch(at));
         }
     }
 
     /// The pointer or the surface under it is gone, and no more is heard of the button.
     fn lift(&mut self) {
         if std::mem::take(&mut self.down) {
-            self.tell(Touch::Up);
+            self.tell(|_| Touch::Lost);
         }
         self.over = None;
     }
@@ -72,37 +82,48 @@ impl Hand {
             self.lift();
         }
         if self.finger.is_some_and(|(_, o, _)| o == output) {
-            self.lift_finger();
+            self.lose_finger();
         }
     }
 
-    fn lift_finger(&mut self) {
-        if let Some((_, output, at)) = self.finger.take() {
-            self.touches.push((output, Touch::Up(at)));
+    fn lose_finger(&mut self) {
+        if let Some((_, output, _)) = self.finger.take() {
+            self.note(output, Touch::Lost);
         }
     }
 
     fn feel(&mut self, output: impl Fn(&WlSurface) -> Option<u32>, event: wl_touch::Event) {
         match event {
             wl_touch::Event::Down {
-                surface, id, x, y, ..
+                surface,
+                id,
+                x,
+                y,
+                time,
+                ..
             } if !self.down && self.finger.is_none() => {
                 if let Some(output) = output(&surface) {
+                    self.time = time;
                     self.finger = Some((id, output, [x, y]));
-                    self.touches.push((output, Touch::Down([x, y])));
+                    self.note(output, Touch::Down([x, y]));
                 }
             }
-            wl_touch::Event::Motion { id, x, y, .. } => {
+            wl_touch::Event::Motion { id, x, y, time } => {
                 if let Some((_, output, at)) = self.finger.as_mut().filter(|f| f.0 == id) {
                     *at = [x, y];
-                    self.touches.push((*output, Touch::Drag(*at)));
+                    let output = *output;
+                    self.time = time;
+                    self.note(output, Touch::Drag([x, y]));
                 }
             }
-            wl_touch::Event::Up { id, .. } if self.finger.is_some_and(|f| f.0 == id) => {
-                self.lift_finger();
+            wl_touch::Event::Up { id, time, .. } => {
+                if let Some((_, output, at)) = self.finger.take_if(|f| f.0 == id) {
+                    self.time = time;
+                    self.note(output, Touch::Up(at));
+                }
             }
             // The compositor makes something else of it.
-            wl_touch::Event::Cancel => self.lift_finger(),
+            wl_touch::Event::Cancel => self.lose_finger(),
             _ => {}
         }
     }
@@ -127,8 +148,9 @@ impl Hand {
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
-                ..
+                time,
             } => {
+                self.time = time;
                 if let Some((_, at)) = &mut self.over {
                     *at = [surface_x, surface_y];
                 }
@@ -139,8 +161,10 @@ impl Hand {
             wl_pointer::Event::Button {
                 button: LEFT,
                 state: WEnum::Value(state),
+                time,
                 ..
             } => {
+                self.time = time;
                 let down = state == ButtonState::Pressed && self.finger.is_none();
                 if down != std::mem::replace(&mut self.down, down) {
                     self.show(if down { Shape::Grabbing } else { Shape::Grab });
@@ -153,11 +177,17 @@ impl Hand {
 }
 
 impl Overlay {
-    /// What the pointer did since the last call, by output.
-    pub fn touches(&mut self) -> Vec<(u32, Touch)> {
-        let hand = self.state.hand.as_mut();
-        hand.map(|h| std::mem::take(&mut h.touches))
-            .unwrap_or_default()
+    /// What the hand did since the last call, by output, and how long before the last of it.
+    pub fn touches(&mut self) -> Vec<(u32, Touch, Duration)> {
+        let Some(hand) = &mut self.state.hand else {
+            return Vec::new();
+        };
+        let last = hand.time;
+        let ago = |time: u32| Duration::from_millis(last.wrapping_sub(time).into());
+        let touches = std::mem::take(&mut hand.touches).into_iter();
+        touches
+            .map(|(o, touch, time)| (o, touch, ago(time)))
+            .collect()
     }
 
     /// From its next picture on, output `id`'s surface takes the pointer and fingers inside `areas`
@@ -222,7 +252,7 @@ impl Dispatch<WlSeat, ()> for State {
         if fingers && hand.screen.is_none() {
             hand.screen = Some(seat.get_touch(handle, ()));
         } else if !fingers && let Some(screen) = hand.screen.take() {
-            hand.lift_finger();
+            hand.lose_finger();
             if screen.version() >= 3 {
                 screen.release();
             }

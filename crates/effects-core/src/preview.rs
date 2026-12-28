@@ -73,6 +73,11 @@ fn wind(preview: Option<&Preview>) -> Wind {
     preview.map_or(Wind::Keep, |p| p.wind)
 }
 
+/// Whether a recipe on trial lets the wind rest.
+pub fn tries_rest(preview: Option<&Preview>) -> bool {
+    wind(preview) == Wind::Rest
+}
+
 /// Whether the wind rests over the day: one that was never picked does, and a recipe that lets it.
 pub fn rests(settings: &Settings, preview: Option<&Preview>) -> bool {
     match wind(preview) {

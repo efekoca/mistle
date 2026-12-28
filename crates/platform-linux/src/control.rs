@@ -6,16 +6,15 @@ use std::path::{Path, PathBuf};
 use effects_core::cat::{CAT_NAME_LIMIT, DEFAULT_CAT_NAME};
 use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::server::Client;
-use effects_core::ipc::{self, Command, DockSupport};
+use effects_core::ipc::{self, Command, DockSupport, Memory};
 use effects_core::memory::Memories;
+use effects_core::objects::SnowballState;
 use effects_core::panel::{self, Panel};
 use effects_core::preview::{self, Preview};
 use effects_core::recipe::Recipe;
 use effects_core::screens::DisplayKeys;
 use effects_core::weather::{Automatic, RestingWind, Weather};
 use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
-
-use crate::desktop::Counts;
 
 /// Beside the settings.
 const MEMORY: &str = "memory.json";
@@ -34,6 +33,8 @@ pub struct Control {
     pub objects_error: Option<String>,
     /// The snowman's card. `None` where nothing is saved, or when its file can't be read.
     memories: Option<Memories>,
+    /// The card that clients were told of last.
+    told: Option<Memory>,
     memory_error: Option<String>,
     preview: Option<Preview>,
     /// What an undo has just brought back; told once.
@@ -97,6 +98,7 @@ impl Control {
                 format!("Couldn’t read your memory. Check {MEMORY} and restart Mistle. {e}")
             }),
             memories: memories.ok().flatten(),
+            told: None,
             preview: None,
             restored: None,
             saved,
@@ -147,7 +149,8 @@ impl Control {
             },
             command => command,
         };
-        self.settings.apply_at(&command, clock)?;
+        let trial = preview::tries_rest(self.preview.as_ref());
+        self.settings.apply_shown(&command, clock, trial)?;
         self.automatic = Automatic::follow(self.automatic, self.settings.automatic_weather, now);
         self.preview = Preview::after(self.preview.take(), &command, from);
         // A look around leaves the file alone.
@@ -158,7 +161,8 @@ impl Control {
             return Ok(());
         }
         self.save(|saved| {
-            saved.apply_at(&command, clock).expect("validated command");
+            let done = saved.apply_shown(&command, clock, trial);
+            done.expect("validated command");
         })
     }
 
@@ -177,6 +181,23 @@ impl Control {
         };
         // A failed save stays in `memory_error`.
         let _ = self.edit_memory(offer);
+    }
+
+    /// Keeps the card on show for good, or takes it away.
+    pub fn settle_memory(
+        &mut self,
+        settle: impl FnOnce(&mut Memories) -> bool,
+    ) -> Result<(), String> {
+        let told = self.told.clone().ok_or("There’s no memory to edit.")?;
+        // A second click on an offer that is gone must not reach the card below it.
+        self.edit_memory(|cards| cards.visible() == Some(&told) && settle(cards))
+    }
+
+    /// Clients hear of the state as it is now.
+    pub fn tell(&mut self) {
+        let shown = self.memories.as_ref().and_then(Memories::visible);
+        self.told = shown.cloned();
+        self.restored = None;
     }
 
     pub fn edit_memory(&mut self, edit: impl FnOnce(&mut Memories) -> bool) -> Result<(), String> {
@@ -279,9 +300,13 @@ impl Control {
     }
 
     /// `screens` in order: key, name, and whether a full-screen window covers it.
-    pub fn state(&self, screens: &[(String, String, bool)], counts: &Counts) -> ipc::State {
+    pub fn state(&self, screens: &[(String, String, bool)], balls: &SnowballState) -> ipc::State {
         let s = &self.settings;
-        let lying = |key: &String| counts.screens.iter().find(|(k, ..)| k == key);
+        let lying = |key: &String| balls.per_screen.iter().find(|(k, _)| k == key);
+        let undo = balls.undo.values().copied().reduce(|a, b| ipc::Snowballs {
+            loose: a.loose + b.loose,
+            snowmen: a.snowmen + b.snowmen,
+        });
         let on = |key: &String| !s.screens_off.contains(key);
         ipc::State {
             version: ipc::VERSION,
@@ -336,8 +361,8 @@ impl Control {
                         .then(|| self.paused_reason(*covered))
                         .flatten()
                         .map(str::to_owned),
-                    snowballs: lying(key).map(|&(_, here, _)| here),
-                    undo_snowballs: lying(key).and_then(|&(.., undo)| undo),
+                    snowballs: lying(key).map(|&(_, here)| here),
+                    undo_snowballs: balls.undo.get(key).copied(),
                 })
                 .collect(),
             previewing: self.preview.is_some(),
@@ -362,13 +387,13 @@ impl Control {
             power_saving: self.saving,
             wind_resting: Some(self.rests()),
             wind_held: Some(s.held_share().is_some()),
-            snowballs: Some(counts.all),
-            snowman: counts.tallest.clone(),
+            snowballs: Some(balls.total),
+            snowman: balls.snowman.clone(),
             memory: self.memories.as_ref().and_then(Memories::visible).cloned(),
             recipe: Some(Recipe::of(s).code()),
             recipe_trial: self.preview.as_ref().and_then(|p| p.recipe.clone()),
             objects_error: self.objects_error.clone(),
-            undo_snowballs: counts.undo,
+            undo_snowballs: undo,
             restored_snowballs: self.restored,
             crash_report_ms: self.crash,
             wallpaper_restore_keys: Some(self.owed.clone()),
@@ -402,20 +427,23 @@ impl Control {
     pub fn panel(
         &self,
         screens: &[(String, String, bool)],
-        counts: &Counts,
+        balls: &SnowballState,
         here: Option<&str>,
         else_hidden: bool,
         minute: impl FnOnce(u64) -> u64,
     ) -> Panel {
-        let mut lying = counts.screens.iter();
+        let mut lying = balls.per_screen.iter();
+        let mut on = screens
+            .iter()
+            .filter(|(key, ..)| !self.settings.screens_off.contains(key));
         let context = panel::Context {
             status: self.status(screens),
             event: self.event,
             event_available: self.lively,
             can_remove: lying
-                .any(|(key, balls, _)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
+                .any(|(key, balls)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
             has_home: self.home,
-            can_undo_remove: counts.undo.is_some(),
+            can_undo_remove: on.any(|(key, ..)| balls.undo.contains_key(key)),
             can_hide_else: self.can_hide,
             else_hidden,
         };
@@ -552,7 +580,7 @@ mod tests {
             for leave in [false, true] {
                 c.apply(preview(), Some(7), clock(0), 0.0).unwrap();
                 assert_eq!(falls(&mut c), (3, 3));
-                let state = c.state(&[], &Counts::default());
+                let state = c.state(&[], &SnowballState::default());
                 assert!(state.previewing && state.wind_resting == Some(false));
                 assert_eq!(state.density, DENSITIES[own.0].0, "the choice stays");
                 c.apply(Command::EndPreview, Some(8), clock(0), 0.0)
@@ -577,7 +605,7 @@ mod tests {
             let mut c = start();
             let weather = c.weather(0.0, || 720.0);
             c.offer(2, 720.0, &weather);
-            let shown = |c: &Control| c.state(&[], &Counts::default()).memory;
+            let shown = |c: &Control| c.state(&[], &SnowballState::default()).memory;
             assert_eq!(shown(&c).map(|m| (m.balls, m.kept)), Some((2, false)));
             c.edit_memory(Memories::keep).unwrap();
             let mut c = start();
@@ -587,7 +615,7 @@ mod tests {
             std::fs::write(path.with_file_name(MEMORY), "[").unwrap();
             let _ = std::fs::remove_file(path.with_file_name(format!("{MEMORY}.bak")));
             let mut c = start();
-            let error = c.state(&[], &Counts::default()).settings_error;
+            let error = c.state(&[], &SnowballState::default()).settings_error;
             println!("{error:?}");
             assert_eq!(c.edit_memory(Memories::keep).is_err(), error.is_some());
         });
@@ -644,7 +672,7 @@ mod tests {
             );
             assert_eq!(c.settings().fps(), 60, "it still runs");
             assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
-            let state = c.state(&screens([false; 2]), &Counts::default());
+            let state = c.state(&screens([false; 2]), &SnowballState::default());
             assert!(state.settings_error.is_some());
             assert_eq!(state.status, "Snowing. Settings not saved");
         });
@@ -653,7 +681,10 @@ mod tests {
     #[test]
     fn a_break_ends_on_time_and_leaves_a_pause_alone() {
         let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
-        let status = |c: &Control| c.state(&screens([false; 2]), &Counts::default()).status;
+        let status = |c: &Control| {
+            c.state(&screens([false; 2]), &SnowballState::default())
+                .status
+        };
         c.apply(Command::StartBreak { minutes: 1 }, None, clock(0), 0.0)
             .unwrap();
         assert_eq!(status(&c), "Paused for a break");
@@ -670,7 +701,7 @@ mod tests {
     #[test]
     fn the_status_names_what_stops_every_screen() {
         let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
-        let state = c.state(&screens([true, false]), &Counts::default());
+        let state = c.state(&screens([true, false]), &SnowballState::default());
         assert_eq!(state.status, "Snowing");
         assert_eq!(
             state.screens[0].paused_reason.as_deref(),
@@ -678,10 +709,11 @@ mod tests {
         );
         assert_eq!(state.screens[1].paused_reason, None);
         c.saving = true;
-        let state = c.state(&screens([true, false]), &Counts::default());
+        let state = c.state(&screens([true, false]), &SnowballState::default());
         assert_eq!(state.status, "Snowing (power saver)");
         assert_eq!(
-            c.state(&screens([true; 2]), &Counts::default()).status,
+            c.state(&screens([true; 2]), &SnowballState::default())
+                .status,
             "Paused for full screen"
         );
         for key in ["a", "b"] {
@@ -689,7 +721,7 @@ mod tests {
             c.apply(Command::SetScreen { key, on }, None, clock(0), 0.0)
                 .unwrap();
         }
-        let state = c.state(&screens([true; 2]), &Counts::default());
+        let state = c.state(&screens([true; 2]), &SnowballState::default());
         assert_eq!(state.status, "Off on every screen");
         assert!(
             state
@@ -706,14 +738,10 @@ mod tests {
             loose: 1,
             ..Snowballs::default()
         };
-        let counts = Counts {
-            all: one,
-            undo: None,
-            tallest: None,
-            screens: vec![
-                ("a".into(), Snowballs::default(), None),
-                ("b".into(), one, None),
-            ],
+        let counts = SnowballState {
+            total: one,
+            per_screen: vec![("a".into(), Snowballs::default()), ("b".into(), one)],
+            ..SnowballState::default()
         };
         let offered = |here| {
             let panel = c.panel(&screens([false; 2]), &counts, here, false, |_| 0);
@@ -741,7 +769,7 @@ mod tests {
             c.apply(Command::HoldWind { share: None }, None, clock(1), 1.0)
                 .unwrap();
             assert_eq!(c.weather(100.0, || panic!("held")).wind, night);
-            let state = c.state(&[], &Counts::default());
+            let state = c.state(&[], &SnowballState::default());
             assert_eq!(
                 (state.wind_resting, state.wind_held),
                 (Some(false), Some(true))

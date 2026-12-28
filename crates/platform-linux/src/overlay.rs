@@ -720,6 +720,9 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
             wl_registry::Event::GlobalRemove { name } => {
                 let gone = state.outputs.extract_if(.., |o| o.id == name);
                 state.gone.extend(gone);
+                if let Some(hand) = &mut state.hand {
+                    hand.surface_gone(name);
+                }
             }
             _ => {}
         }
