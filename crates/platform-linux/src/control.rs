@@ -447,7 +447,8 @@ impl Control {
                 .any(|(key, balls)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
             has_home: self.home,
             can_undo_remove: on.any(|(key, ..)| balls.undo.contains_key(key)),
-            can_hide_else: self.can_hide,
+            // Under full-screen apps alone there is no desktop to see.
+            can_hide_else: self.can_hide && screens.iter().any(|&(_, _, covered)| !covered),
             else_hidden,
         };
         Panel::new(&self.settings, context, minute)
@@ -757,6 +758,21 @@ mod tests {
             [Some("a"), Some("b"), None].map(offered),
             [false, true, false]
         );
+    }
+
+    #[test]
+    fn everything_else_can_be_hidden_only_where_a_desktop_shows() {
+        let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
+        c.can_hide = true;
+        let offered = |c: &Control, covered| {
+            let balls = SnowballState::default();
+            let panel = c.panel(&screens(covered), &balls, None, false, |_| 0);
+            panel.hide_else.enabled()
+        };
+        assert!(offered(&c, [true, false]));
+        assert!(!offered(&c, [true, true]));
+        c.can_hide = false;
+        assert!(!offered(&c, [false, false]));
     }
 
     #[test]

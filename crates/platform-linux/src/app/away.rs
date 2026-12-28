@@ -17,6 +17,10 @@ pub struct Away {
 
 impl App {
     pub fn hide_else(&mut self) {
+        // The menu may have been open since before.
+        if self.covered().iter().all(|&covered| covered) {
+            return;
+        }
         let windows = self.windows.on_show();
         let front = self.windows.front_id().map(str::to_owned);
         let Some(curtain) = self.curtain.as_mut().filter(|c| !c.is_drawn()) else {
