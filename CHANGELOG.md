@@ -2,6 +2,15 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## 1.1.3
+
+The first version for Windows.
+
+- Mistle runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac.
+- New versions come through the Microsoft Store.
+- The recording behind Kiri's Purr no longer has a faint hiss.
+- The latest version for the Mac is still 1.1.2. It gets the cleaner purr with its next version.
+
 ## 1.1.2
 
 Kiri finds the way to the Cozy Box.
