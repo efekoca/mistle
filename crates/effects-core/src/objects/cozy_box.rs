@@ -204,10 +204,10 @@ impl Desk {
         self.cozy_box.motion.step(dt);
     }
 
-    pub fn cozy_box_hit(&self, at: [f64; 2]) -> Option<Rect> {
-        let [x, y] = self.cozy_box_base().filter(|_| !self.unseen.cozy_box)?;
+    /// Where it can be taken hold of, from the rim down.
+    pub fn cozy_box_bands(&self) -> impl Iterator<Item = Rect> {
         // Inset the sloped rim and base. Leave the contact shadow click-through.
-        for (top, bottom, left, right) in [
+        const BANDS: [(f64, f64, f64, f64); 7] = [
             (35., 32., -16., -11.),
             (32., 29., -26., 8.),
             (29., 26., -36., 28.),
@@ -215,13 +215,17 @@ impl Desk {
             (8.5, 6., -28., 36.),
             (6., 3., -6., 25.),
             (3., 1., 8., 18.),
-        ] {
-            let band = Rect::new(x + left, y - top, right - left, top - bottom);
-            if band.contains(at) {
-                return Some(band);
-            }
-        }
-        None
+        ];
+        let base = self.cozy_box_base().filter(|_| !self.unseen.cozy_box);
+        base.into_iter().flat_map(|[x, y]| {
+            BANDS.map(|(top, bottom, left, right)| {
+                Rect::new(x + left, y - top, right - left, top - bottom)
+            })
+        })
+    }
+
+    pub fn cozy_box_hit(&self, at: [f64; 2]) -> Option<Rect> {
+        self.cozy_box_bands().find(|band| band.contains(at))
     }
 
     pub(super) fn grab_box(&mut self, at: [f64; 2]) -> bool {

@@ -10,7 +10,7 @@ pub const STAR_FIR_SIZE: [usize; 2] = [480, 348];
 
 /// Mirrors `TreeSprite` in `shaders/tree.wgsl`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TreeSprite {
     pub origin: [f32; 2],
     pub size: [f32; 2],

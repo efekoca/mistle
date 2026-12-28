@@ -3,7 +3,7 @@
 use effects_core::visit::{BACK, FRONT, Frame, HEIGHT, SCALE};
 use effects_core::visitor::PARTS;
 
-use crate::character::Sprite;
+use crate::character::{Joints, Sprite};
 use crate::{DOCK, Params};
 
 /// [x, y, width, height] in atlas points. The last three replace a tile in place.
@@ -32,11 +32,24 @@ const TILES: [[f32; 4]; PARTS + 3] = [
     [67., 24., 22., 22.],  // steady light
 ];
 
-pub type Sprites = [Sprite; PARTS];
+/// What the cat stands before and what stands before her.
+pub struct Halves {
+    pub front: Joints,
+    /// The sleeve around the cat.
+    pub behind: Option<Joints>,
+}
 
 /// The joints of `frame`, or `None` when nothing of it shows. `gates` stand at the ends of the
 /// lane, and their near rim cuts it off.
-pub fn sprites(frame: &Frame, params: &Params, gates: bool) -> Option<Sprites> {
+pub fn halves(frame: &Frame, params: &Params, gates: bool) -> Option<Halves> {
+    let behind = frame.pose.behind().map(|pose| Frame { pose, ..*frame });
+    Some(Halves {
+        front: joints(frame, params, gates)?,
+        behind: behind.and_then(|frame| joints(&frame, params, gates)),
+    })
+}
+
+fn joints(frame: &Frame, params: &Params, gates: bool) -> Option<Joints> {
     if hidden(frame, params) || !frame.pose.parts.iter().any(|part| part.opacity > 0.) {
         return None;
     }
@@ -53,7 +66,7 @@ pub fn sprites(frame: &Frame, params: &Params, gates: bool) -> Option<Sprites> {
         0.
     };
     let sprite = |part| Sprite::new(part, &TILES, anchor, SCALE as f32, clip, feather);
-    Some(frame.pose.parts.map(sprite))
+    Some(frame.pose.paint().map(sprite))
 }
 
 /// Past the ends of the lane, off the screen or wholly behind the Dock. The bounds have room for

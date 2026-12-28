@@ -30,7 +30,7 @@ use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::cat::{Display, HourCache, display};
 use effects_render::piles::Ledger;
-use effects_render::{Snow, has_heap, object_windows, plow as vehicle, tree};
+use effects_render::{Snow, atlas::CozyBox, has_heap, object_windows, tree};
 
 use crate::cat::{self, Resident};
 use crate::control::Control;
@@ -282,7 +282,7 @@ impl Fall {
             shown: true,
             drawn: 0.0,
             packed: None,
-            plow: Plow::default(),
+            plow: Plow::with_scale(PLOW_SCALE),
             visit: Visit::default(),
             stage: None,
         };
@@ -318,6 +318,11 @@ impl Fall {
             panel::Event::Idle
         }
     }
+}
+
+/// Kiri's box is hers, so it goes when she does.
+fn has_box(settings: &Settings) -> bool {
+    settings.cat_enabled() && settings.cozy_box()
 }
 
 const NOT_NOW: &str = "Wait for snow to resume on a display, then try again.";
@@ -1076,6 +1081,9 @@ impl App {
         if forget && (result.is_ok() || *self.control.settings() != settings) {
             self.desktop.forget_removal();
         }
+        if has_box(&settings) && !has_box(self.control.settings()) {
+            self.desktop.hide_cozy_box();
+        }
         self.desktop.set(self.control.settings());
         for fall in self.falls.values_mut() {
             fall.set(self.control.settings());
@@ -1478,8 +1486,7 @@ impl App {
         // Without falling snow, or while Hesper walks, the next run of its own waits where it was.
         let hesper = self.control.event == panel::Event::Hesper;
         let pass = if !hesper && (plow.running() || snow.falling() > 0) {
-            let pass = plow.step(dt, room.size, panel, by_itself, still);
-            pass.map(|pass| vehicle::scaled(pass, PLOW_SCALE))
+            plow.step(dt, room.size, panel, by_itself, still)
         } else {
             plow.hold(by_itself, still);
             None
@@ -1519,7 +1526,9 @@ impl App {
         }
         let layer = settings.object_layer();
         let scooped = Some(scene.scooped());
-        let (edited, formed, heads, stand) = self.desktop.on(name, *room, |desk| {
+        let boxed = at_home && has_box(settings);
+        let (edited, formed, heads, stand, cozy_box) = self.desktop.on(name, *room, |desk| {
+            desk.set_cozy_box(boxed && resident.is_some());
             let play = resident.as_mut().and_then(|resident| {
                 if !*stays {
                     resident.cat.freeze(desk);
@@ -1535,7 +1544,11 @@ impl App {
                 scale: desk.tree_scale(),
             });
             let formed = edited.then(|| desk.take_new_snowman()).flatten();
-            (edited, formed, desk.snowman_heads(), stand)
+            let inside = resident.as_ref().is_some_and(|r| r.cat.behind_box());
+            let front = desk.cozy_box_front(layer, inside);
+            let cozy_box = desk.cozy_box_base();
+            let cozy_box = cozy_box.map(|base| CozyBox::new(base, inside, front));
+            (edited, formed, desk.snowman_heads(), stand, cozy_box)
         });
         if let Some(balls) = formed {
             self.control.offer(balls, local_minutes(), shown);
@@ -1583,6 +1596,7 @@ impl App {
             shatter: snow.shatter_frame(),
             outfit: outfit(heads, settings.snowman_style()),
             tree: &tree,
+            cozy_box,
             cat: drawing.map(|drawing| Look {
                 drawing,
                 bed: bed.map(|bed| bed.upper_slot()),

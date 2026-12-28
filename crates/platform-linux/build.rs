@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use effects_render::bake::TargetColorSpace;
 use naga::back::{pipeline_constants, spv};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, ImageClass, ShaderStage, StorageAccess, TypeInner};
@@ -19,7 +20,10 @@ fn main() {
     type Bake = fn(&Path) -> effects_render::bake::Result<Vec<u8>>;
     const GIFTS: &str = "../../assets/art/Gifts.png";
     println!("cargo::rerun-if-changed={GIFTS}");
-    let bakers: [(&str, Bake); 4] = [
+    let bakers: [(&str, Bake); 5] = [
+        ("CozyBox", |cozy_box| {
+            effects_render::bake::cozy_box_in(cozy_box, TargetColorSpace::DisplayP3)
+        }),
         ("Plow", effects_render::bake::plow),
         ("Snowman", effects_render::bake::snowman),
         ("Tree", |tree| {

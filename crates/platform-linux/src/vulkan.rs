@@ -713,8 +713,10 @@ impl Gpu {
                 .src_stage_mask(DRAWN_ON)
                 .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
                 .dst_subpass(vk::SUBPASS_EXTERNAL)
-                .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
-                .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
+                .dst_stage_mask(
+                    vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                )
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::SHADER_READ),
         ];
         let info = vk::RenderPassCreateInfo::default()
             .attachments(&attachments)

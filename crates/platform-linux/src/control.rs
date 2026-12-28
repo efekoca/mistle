@@ -509,6 +509,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetCatEnabled { .. }
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
+            | Command::SetCozyBox { .. }
             | Command::SetWallpaperMotion { .. }
             | Command::SetWallpaperMotionLevel { .. }
             | Command::SetWallpaperMotionDetails { .. }

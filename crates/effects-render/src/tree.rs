@@ -1,10 +1,11 @@
 //! What the desktop's Christmas tree is drawn from, piece by piece.
 
-use bytemuck::{Pod, Zeroable};
 use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
 
 use crate::atlas::{TREE_SIZE, gift_sprite_spec};
 use crate::lights::{self, BULBS};
+
+pub use crate::atlas::TreeSprite as Sprite;
 
 /// Body centres in tree.svg, in slot order.
 const SLOTS: [[f32; 2]; 13] = [
@@ -26,17 +27,6 @@ const SLOTS: [[f32; 2]; 13] = [
 /// The most sprites `tree.wgsl` takes: the tree, the gifts, the wire, the star, every bulb with
 /// its light and every ornament with the twig before it.
 pub const CAPACITY: usize = 3 + MAX_GIFTS + 2 * BULBS.len() + 2 * SLOTS.len();
-
-/// Mirrors `TreeSprite` in `tree.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct Sprite {
-    pub origin: [f32; 2],
-    pub size: [f32; 2],
-    pub tile: [f32; 2],
-    pub glow: f32,
-    pub scale: f32,
-}
 
 /// Where a tree stands on its screen.
 #[derive(Clone, Copy, Debug, PartialEq)]

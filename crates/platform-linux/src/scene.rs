@@ -9,6 +9,7 @@ use ash::vk;
 use effects_core::star_path::Stage;
 use effects_core::{SnowmanStyle, plow::Pose as PlowPose, visit::Frame as VisitFrame};
 use effects_render::cat::{self, CAT_MAX_VERTICES, FrameSet};
+use effects_render::character::{Joints, Layer};
 use effects_render::shatter::{
     ShatterAccessories, ShatterClumps, ShatterDeposits, ShatterFrame, ShatterPowders,
 };
@@ -28,12 +29,13 @@ pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// One slot's row of heights or slopes.
 const ROW: usize = COLS * size_of::<u32>();
 
-/// What the snowmen wear, and the parts of the tree, the snowplow and Hesper: B, G, R, A,
-/// premultiplied.
+/// What the snowmen wear, the parts of the tree, the snowplow and Hesper, and the Cozy Box:
+/// B, G, R, A, premultiplied.
 static OUTFITS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/snowman.deflate"));
 static TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
 static PLOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plow.deflate"));
 static VISITOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/visitor.deflate"));
+static COZY_BOX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
 /// The firs at the ends of the panel, the same way.
 static FIR: &[u8] = include_bytes!("../../../assets/art/baked/star-fir.deflate");
 /// A snowman's ball and the eight things on it.
@@ -59,11 +61,14 @@ enum Pass {
     Piles,
     Pushed,
     Tree,
+    CozyBox,
     Balls,
     Snowmen,
     /// The pieces of a broken snowman.
     Chunks,
     Accessories,
+    /// Hesper's sleeve around the cat.
+    HesperBehind,
     Cat,
     /// The ball between her paws.
     CatBall,
@@ -71,11 +76,14 @@ enum Pass {
     Clumps,
     Powder,
     Hesper,
+    /// The same two as one picture, while he fades.
+    FadedBehind,
+    Faded,
     FirsBefore,
     Flakes,
 }
 
-const PASSES: usize = 24;
+const PASSES: usize = 28;
 /// A compute shader, or a vertex and a fragment shader.
 const SHADERS: [&[&str]; PASSES] = [
     &["init"],
@@ -91,15 +99,19 @@ const SHADERS: [&[&str]; PASSES] = [
     &["snow_vs", "snow_fs"],
     &["plow_snow_vs", "plow_snow_fs"],
     &["tree_vs", "tree_fs"],
+    &["tree_vs", "cozy_box_fs"],
     &["ball_vs", "ball_fs"],
     &["snowman_vs", "snowman_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
     &["shatter_acc_vs", "shatter_acc_fs"],
+    &["visitor_vs", "visitor_fs"],
     &["cat_vs", "cat_fs"],
     &["ball_vs", "cat_ball_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
     &["shatter_powder_vs", "shatter_powder_fs"],
     &["visitor_vs", "visitor_fs"],
+    &["visitor_layer_vs", "visitor_layer_fs"],
+    &["visitor_layer_vs", "visitor_layer_fs"],
     &["path_vs", "path_fs"],
     &["flake_vs", "flake_fs"],
 ];
@@ -118,6 +130,8 @@ pub struct Painter {
     pub gpu: Rc<Gpu>,
     /// Leaves the picture to be read back, or to be shown.
     pass: vk::RenderPass,
+    /// Leaves it to be drawn with.
+    layer_pass: vk::RenderPass,
     pub screen_pass: vk::RenderPass,
     /// By `Pass`.
     pipelines: [OnceCell<Pipeline>; PASSES],
@@ -127,6 +141,7 @@ pub struct Painter {
     plow: OnceCell<Image>,
     fir: OnceCell<Image>,
     visitor: OnceCell<Image>,
+    cozy_box: OnceCell<Image>,
     sampler: vk::Sampler,
 }
 
@@ -149,7 +164,9 @@ impl Painter {
             plow: OnceCell::new(),
             fir: OnceCell::new(),
             visitor: OnceCell::new(),
+            cozy_box: OnceCell::new(),
             sampler: gpu.linear_sampler()?,
+            layer_pass: gpu.render_pass(FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?,
             pass,
             screen_pass,
             gpu,
@@ -178,9 +195,9 @@ impl Painter {
     }
 
     fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {
-        // Their parts overlap, and must fade as one thing.
         let source = match pass {
-            Pass::Plow | Pass::Hesper => vk::BlendFactor::CONSTANT_ALPHA,
+            // Its parts overlap, and must fade as one thing.
+            Pass::Plow => vk::BlendFactor::CONSTANT_ALPHA,
             _ => vk::BlendFactor::ONE,
         };
         once(&self.pipelines[pass as usize], || {
@@ -211,7 +228,10 @@ impl Painter {
                 unpack(TREE, [width, height + atlas::GIFTS_SIZE[1]], 1)
             }),
             Pass::Plow => once(&self.plow, || unpack(PLOW, atlas::PLOW_SIZE, 1)),
-            Pass::Hesper => once(&self.visitor, || unpack(VISITOR, atlas::VISITOR_SIZE, 1)),
+            Pass::Hesper | Pass::HesperBehind => {
+                once(&self.visitor, || unpack(VISITOR, atlas::VISITOR_SIZE, 1))
+            }
+            Pass::CozyBox => once(&self.cozy_box, || unpack(COZY_BOX, atlas::COZY_BOX_SIZE, 1)),
             Pass::FirsBehind | Pass::FirsBefore => {
                 once(&self.fir, || unpack(FIR, atlas::STAR_FIR_SIZE, 1))
             }
@@ -233,6 +253,7 @@ impl Drop for Painter {
             &self.plow,
             &self.fir,
             &self.visitor,
+            &self.cozy_box,
         ];
         for image in art.into_iter().filter_map(OnceCell::get) {
             self.gpu.destroy_image(image);
@@ -240,7 +261,7 @@ impl Drop for Painter {
         // SAFETY: `run` waits for the GPU, and every scene is gone by now.
         unsafe {
             self.gpu.device.destroy_sampler(self.sampler, None);
-            for pass in [self.pass, self.screen_pass] {
+            for pass in [self.pass, self.layer_pass, self.screen_pass] {
                 self.gpu.device.destroy_render_pass(pass, None);
             }
         }
@@ -393,6 +414,7 @@ pub struct Frame<'a> {
     pub outfit: [u32; 2],
     /// The pieces of the tree, back to front.
     pub tree: &'a [tree::Sprite],
+    pub cozy_box: Option<atlas::CozyBox>,
     pub cat: Option<Look<'a>>,
     pub plow: Option<PlowPose>,
     /// Hesper and how far he shows. He and the snowplow never come at once.
@@ -417,6 +439,7 @@ impl<'a> From<&'a Params> for Frame<'a> {
             shatter: ShatterFrame::default(),
             outfit: [0, 0],
             tree: &[],
+            cozy_box: None,
             cat: None,
             plow: None,
             visitor: None,
@@ -474,9 +497,11 @@ struct Loose {
     cat: Buffer,
     cat_vertices: Buffer,
     tree: Buffer,
+    cozy_box: Buffer,
     plow: Buffer,
-    visitor: Buffer,
     /// Behind, then before.
+    visitor: [Buffer; 2],
+    faded: [Buffer; 2],
     firs: [Buffer; 2],
     outfit: Buffer,
     deposits: Buffer,
@@ -494,8 +519,11 @@ impl Loose {
             cat: uniform(size_of::<cat::Uniforms>())?,
             cat_vertices: gpu.buffer(vertices, vk::BufferUsageFlags::STORAGE_BUFFER)?,
             tree: uniform(size_of::<[tree::Sprite; tree::CAPACITY]>())?,
+            // As long as the shader's list, though a box has only two parts.
+            cozy_box: uniform(size_of::<[tree::Sprite; tree::CAPACITY]>())?,
             plow: uniform(size_of::<[plow::Sprite; plow::PARTS]>())?,
-            visitor: uniform(size_of::<visitor::Sprites>())?,
+            visitor: [uniform(size_of::<Joints>())?, uniform(size_of::<Joints>())?],
+            faded: [uniform(size_of::<Joints>())?, uniform(size_of::<Joints>())?],
             firs: [
                 uniform(size_of::<star_path::Uniforms>())?,
                 uniform(size_of::<star_path::Uniforms>())?,
@@ -509,13 +537,11 @@ impl Loose {
         })
     }
 
-    fn all(&self) -> [&Buffer; 13] {
-        let [behind, before] = &self.firs;
-        [
-            behind,
-            before,
+    fn all(&self) -> impl Iterator<Item = &Buffer> {
+        let halves = [&self.visitor, &self.faded, &self.firs];
+        let others = [
             &self.plow,
-            &self.visitor,
+            &self.cozy_box,
             &self.cat,
             &self.cat_vertices,
             &self.tree,
@@ -525,7 +551,80 @@ impl Loose {
             &self.clumps,
             &self.powder,
             &self.accessories,
-        ]
+        ];
+        halves.into_iter().flatten().chain(others)
+    }
+}
+
+/// Hesper as a frame shows him.
+struct Figure {
+    halves: visitor::Halves,
+    /// While he fades: the pixels he takes, how many there are in a point, and how far he shows.
+    fading: Option<(Layer, f32, f32)>,
+}
+
+impl Figure {
+    /// For a target `width` pixels wide.
+    fn new(frame: &Frame<'_>, width: u32) -> Option<Self> {
+        let (visit, opacity) = frame.visitor.filter(|(_, opacity)| *opacity > 0.0)?;
+        let params = frame.params;
+        let halves = visitor::halves(&visit, params, frame.stage.is_some())?;
+        let fading = (opacity < 1.0).then(|| {
+            let scale = width as f32 / params.screen[0];
+            let layer = Layer::new(&halves.front, halves.behind.as_ref(), params, scale);
+            (layer, scale, opacity)
+        });
+        Some(Self { halves, fading })
+    }
+
+    /// His half `behind` the cat, or the one before her.
+    fn half(&self, behind: bool) -> Option<&Joints> {
+        if behind {
+            self.halves.behind.as_ref()
+        } else {
+            Some(&self.halves.front)
+        }
+    }
+}
+
+/// Where Hesper is drawn by himself while he fades, to be laid on the screen as one picture.
+struct Alone {
+    image: Image,
+    framebuffer: vk::Framebuffer,
+    size: [u32; 2],
+    pool: vk::DescriptorPool,
+    /// What lays it there: behind the cat, then before her.
+    sets: [OnceCell<Vec<vk::DescriptorSet>>; 2],
+}
+
+impl Alone {
+    /// With some room to spare, as he moves.
+    fn new(painter: &Painter, needed: [u32; 2]) -> Result<Self> {
+        let gpu = &painter.gpu;
+        let size = needed.map(|n| n.next_multiple_of(64));
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+        let image = gpu.image(size, 1, 1, FORMAT, usage)?;
+        Ok(Self {
+            framebuffer: gpu.framebuffer(painter.layer_pass, image.view, size)?,
+            pool: gpu.descriptor_pool(2)?,
+            sets: Default::default(),
+            size,
+            image,
+        })
+    }
+
+    fn holds(&self, needed: [u32; 2]) -> bool {
+        (0..2).all(|i| self.size[i] >= needed[i])
+    }
+
+    /// Only once the GPU is done with it.
+    fn destroy(&self, gpu: &Gpu) {
+        // SAFETY: the caller waited for the GPU.
+        unsafe {
+            gpu.device.destroy_descriptor_pool(self.pool, None);
+            gpu.device.destroy_framebuffer(self.framebuffer, None);
+        }
+        gpu.destroy_image(&self.image);
     }
 }
 
@@ -567,6 +666,8 @@ pub struct Scene {
     pose: Option<Pose>,
     /// The grains the snowplow pushes and a map of them, once there has been a plow.
     grains: Option<[Buffer; 2]>,
+    /// While Hesper fades.
+    alone: Option<Alone>,
     loose: Loose,
     pool: vk::DescriptorPool,
     /// By `Pass`, for either of `heights` coming first.
@@ -605,6 +706,7 @@ impl Scene {
             bed,
             pose: None,
             grains: None,
+            alone: None,
             loose,
             pool,
             sets: Default::default(),
@@ -617,27 +719,43 @@ impl Scene {
     fn bound(&self, pass: Pass, current: usize) -> Result<Bound<'_>> {
         let painter = &self.painter;
         let pipeline = painter.pipeline(pass)?;
-        let sets = once(&self.sets[current][pass as usize], || {
+        let laid = match pass {
+            Pass::FadedBehind => self.alone.as_ref().map(|alone| (alone, 0)),
+            Pass::Faded => self.alone.as_ref().map(|alone| (alone, 1)),
+            _ => None,
+        };
+        let (pool, made) = match laid {
+            Some((alone, half)) => (alone.pool, &alone.sets[half]),
+            None => (self.pool, &self.sets[current][pass as usize]),
+        };
+        let sets = once(made, || {
             let art = match pass {
                 Pass::Cat => self.pose.as_ref().map(|pose| &pose.image),
+                Pass::FadedBehind | Pass::Faded => laid.map(|(alone, _)| &alone.image),
                 _ => painter.art(pass)?,
             };
             let loose = &self.loose;
             let grains = |i: usize| self.grains.as_ref().expect("the pass has grains")[i].buffer;
             painter
                 .gpu
-                .bind(self.pool, pipeline, &|b| match (b.group, b.binding) {
+                .bind(pool, pipeline, &|b| match (b.group, b.binding) {
                     (0, 0) => Resource::Buffer(self.params.buffer),
                     (0, 1 | 4) => Resource::Buffer(self.particles.buffer),
                     (0, 2) => Resource::Buffer(self.heights[current].buffer),
                     (0, 3 | 5) => Resource::Buffer(self.heights[1 - current].buffer),
                     (0, 6) => Resource::Buffer(self.scooped.buffer),
+                    (0, 8) if pass == Pass::CozyBox => Resource::Buffer(loose.cozy_box.buffer),
                     (0, 8) => Resource::Buffer(loose.tree.buffer),
                     (0, 10 | 11) => Resource::Buffer(self.tracks.buffer),
                     (0, 9) => Resource::Buffer(loose.plow.buffer),
                     (0, 12) => Resource::Buffer(grains(0)),
                     (0, 13 | 14) => Resource::Buffer(grains(1)),
-                    (0, 15) => Resource::Buffer(loose.visitor.buffer),
+                    (0, 15) => Resource::Buffer(match pass {
+                        Pass::HesperBehind => loose.visitor[0].buffer,
+                        Pass::Hesper => loose.visitor[1].buffer,
+                        Pass::FadedBehind => loose.faded[0].buffer,
+                        _ => loose.faded[1].buffer,
+                    }),
                     (0, 16) => {
                         let before = usize::from(pass == Pass::FirsBefore);
                         Resource::Buffer(loose.firs[before].buffer)
@@ -708,10 +826,9 @@ impl Scene {
     }
 
     /// Writes down what `frame` has besides the snow, and lists what to draw, back to front.
-    fn strokes(&self, frame: &Frame<'_>) -> Vec<Stroke> {
+    fn strokes(&self, frame: &Frame<'_>, figure: Option<&Figure>) -> Vec<Stroke> {
         let (gpu, loose, params) = (&self.painter.gpu, &self.loose, frame.params);
         let mut strokes = Vec::new();
-        let staged = frame.stage.is_some();
         let firs = |stage: Stage, before| {
             let told = star_path::uniforms(&stage, before);
             gpu.write(
@@ -737,10 +854,37 @@ impl Scene {
             gpu.write(&loose.tree, 0, bytemuck::cast_slice(frame.tree));
             strokes.push(Stroke::new(Pass::Tree, 0..frame.tree.len()));
         }
-        // What the user holds or throws comes in front of the rest.
-        let held = params.held_balls;
         let grasp = frame.cat.and_then(|cat| cat.drawing.ball_layer());
         let grasp = grasp.map(|(ball, _)| ball);
+        let cat = frame.cat.map(|Look { drawing, .. }| {
+            gpu.write(&loose.cat, 0, bytemuck::bytes_of(&drawing.uniforms));
+            let vertices = drawing.vertices();
+            gpu.write(&loose.cat_vertices, 0, bytemuck::cast_slice(vertices));
+            let layer = |vertex| Stroke {
+                vertex,
+                ..Stroke::new(Pass::Cat, 0..1)
+            };
+            // Her near paws cover the ball she hugs.
+            let hug = grasp.map(|ball| [Stroke::new(Pass::CatBall, ball..ball + 1), layer(8)]);
+            [layer(0), layer(4)]
+                .into_iter()
+                .chain(hug.into_iter().flatten())
+        });
+        let mut cat = cat.into_iter().flatten();
+        if let Some(cozy_box) = &frame.cozy_box {
+            let [behind, before] = [false, true].map(|after_cat| cozy_box.layers(after_cat));
+            let split = behind.len();
+            let room = size_of_val(behind);
+            gpu.write(&loose.cozy_box, 0, bytemuck::cast_slice(behind));
+            gpu.write(&loose.cozy_box, room, bytemuck::cast_slice(before));
+            strokes.push(Stroke::new(Pass::CozyBox, 0..split));
+            if cozy_box.inside {
+                strokes.extend(cat.by_ref());
+                strokes.push(Stroke::new(Pass::CozyBox, split..split + before.len()));
+            }
+        }
+        // What the user holds or throws comes in front of the rest.
+        let held = params.held_balls;
         let hugged = grasp.map_or(0, |ball| 1 << ball);
         let dressed = params.ball_count >= 2 && frame.outfit[0] != 0;
         let balls = |mask| {
@@ -765,22 +909,22 @@ impl Scene {
             let count = accessories.count as usize;
             strokes.push(Stroke::new(Pass::Accessories, 0..count));
         }
-        // Nothing that stands on the snow hides the cat. What the user holds or throws can.
-        if let Some(Look { drawing, .. }) = frame.cat {
-            gpu.write(&loose.cat, 0, bytemuck::bytes_of(&drawing.uniforms));
-            let vertices = drawing.vertices();
-            gpu.write(&loose.cat_vertices, 0, bytemuck::cast_slice(vertices));
-            let layer = |vertex| Stroke {
-                vertex,
-                ..Stroke::new(Pass::Cat, 0..1)
+        let hesper = |behind: bool| {
+            let (figure, half) = (figure?, usize::from(!behind));
+            let joints = figure.half(behind)?;
+            gpu.write(&loose.visitor[half], 0, bytemuck::bytes_of(joints));
+            let Some((layer, scale, opacity)) = figure.fading else {
+                let pass = [Pass::HesperBehind, Pass::Hesper][half];
+                return Some(Stroke::new(pass, 0..joints.len()));
             };
-            strokes.extend([layer(0), layer(4)]);
-            // Her near paws cover the ball she hugs.
-            if let Some(ball) = grasp {
-                strokes.push(Stroke::new(Pass::CatBall, ball..ball + 1));
-                strokes.push(layer(8));
-            }
-        }
+            let laid = layer.sprites(behind, scale, opacity)?;
+            gpu.write(&loose.faded[half], 0, bytemuck::bytes_of(&laid));
+            let pass = [Pass::FadedBehind, Pass::Faded][half];
+            Some(Stroke::new(pass, 0..1))
+        };
+        strokes.extend(hesper(true));
+        // Nothing that stands on the snow hides the cat. What the user holds or throws can.
+        strokes.extend(cat);
         strokes.extend(balls(held & !hugged));
         if let Some(clumps) = frame.shatter.clumps {
             gpu.write(&loose.clumps, 0, bytemuck::bytes_of(clumps));
@@ -790,12 +934,7 @@ impl Scene {
             gpu.write(&loose.powder, 0, bytemuck::bytes_of(powder));
             strokes.push(Stroke::new(Pass::Powder, 0..powder.count as usize));
         }
-        let hesper = frame.visitor.filter(|(_, opacity)| *opacity > 0.0);
-        let hesper = hesper.and_then(|(frame, _)| visitor::sprites(&frame, params, staged));
-        if let Some(parts) = hesper {
-            gpu.write(&loose.visitor, 0, bytemuck::cast_slice(&parts));
-            strokes.push(Stroke::new(Pass::Hesper, 0..parts.len()));
-        }
+        strokes.extend(hesper(false));
         strokes.extend(frame.stage.map(|stage| firs(stage, true)));
         let flying = (params.count + params.debris) as usize;
         strokes.push(Stroke::new(Pass::Flakes, 0..flying));
@@ -826,16 +965,35 @@ impl Scene {
             let room = |bytes| self.painter.gpu.private_buffer(bytes, storage);
             self.grains = Some([room(plow::STATE_BYTES)?, room(plow::DENSITY_BYTES)?]);
         }
+        let figure = Figure::new(&frame, target.size[0]);
+        let layer = figure.as_ref().and_then(|figure| Some(figure.fading?.0));
+        let needed = layer.map(Layer::texture_size);
+        let fits = |alone: &mut Alone| needed.is_some_and(|needed| alone.holds(needed));
+        if let Some(old) = self.alone.take_if(|alone| !fits(alone)) {
+            old.destroy(&self.painter.gpu);
+        }
+        if let (Some(needed), None) = (needed, &self.alone) {
+            self.alone = Some(Alone::new(&self.painter, needed)?);
+        }
         let current = 1 - self.current;
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
         let bound = |pass| self.bound(pass, current);
         let strokes = self
-            .strokes(&frame)
+            .strokes(&frame, figure.as_ref())
             .into_iter()
             .map(|stroke| Ok((bound(stroke.pass)?, stroke)))
             .collect::<Result<Vec<_>>>()?;
+        let mut apart = Vec::new();
+        if let (Some(layer), Some(figure)) = (layer, &figure) {
+            for (pass, behind) in [(Pass::HesperBehind, true), (Pass::Hesper, false)] {
+                if let Some(joints) = figure.half(behind) {
+                    let stroke = Stroke::new(pass, 0..joints.len());
+                    apart.push(((bound(pass)?, stroke), layer.screen(behind)));
+                }
+            }
+        }
         let deposits = frame.shatter.deposits.filter(|d| d.count > 0);
         if let Some(deposits) = deposits {
             gpu.write(&self.loose.deposits, 0, bytemuck::bytes_of(deposits));
@@ -901,9 +1059,23 @@ impl Scene {
             if let Some(pose) = self.pose.as_ref().filter(|_| posed) {
                 upload(d, c, &pose.staging, &pose.image, Pose::SIZE);
             }
-            let plow = frame.plow.map(|pose| pose.opacity);
-            let solid = frame.visitor.map(|(_, opacity)| opacity).or(plow);
-            paint(d, c, target, &strokes, solid.unwrap_or(1.0).clamp(0.0, 1.0));
+            if let Some(alone) = &self.alone {
+                let paper = Target {
+                    pass: self.painter.layer_pass,
+                    framebuffer: alone.framebuffer,
+                    size: alone.size,
+                    between: None,
+                };
+                begin(d, c, &paper);
+                for (stroke, corner) in &apart {
+                    look_at(d, c, *corner, target.size);
+                    draw(d, c, stroke);
+                }
+                // SAFETY: `c` is recording inside the pass begun above.
+                unsafe { d.cmd_end_render_pass(c) };
+            }
+            let solid = frame.plow.map_or(1.0, |pose| pose.opacity);
+            paint(d, c, target, &strokes, solid.clamp(0.0, 1.0));
             if let Some(upper) = frame.cat.and_then(|cat| cat.bed) {
                 let row = |to: usize, from: usize| {
                     vk::BufferCopy::default()
@@ -935,7 +1107,6 @@ type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
 /// Starts drawing on all of a clear `target`.
 pub fn begin(d: &ash::Device, c: vk::CommandBuffer, target: &Target) {
-    let [width, height] = target.size.map(|n| n as f32);
     let area = vk::Rect2D::default().extent(extent(target.size));
     let clear = [vk::ClearValue::default()];
     let begin = vk::RenderPassBeginInfo::default()
@@ -943,20 +1114,43 @@ pub fn begin(d: &ash::Device, c: vk::CommandBuffer, target: &Target) {
         .framebuffer(target.framebuffer)
         .render_area(area)
         .clear_values(&clear);
-    let viewport = [vk::Viewport::default()
-        .width(width)
-        .height(height)
-        .max_depth(1.0)];
     // SAFETY: `c` is recording and every handle belongs to this device.
     unsafe {
         d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
-        d.cmd_set_viewport(c, 0, &viewport);
         d.cmd_set_scissor(c, 0, &[area]);
         d.cmd_set_blend_constants(c, &[0.0; 4]);
     }
+    look_at(d, c, [0, 0], target.size);
 }
 
-/// `solid` is how far the snowplow or Hesper has appeared.
+/// Puts the corner of a screen of `size` pixels at `corner` of what is drawn on.
+fn look_at(d: &ash::Device, c: vk::CommandBuffer, corner: [i32; 2], size: [u32; 2]) {
+    let ([x, y], [width, height]) = (corner.map(|n| n as f32), size.map(|n| n as f32));
+    let viewport = [vk::Viewport::default()
+        .x(x)
+        .y(y)
+        .width(width)
+        .height(height)
+        .max_depth(1.0)];
+    // SAFETY: `c` is recording.
+    unsafe { d.cmd_set_viewport(c, 0, &viewport) };
+}
+
+fn draw(d: &ash::Device, c: vk::CommandBuffer, ((pipeline, sets), stroke): &(Bound<'_>, Stroke)) {
+    let (first, count) = (stroke.instances.start as u32, stroke.instances.len() as u32);
+    if count == 0 {
+        return;
+    }
+    let point = pipeline.bind_point;
+    // SAFETY: `c` is recording inside a render pass, and every handle belongs to this device.
+    unsafe {
+        d.cmd_bind_pipeline(c, point, pipeline.pipeline);
+        d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
+        d.cmd_draw(c, 4, count, stroke.vertex as u32, first);
+    }
+}
+
+/// `solid` is how far the snowplow has appeared.
 fn paint(
     d: &ash::Device,
     c: vk::CommandBuffer,
@@ -965,21 +1159,13 @@ fn paint(
     solid: f32,
 ) {
     begin(d, c, target);
-    // SAFETY: as above.
-    unsafe {
-        d.cmd_set_blend_constants(c, &[0.0, 0.0, 0.0, solid]);
-        for ((pipeline, sets), stroke) in strokes {
-            let instances = &stroke.instances;
-            if !instances.is_empty() {
-                let (first, count) = (instances.start as u32, instances.len() as u32);
-                let point = pipeline.bind_point;
-                d.cmd_bind_pipeline(c, point, pipeline.pipeline);
-                d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
-                d.cmd_draw(c, 4, count, stroke.vertex as u32, first);
-            }
-        }
-        d.cmd_end_render_pass(c);
+    // SAFETY: `c` is recording.
+    unsafe { d.cmd_set_blend_constants(c, &[0.0, 0.0, 0.0, solid]) };
+    for stroke in strokes {
+        draw(d, c, stroke);
     }
+    // SAFETY: as above, inside the pass begun first.
+    unsafe { d.cmd_end_render_pass(c) };
 }
 
 /// Replaces the whole of `image` with what `staging` holds.
@@ -1061,6 +1247,9 @@ impl Drop for Scene {
         }
         if let Some(canvas) = &self.canvas {
             canvas.destroy(gpu);
+        }
+        if let Some(alone) = &self.alone {
+            alone.destroy(gpu);
         }
         if let Some(pose) = &self.pose {
             gpu.destroy_image(&pose.image);

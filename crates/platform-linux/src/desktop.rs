@@ -104,8 +104,8 @@ pub enum Wish {
     Separate,
 }
 
-/// Where a press takes hold of what lies on `desk`: every ball, the whole tree, and Kiri where
-/// `cat` says. Known before the pointer gets there, as a quick hand presses at once and a finger
+/// Where a press takes hold of what lies on `desk`: every ball, the whole tree, the Cozy Box, and
+/// Kiri where `cat` says. Known before the pointer gets there, as a quick hand presses at once and a finger
 /// is seen nowhere before it does.
 pub fn grips(desk: &Desk, cat: Option<&CatTarget>, layer: ObjectLayer) -> Vec<Rect> {
     let hit = |at| Some(desk.hit_area(at, &[], None, layer, false)?.rect);
@@ -118,6 +118,7 @@ pub fn grips(desk: &Desk, cat: Option<&CatTarget>, layer: ObjectLayer) -> Vec<Re
         let next = |band: &Rect| hit([x, band.y - 0.5]);
         grips.extend(std::iter::successors(hit([x, base - 0.5]), next));
     }
+    grips.extend(desk.cozy_box_bands());
     grips.extend(cat.into_iter().flat_map(CatTarget::bands));
     grips
 }
@@ -247,6 +248,13 @@ impl Desktop {
     /// The cat has left, wherever she was.
     pub fn cancel_cat(&mut self) {
         if self.desks.cancel_cat(None) {
+            self.held = None;
+        }
+    }
+
+    /// The Cozy Box goes from every screen, and out of the user's hand.
+    pub fn hide_cozy_box(&mut self) {
+        if self.desks.hide_cozy_box() {
             self.held = None;
         }
     }
@@ -488,6 +496,36 @@ mod tests {
             drop(desktop);
             let mut desktop = load(&path, &Settings::default());
             assert_eq!(desktop.snowballs(vec!["A".into()]).total.loose, 1);
+        });
+    }
+
+    #[test]
+    fn the_box_stays_where_it_is_put_and_leaves_the_hand_when_it_goes() {
+        in_folder("box", |path| {
+            let mut desktop = load(&path, &Settings::default());
+            let base = |d: &mut Desktop| {
+                d.on("A", ROOM, |desk| {
+                    desk.set_cozy_box(true);
+                    desk.step_on_desktop(1.0 / 30.0, None, &[]);
+                    let grips = grips(desk, None, ObjectLayer::Behind);
+                    let [x, y] = desk.cozy_box_base().unwrap();
+                    assert!(grips.iter().any(|r| r.contains([x, y - 15.0])));
+                    [x, y]
+                })
+            };
+            let [x, y] = base(&mut desktop);
+            desktop.touch("A", ROOM, Touch::Down([x, y - 15.0]), 1.0);
+            assert!(desktop.holding());
+            desktop.touch("A", ROOM, Touch::Drag([x - 80.0, y - 15.0]), 1.1);
+            // The last stretch comes with the release only, right before the end.
+            desktop.touch("A", ROOM, Touch::Up([x - 120.0, y - 15.0]), 1.2);
+            assert!(!desktop.holding());
+            drop(desktop);
+            let mut desktop = load(&path, &Settings::default());
+            assert_eq!(base(&mut desktop), [x - 120.0, y]);
+            desktop.touch("A", ROOM, Touch::Down([x - 120.0, y - 15.0]), 2.0);
+            desktop.hide_cozy_box();
+            assert!(!desktop.holding());
         });
     }
 

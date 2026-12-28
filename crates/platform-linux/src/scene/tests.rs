@@ -5,6 +5,7 @@ use effects_core::objects::{Desk, NEW_RADIUS, Saved};
 use effects_core::plow::Plow;
 use effects_core::tree::{TreeGift, TreeGifts};
 use effects_core::visit::{Greeting, Visit};
+use effects_core::visitor::{Motion, Petting, sample};
 use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
 use effects_render::cat::testing::{captures_path, ginger_or_fixture};
 use effects_render::cat::{Cat, Play};
@@ -368,7 +369,7 @@ fn the_plow_comes_out_of_one_fir_clears_the_panel_and_leaves_through_the_other()
     scene.picture(SIZE, seed).unwrap();
 
     let size = SIZE.map(f64::from);
-    let (mut plow, mut stage) = (Plow::default(), None);
+    let (mut plow, mut stage) = (Plow::with_scale(PLOW_SCALE), None);
     let mut step = |plow: &mut Plow| {
         let pass = plow.step(1.0 / f64::from(FPS), size, Some(panel), false, false);
         stage = snow.transition(stage, pass.and_then(|pass| pass.stage));
@@ -462,6 +463,147 @@ fn hesper_comes_through_a_gate_greets_and_leaves() {
     let counts = [&before, &gate, &greeting, &after].map(|picture| coloured(picture));
     println!("{counts:?} coloured pixels before, at the gate, greeting and after");
     assert!(counts[0] < 20 && counts[1] > 100 && counts[2] > 200 && counts[3] < 20);
+}
+
+#[test]
+fn hesper_fades_as_one_picture_and_leaves_what_is_behind_him_alone() {
+    let Some(painter) = painter("hesper_fades") else {
+        return;
+    };
+    let mut scene = Scene::new(&painter).unwrap();
+    let mut snow = snow();
+    snow.set_power_scale(0.0);
+    let params = *snow.step(&[], &[]);
+    let anchor = [240.0, 320.0];
+    let tree = effects_core::tree::Tree {
+        enabled: true,
+        ..Default::default()
+    };
+    let stand = tree::Stand {
+        base: [250.0, 320.0],
+        scale: 1.0,
+    };
+    let tree = tree::sprites(&tree, &TreeGifts::default(), stand, true, 0.0);
+    let petting = Petting {
+        approach: 2.1,
+        stroke: 0.0,
+        crown: [63.0, -30.0],
+        ground: 0.0,
+        breath: 0.0,
+    };
+    let mut show = |motion, shows: f32, size: [u32; 2]| {
+        let visit = VisitFrame {
+            pose: sample(motion, false),
+            anchor,
+            clip: [0.0, SIZE[0] as f32],
+            on_dock: false,
+            support: [anchor[0] - 7.0, anchor[0] + 7.0, 0.5],
+            footprint: None,
+        };
+        let frame = Frame {
+            tree: &tree,
+            visitor: Some((visit, shows)),
+            ..Frame::from(&params)
+        };
+        scene.picture(size, frame).unwrap().to_vec()
+    };
+    let standing = Motion::Stand {
+        seconds: 0.0,
+        blink: false,
+    };
+    let finer = SIZE.map(|n| n * 3 / 2);
+    // From one figure to the other, coarse and fine, so that his own picture has to grow.
+    for (motion, size) in [
+        (standing, SIZE),
+        (Motion::Pet(petting), SIZE),
+        (Motion::Pet(petting), finer),
+        (standing, SIZE),
+    ] {
+        let [none, whole, half, most] = [0.0, 1.0, 0.5, 0.8].map(|shows| show(motion, shows, size));
+        assert_ne!(none, whole);
+        for (faded, shows) in [(half, 0.5), (most, 0.8)] {
+            assert_eq!(premultiplied_check(&faded).1, 0);
+            for (i, &is) in faded.iter().enumerate() {
+                let [from, to] = [none[i], whole[i]].map(f32::from);
+                let be = from + (to - from) * shows;
+                assert!(
+                    (f32::from(is) - be).abs() <= 3.0,
+                    "{size:?} {i}: {is}, not {be}"
+                );
+            }
+        }
+    }
+    assert!(sample(Motion::Pet(petting), false).behind().is_some());
+    write_png(
+        &show(Motion::Pet(petting), 0.6, SIZE),
+        "linux_hesper_fades.png",
+    );
+}
+
+#[test]
+fn the_cat_sits_between_the_back_and_the_front_of_her_box() {
+    let Some(painter) = painter("cozy_box") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    snow.set_power_scale(0.0);
+    let mut cat = Cat::new(1, &snow, CatTiming::default());
+    cat.set_frames(Some(ginger_or_fixture()));
+    let mut desk = Desk::new(f64::from(SIZE[0]), f64::from(SIZE[1]), &[]);
+    let (visit, plow) = (Visit::default(), Plow::default());
+    let play = Some(Play {
+        cat: &mut cat,
+        idle: None,
+        visit: &visit,
+        plow: &plow,
+    });
+    let layer = ObjectLayer::Behind;
+    snow.step_objects_with_cat(&mut desk, layer, &[], 0.0, None, play);
+    snow.step(&[], &[]);
+    cat.sync_window_surface(&snow);
+    let space = cat.place().space;
+    let base = [space.x + 0.5 * space.width, f64::from(SIZE[1])];
+    let params = *snow.params();
+    let mut show = |cozy_box, with_cat: bool| {
+        let drawing = cat.visible().filter(|_| with_cat);
+        let frame = Frame {
+            cozy_box,
+            cat: drawing.map(|drawing| Look { drawing, bed: None }),
+            ..Frame::from(&params)
+        };
+        scene.picture(SIZE, frame).unwrap().to_vec()
+    };
+    let boxed = |inside| Some(atlas::CozyBox::new(base, inside, false));
+    let bare = show(None, false);
+    let empty = show(boxed(false), false);
+    assert_ne!(empty, bare);
+    assert_eq!(premultiplied_check(&empty).1, 0);
+    assert!(
+        show(boxed(true), false) == empty,
+        "the layers meet without a seam"
+    );
+    let [out, within] = [false, true].map(|inside| show(boxed(inside), true));
+    write_png(&out, "linux_box_out.png");
+    write_png(&within, "linux_box_within.png");
+    // The front of the box, low and in the middle: hers when she is out, its own when within.
+    let front = Rect::new(base[0] - 10.0, base[1] - 20.0, 20.0, 8.0);
+    let differs = |a: &[u8], b: &[u8]| {
+        let rows = front.y as usize..(front.y + front.height) as usize;
+        let across = front.x as usize..(front.x + front.width) as usize;
+        rows.flat_map(|y| across.clone().map(move |x| (y * SIZE[0] as usize + x) * 4))
+            .filter(|&i| a[i..i + 4] != b[i..i + 4])
+            .count()
+    };
+    println!(
+        "{} pixels of the front change with her outside, {} with her within",
+        differs(&out, &empty),
+        differs(&within, &empty)
+    );
+    assert_eq!(differs(&within, &empty), 0);
+    if captures_path().join("ginger.mcat").is_file() {
+        assert!(differs(&out, &empty) > 80);
+    }
+    assert!(show(None, false) == bare, "nothing is left of it");
 }
 
 /// Without her rendered frames, only a dot of the cat is drawn.
