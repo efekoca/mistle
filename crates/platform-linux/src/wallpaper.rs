@@ -482,6 +482,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Clone, Default)]
     struct Pretend(Rc<RefCell<Vec<Desk>>>);
@@ -775,17 +776,27 @@ mod tests {
 
     #[test]
     fn a_folder_that_does_not_answer_has_not_lost_its_picture() {
+        static BACK: AtomicBool = AtomicBool::new(false);
+        fn nap() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         fn hangs(_: &Path) -> bool {
-            std::thread::sleep(Duration::from_millis(300));
+            while !BACK.load(Ordering::Relaxed) {
+                nap();
+            }
             false
         }
         let ask = |patience| answers("/net/mine.jpg".into(), patience, hangs);
         assert!(ask(Duration::from_millis(1)));
         let again = std::time::Instant::now();
-        assert!(ask(Duration::from_secs(9)), "nobody waits twice");
-        assert!(again.elapsed() < Duration::from_millis(200));
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(!ask(Duration::from_secs(9)), "it answers again");
+        assert!(ask(Duration::from_secs(60)), "nobody waits twice");
+        assert!(again.elapsed() < Duration::from_secs(30));
+        BACK.store(true, Ordering::Relaxed);
+        let answered = (0..6000).any(|_| {
+            nap();
+            !ask(Duration::from_secs(60))
+        });
+        assert!(answered, "it answers again");
     }
 
     #[test]
