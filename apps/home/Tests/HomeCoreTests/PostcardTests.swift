@@ -379,9 +379,11 @@ extension PictureTests {
         XCTAssertEqual(job.message, PostcardError.nameTaken.localizedDescription)
         XCTAssertEqual(try Data(contentsOf: url), Data("another picture".utf8))
 
-        // Home waits for it before it quits.
+        // Home waits for it before it quits, but not for ever.
         job.start(scene, to: PostcardDestination(chosen: url))
-        await job.task?.value
+        await job.waitForEnd(atMost: .zero)
+        XCTAssertNotNil(job.task)
+        await job.waitForEnd()
         XCTAssertNil(job.task)
         XCTAssertNil(job.message)
         XCTAssertNotNil(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })

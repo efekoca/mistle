@@ -24,6 +24,7 @@ struct Root: View {
     let delegate: Delegate
     private let tourStore: TourStore
     @State private var touring: Bool
+    @Environment(\.openWindow) private var openWindow
 
     init(agent: Agent, delegate: Delegate, tourStore: TourStore = TourStore()) {
         self.agent = agent
@@ -49,7 +50,10 @@ struct Root: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         )
-        .onAppear { agent.connect() }
+        .onAppear {
+            agent.connect()
+            delegate.openWindow = { openWindow(id: "home") }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             agent.refreshLoginStatus()
         }
@@ -96,8 +100,10 @@ private struct WindowSizer: NSViewRepresentable {
 @Observable
 final class Delegate: NSObject, NSApplicationDelegate {
     private(set) var visible = true
+    @ObservationIgnored var openWindow: (() -> Void)?
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var sizedOpeningWindow = false
+    private var hasWindow: Bool { NSApp.windows.contains { $0.isVisible || $0.isMiniaturized } }
 
     func applyOpeningFrame(to window: NSWindow) {
         guard !sizedOpeningWindow else { return }
@@ -121,24 +127,24 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
     // A clip takes a few seconds to save, and the window can close right after the file is named.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        guard let export = PostcardJob.shared.task else { return true }
+        guard PostcardJob.shared.task != nil else { return true }
         Task {
-            await export.value
-            // It can be open again by now.
-            if !sender.windows.contains(where: { $0.isVisible || $0.isMiniaturized }) { sender.terminate(nil) }
+            await PostcardJob.shared.waitForEnd()
+            if !hasWindow { sender.terminate(nil) }
         }
         return false
     }
 
+    // SwiftUI doesn't bring back a window that was closed, as while a clip is being saved.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasWindow { openWindow?() }
+        return true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let export = PostcardJob.shared.task else { return .terminateNow }
+        guard PostcardJob.shared.task != nil else { return .terminateNow }
         Task {
-            await export.value
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        // A clip that hangs doesn't keep the user from logging out.
-        Task {
-            try? await Task.sleep(for: .seconds(60))
+            await PostcardJob.shared.waitForEnd()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

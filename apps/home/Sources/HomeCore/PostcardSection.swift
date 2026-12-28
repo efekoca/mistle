@@ -67,6 +67,12 @@ public final class PostcardJob {
     }
 
     func cancel() { task?.cancel() }
+
+    /// An export that hangs doesn't keep the app from quitting for ever.
+    public func waitForEnd(atMost wait: Duration = .seconds(60)) async {
+        let limit = ContinuousClock.now + wait
+        while task != nil, .now < limit { try? await Task.sleep(for: .milliseconds(50)) }
+    }
 }
 
 struct PostcardSection: View {
