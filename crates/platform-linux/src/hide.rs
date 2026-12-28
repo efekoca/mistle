@@ -67,11 +67,16 @@ impl Hidden {
     }
 
     fn save(&self, marker: &Path) -> io::Result<()> {
-        fs::write(marker, serde_json::to_vec(self)?)
+        effects_core::replace_file(marker, &serde_json::to_vec(self)?)
     }
 
     fn load(marker: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(marker).ok()?).ok()
+        let hidden = serde_json::from_slice(&fs::read(marker).ok()?);
+        if hidden.is_err() {
+            // Nobody will ever read it, and it would stand for something hidden forever.
+            let _ = fs::remove_file(marker);
+        }
+        hidden.ok()
     }
 
     /// What Plasma answered to `asking`. It calls a panel that windows cover one that never hides,
@@ -199,6 +204,7 @@ mod tests {
         assert_eq!(Hidden::load(&marker), Some(hidden));
         fs::write(&marker, "{").unwrap();
         assert_eq!(Hidden::load(&marker), None);
+        assert!(!marker.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

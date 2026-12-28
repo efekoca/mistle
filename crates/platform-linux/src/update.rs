@@ -251,9 +251,7 @@ impl Kept {
     }
 
     fn save(&self, path: &Path) -> io::Result<()> {
-        let part = path.with_extension("part");
-        fs::write(&part, serde_json::to_vec(self)?)?;
-        fs::rename(part, path)
+        effects_core::replace_file(path, &serde_json::to_vec(self)?)
     }
 }
 
