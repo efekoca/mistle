@@ -119,15 +119,26 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // A clip takes a few seconds to save, and the window can close right after the file is named.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        guard let export = PostcardJob.shared.task else { return true }
+        Task {
+            await export.value
+            // It can be open again by now.
+            if !sender.windows.contains(where: { $0.isVisible || $0.isMiniaturized }) { sender.terminate(nil) }
+        }
+        return false
     }
 
-    // A clip takes a few seconds to save, and the window can close right after the file is named.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let export = PostcardJob.shared.task else { return .terminateNow }
         Task {
             await export.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        // A clip that hangs doesn't keep the user from logging out.
+        Task {
+            try? await Task.sleep(for: .seconds(60))
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
