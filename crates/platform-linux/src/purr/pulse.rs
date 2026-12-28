@@ -449,12 +449,13 @@ impl Player for Pulse {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::process::{Child, Command, Stdio};
 
     use super::*;
 
     /// Records from `source` until it is killed.
-    fn record(source: &str) -> Child {
+    fn record(source: &str) -> (Child, thread::JoinHandle<Vec<u8>>) {
         let format = ["--format=s16le", "--rate=24000", "--channels=1", "--raw"];
         let recorder = Command::new("parec")
             .arg(format!("--device={source}"))
@@ -462,9 +463,16 @@ mod tests {
             .arg("--latency-msec=20")
             .stdout(Stdio::piped())
             .spawn();
-        let recorder = recorder.expect("parec");
+        let mut recorder = recorder.expect("parec");
+        let mut sound = recorder.stdout.take().unwrap();
+        // It stops as soon as nobody takes what it has.
+        let heard = thread::spawn(move || {
+            let mut heard = Vec::new();
+            sound.read_to_end(&mut heard).unwrap();
+            heard
+        });
         thread::sleep(Duration::from_millis(500));
-        recorder
+        (recorder, heard)
     }
 
     /// Needs a server with an output called `out` and a microphone called `mic`.
@@ -477,7 +485,7 @@ mod tests {
         let mut player = Pulse::default();
         assert_eq!(player.available(), Ok(true));
         // Listening to the output is not a call.
-        let mut listener = record("out.monitor");
+        let (mut listener, heard) = record("out.monitor");
         assert_eq!(player.available(), Ok(true));
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(2) {
@@ -493,7 +501,8 @@ mod tests {
         player.stop();
         thread::sleep(Duration::from_millis(300));
         listener.kill().unwrap();
-        let heard = listener.wait_with_output().unwrap().stdout;
+        listener.wait().unwrap();
+        let heard = heard.join().unwrap();
         let heard: Vec<i16> = heard
             .chunks_exact(2)
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
@@ -527,7 +536,7 @@ mod tests {
         assert!(best < 0.05);
 
         assert_eq!(player.available(), Ok(true));
-        let mut call = record("mic");
+        let (mut call, _) = record("mic");
         assert_eq!(player.available(), Ok(false));
         call.kill().unwrap();
         call.wait().unwrap();
