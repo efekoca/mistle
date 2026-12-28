@@ -83,6 +83,36 @@ fn beside_a_short_dock_there_is_room_to_come_and_go() {
 }
 
 #[test]
+fn a_place_that_she_can_use_comes_before_the_right_half() {
+    let bar = Rect::new(0., 913., 1512., 69.);
+    let dock = Rect::new(100., 913., 1312., 69.);
+    for (dock, [left, right], bottom) in [
+        (None, [228., 1512.], 982.),
+        (None, [400., 1350.], 982.),
+        (Some(bar), [228., 1512.], 913.),
+        (Some(bar), [400., 1350.], 913.),
+        (Some(dock), [329., 1440.], 982.),
+    ] {
+        let mut d = Desk::new(1512., 982., &[]);
+        d.set_cozy_box(true);
+        let cover = Window {
+            frame: Rect::new(left, 0., right - left, bottom),
+            ..window(0., 0.)
+        };
+        d.step_on_desktop(DT, dock, &[cover]);
+        let [x, y] = d.cozy_box_base().unwrap();
+        assert!(x + HALF <= left || x - HALF >= right, "{dock:?} {x}");
+        let mut grounds = d.box_surfaces().filter(|&(_, at)| at == y);
+        let (ground, _) = grounds.find(|([l, r], _)| (*l..*r).contains(&x)).unwrap();
+        let [before, after] = box_room(ground, dock, 982.);
+        assert!(
+            ground[0] + before <= x && x + after <= ground[1],
+            "{dock:?} {x}"
+        );
+    }
+}
+
+#[test]
 fn avoids_the_scaled_tree_gifts_stacks_and_windows() {
     let mut d = Desk::new(
         1400.,

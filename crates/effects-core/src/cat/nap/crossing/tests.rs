@@ -176,6 +176,23 @@ fn a_long_frame_and_many_short_ones_end_in_the_same_box() {
 }
 
 #[test]
+fn one_end_of_the_dock_between_her_and_the_box_is_still_close() {
+    for (x, base, close) in [
+        (1137., [1267., 982.], true),
+        (900., [1339.7, 982.], true),
+        (500., [1267., 982.], false),
+        (190., [600., 913.], true),
+        (190., [1000., 913.], false),
+        (190., [1267., 982.], false),
+        (1390., [1267., 982.], true),
+        (1390., [182., 982.], false),
+    ] {
+        let trip = Trip::plan(SCREEN, Some(DOCK), x, base).unwrap();
+        assert_eq!(trip.close, close, "{x} {base:?}");
+    }
+}
+
+#[test]
 fn a_box_right_beside_the_dock_is_entered_from_there() {
     for (gap, straight) in [(46., true), (90., true), (150., true), (151., false)] {
         for x in [190., 750.] {

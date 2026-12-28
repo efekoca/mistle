@@ -366,12 +366,21 @@ fn a_user_who_is_back_at_work_does_not_stop_her_on_the_way() {
 }
 
 #[test]
-fn a_box_that_is_put_away_stops_her_on_the_way() {
-    for input in [IDLE, WORK] {
+fn a_box_that_is_put_away_or_reduce_motion_stops_her_on_the_way() {
+    let reduced = |input| Input {
+        reduced: true,
+        ..input
+    };
+    for (there, input) in [
+        (false, IDLE),
+        (false, WORK),
+        (true, reduced(IDLE)),
+        (true, reduced(WORK)),
+    ] {
         let (mut cat, mut now) = sleepy(BOX - 500., Facing::Right);
         until(&mut cat, &mut now, 20, IDLE, Walk);
         let x = cat.x;
-        cat.set_box(None, false);
+        cat.set_box(there.then_some(BOX), there);
         let seen = until(&mut cat, &mut now, 20, input, Sit);
         assert_eq!(seen, [Walk, Stop, Stand, StandToSit, Sit]);
         assert!(cat.x - x <= 2. * cat.timing.cycle_distance, "{}", cat.x - x);
@@ -473,17 +482,10 @@ fn let_go_over_the_box_she_settles_in_it_facing_the_way_out() {
 
 #[test]
 fn a_box_without_a_way_out_keeps_her() {
-    let narrow = Input {
-        surface: Surface {
-            floor: [0., BOX + 100.],
-            ..IDLE.surface
-        },
-        ..IDLE
-    };
     let (mut cat, mut now) = asleep();
     for _ in 0..3 {
-        until(&mut cat, &mut now, 50, narrow, Yawn);
-        let seen = until(&mut cat, &mut now, 50, narrow, Sleep);
+        until(&mut cat, &mut now, 50, narrow(), Yawn);
+        let seen = until(&mut cat, &mut now, 50, narrow(), Sleep);
         assert_eq!(seen, [Yawn, Sit, Loaf, LieDown, Sleep]);
     }
     until(&mut cat, &mut now, 50, IDLE, HopOut);
@@ -629,6 +631,66 @@ fn taken_up_before_she_leaps_the_box_startles_her() {
         assert_eq!(cat.in_box(), state != Hop);
         let seen = until(&mut cat, &mut (now + 1), 20, IDLE, Sit);
         assert_eq!(seen, [Startled, Sit]);
+    }
+}
+
+/// Ground that ends so soon after the box that she wouldn't get out of it.
+fn narrow() -> Input {
+    let floor = [0., BOX + 110.];
+    let surface = Surface {
+        floor,
+        ..IDLE.surface
+    };
+    Input { surface, ..IDLE }
+}
+
+#[test]
+fn she_does_not_leap_into_a_box_that_she_would_not_get_out_of() {
+    let reduced = Input {
+        reduced: true,
+        ..IDLE
+    };
+    for input in [narrow(), reduced] {
+        for ms in [100, 1050] {
+            let (mut cat, now) = leaping(Hop, ms);
+            let x = cat.x;
+            let f = cat.update(now + 5, input, &[]);
+            assert_eq!((f.state, f.x), (Stand, x));
+            assert!(!cat.in_box());
+            let seen = until(&mut cat, &mut (now + 5), 20, input, Sleep);
+            assert_eq!(seen, [Stand, StandToSit, Sit, Loaf, LieDown, Sleep]);
+        }
+        let (mut cat, now) = leaping(Hop, 1070);
+        until(&mut cat, &mut { now }, 20, input, Settle);
+        assert!(cat.in_box());
+    }
+}
+
+#[test]
+fn a_dock_that_comes_up_to_her_before_she_leaps_pushes_her_along() {
+    let (mut cat, now) = leaping(Hop, 400);
+    let x = cat.x;
+    let docked = |end| Input {
+        surface: Surface {
+            dock: Some([100., end]),
+            ..IDLE.surface
+        },
+        ..IDLE
+    };
+    cat.update(now, docked(x - 60.), &[]);
+    assert_eq!(cat.state, Hop);
+    let f = cat.update(now + 20, docked(x + 4.), &[]);
+    assert_eq!((f.state, f.x, f.on_dock), (Stand, x + 4. + NOSE, false));
+}
+
+#[test]
+fn with_no_ground_left_beyond_the_box_she_stays_in_it() {
+    // Even in the last frame before her paws leave it.
+    for ms in [100, 2285] {
+        let (mut cat, now) = leaping(HopOut, ms);
+        let f = cat.update(now + 4, narrow(), &[]);
+        assert_eq!((f.state, f.x), (Startled, BOX + SEAT[0]));
+        assert!(cat.in_box());
     }
 }
 

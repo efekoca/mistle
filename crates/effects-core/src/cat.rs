@@ -27,7 +27,7 @@ pub use escape::{
 };
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
-pub(crate) use nap::CLEAR;
+pub(crate) use nap::box_room;
 pub use nap::{Boxed, SEAT};
 pub use rub::Snowman;
 pub use shove::strain;
@@ -1429,6 +1429,20 @@ impl CatSchedule {
         true
     }
 
+    /// How far a Dock that has grown up to her pushes her along the floor.
+    fn pushed(&self, surface: Surface) -> f64 {
+        let x = self.x + self.walk_offset();
+        let stands = !self.dock
+            && (!self.nap.inside || self.winds_up())
+            && !self.fleeing()
+            && !matches!(self.state, Carried | Dangle);
+        if stands {
+            surface.beside_dock(x, self.span) - x
+        } else {
+            0.
+        }
+    }
+
     fn environment(&mut self, input: Input, events: &[Event]) -> bool {
         let working = input.working(&self.timing);
         if working && !self.working && input.idle.is_some_and(|sample| !sample.stale) {
@@ -1449,23 +1463,21 @@ impl CatSchedule {
         if self.vault_airborne() {
             return false;
         }
+        let aside = self.pushed(input.surface);
+        if aside != 0. {
+            self.stay_out();
+            self.x += aside;
+        }
+        let x = self.x + self.walk_offset();
+        let (span, dock) = input.surface.span(x, self.timing.edge_margin);
+        self.span = span;
         if self.misses_leap() {
             self.nap.inside = self.state != Hop;
             self.enter(Startled);
             self.flinch_in_place = true;
+        } else if self.closes_in() {
+            self.stay_out();
         }
-        let mut x = self.x + self.walk_offset();
-        if !self.dock
-            && !self.nap.inside
-            && !self.fleeing()
-            && !matches!(self.state, Carried | Dangle)
-        {
-            let aside = input.surface.beside_dock(x, self.span);
-            self.x += aside - x;
-            x = aside;
-        }
-        let (span, dock) = input.surface.span(x, self.timing.edge_margin);
-        self.span = span;
         self.aim_out_of_box();
         // A complete pickup and drop can change supports between two samples.
         let fell = self.dock
@@ -1558,6 +1570,9 @@ impl CatSchedule {
         {
             self.give_up_trip();
         }
+        if self.reduced {
+            self.stay_out();
+        }
         self.check_rub();
         if self.lantern && matches!(self.state, SitFront | Sit | Loaf) && self.stage == Stage::Hold
         {
@@ -1573,7 +1588,10 @@ impl CatSchedule {
             self.stopping |= if self.chasing() {
                 self.within_leap(self.timing.ramp_distance)
             } else {
-                self.blocked() && !self.retreating() || self.snow || self.ball.is_some()
+                self.blocked() && !self.retreating()
+                    || self.snow
+                    || self.ball.is_some()
+                    || self.nap.sleepy && self.reduced
             };
             if self.clock.elapsed == 0.
                 && (self.stopping

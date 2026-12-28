@@ -30,7 +30,7 @@ pub(in crate::cat) struct Trip {
     screen: [f64; 2],
     dock: Rect,
     box_x: f64,
-    /// The box is on her own ground and not far to walk to.
+    /// It is not far, with no more than one end of the Dock on the way.
     pub(super) close: bool,
     /// Where she leaps into the box from its own ground.
     beside: f64,
@@ -48,6 +48,18 @@ fn surface(width: f64, dock: Rect) -> Surface {
         dock: Some([dock.x, dock.x + dock.width]),
         turn_margin: REACH,
     }
+}
+
+fn climbs(dock: Rect, floor: f64) -> bool {
+    dock.width >= 2. * REACH && (40. ..=100.).contains(&(floor - dock.y))
+}
+
+/// How far the middle of the box has to be from both ends of its ground for her to use it.
+pub(crate) fn box_room(ground: [f64; 2], dock: Option<Rect>, floor: f64) -> [f64; 2] {
+    // From the end of the Dock she comes down into it.
+    let below = dock.is_some_and(|d| d.x + d.width == ground[0] && climbs(d, floor));
+    let before = LEAP[0] - NEARER + CRAMPED;
+    [if below { 0. } else { before }, CLEAR + REACH]
 }
 
 /// How far she would fall in the time that a leap over a step of this height takes.
@@ -91,7 +103,7 @@ impl Trip {
         if from == to && beside >= to[0] + CRAMPED {
             return ((x - beside).abs() <= FAR).then_some(trip);
         }
-        if dock.width < 2. * REACH || !(40. ..=100.).contains(&height) {
+        if !climbs(dock, floor) {
             return None;
         }
         let lands = |span, on: f64| fits(span, on, REACH) && (on - box_x).abs() >= CLEAR;
@@ -155,6 +167,7 @@ impl Trip {
             }
             travel += (at - beside).abs();
         }
+        trip.close |= trip.last.is_none() && travel < NEAR;
         (travel <= FAR).then_some(trip)
     }
 
@@ -244,14 +257,14 @@ impl CatSchedule {
     pub fn look_for_box(&mut self, desk: &Desk, screen: [f64; 2], dock: Option<Rect>, free: bool) {
         self.nap.offer = None;
         let base = desk.resting_cozy_box();
-        let plan = || Trip::plan(screen, dock, self.x, base?);
+        let plan = || {
+            let ground = surface(screen[0], dock.unwrap_or(no_dock(screen)));
+            Trip::plan(screen, dock, self.x + self.pushed(ground), base?)
+        };
         if let Some(was) = self.nap.trip {
             if self.state == Hop {
-                // Into the box she goes in any case, once her paws have left the Dock.
-                if IN.flown(self.local_ms()) == 0. && !was.holds(screen, dock) {
-                    self.nap.inside = false;
-                    self.nap.sleepy = false;
-                    self.enter(Stand);
+                if !was.holds(screen, dock) {
+                    self.stay_out();
                 }
                 return;
             }
@@ -266,7 +279,10 @@ impl CatSchedule {
             let Some(trip) = trip else {
                 return self.give_up_trip();
             };
-            if self.takes_aim() && trip.spot() != was.spot() {
+            // She goes on looking if it is still the same leap from there.
+            let leap = |trip: Trip| trip.next.map(|bound| bound.into_box);
+            let there = trip.start(self.x) == (true, self.facing == Facing::Right);
+            if self.takes_aim() && !(there && leap(trip) == leap(was)) {
                 self.enter(Stand);
             }
             self.nap.trip = Some(trip);

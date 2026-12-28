@@ -2,7 +2,7 @@ use super::placement::{Motion, free_x, saved_positions};
 use super::{BTreeMap, Desk, Desks, Hold, Window, shelf};
 use crate::{
     ObjectLayer, Rect,
-    cat::{CLEAR, REACH},
+    cat::{REACH, box_room},
 };
 
 const HALF: f64 = 46.0;
@@ -11,8 +11,6 @@ const HEIGHT: f64 = 35.5;
 pub(crate) const LEAP: [f64; 2] = [112., 98.];
 /// With room to stop and turn there as well.
 const ROOM: [f64; 2] = [LEAP[0] + REACH + 18., LEAP[1] + REACH];
-/// The least on the right with which she gets out again.
-const LANDING: f64 = CLEAR + REACH;
 
 #[derive(Default)]
 pub(super) struct Placement {
@@ -142,21 +140,26 @@ impl Desk {
 
     fn first_box_x(&self, windows: &[Window]) -> Option<f64> {
         let preferred = self.width * 0.75;
-        let find = |room, windows: &[Window]| {
+        // `room` to whatever stands or floats there. Her leaps only need the ground.
+        let find = |room: [f64; 2], leaps: bool, windows: &[Window]| {
             self.box_surfaces()
-                .filter_map(|(span, y)| {
+                .filter_map(|(ground, y)| {
+                    let least = box_room(ground, self.last_dock, self.floor);
+                    let more = [0, 1].map(|i| (least[i] - room[i]).max(0.) * f64::from(leaps));
+                    let span = [ground[0] + more[0], ground[1] - more[1]];
                     let blocked = self.blocked(y, HEIGHT, None, self.tree_bounds(), windows);
                     free_x(preferred, span, room, blocked)
                 })
                 .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
         };
         let clear = |windows: &[Window]| {
-            // She can come down into it from the end of the Dock too.
-            let rooms = [ROOM, [LEAP[0], LANDING], [HALF, LANDING], [HALF; 2]];
-            let spots = rooms.into_iter().filter_map(|room| find(room, windows));
-            let mut spots = spots.peekable();
+            let rooms = [ROOM, LEAP, [HALF; 2]].into_iter();
+            let mut spots = rooms
+                .filter_map(|room| find(room, true, windows))
+                .peekable();
             let first = spots.peek().copied();
-            spots.find(|&x| x >= self.width * 0.5).or(first)
+            let spot = spots.find(|&x| x >= self.width * 0.5).or(first);
+            spot.or_else(|| find([HALF; 2], false, windows))
         };
         clear(windows)
             .or_else(|| clear(&[]))

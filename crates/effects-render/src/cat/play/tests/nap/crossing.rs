@@ -487,6 +487,36 @@ fn a_dock_that_grows_on_her_last_steps_sends_her_round_over_it() {
 }
 
 #[test]
+fn a_dock_that_grows_under_her_at_once_sends_her_round_over_it() {
+    // It is there at once when its tiles get smaller too.
+    for by in [28., 42., 56.] {
+        let mut s = scene(30, 1450., 1307., DOCK);
+        s.until(Walk);
+        s.until(Stand);
+        s.g.snow
+            .set_dock(Some(Rect::new(335. - by, 918., 842. + 2. * by, 64.)));
+        for _ in 0..60 * 30 {
+            s.step();
+            if s.in_box() {
+                break;
+            }
+        }
+        assert!(s.in_box(), "{by} {:?} {:?}", s.g.cat.state, s.at());
+    }
+}
+
+#[test]
+fn a_dock_that_moves_a_little_does_not_keep_her_looking() {
+    let mut s = scene(30, 1450., 1327., DOCK);
+    s.until(Peer);
+    for i in 0..5 * 30 {
+        s.g.snow.set_dock(Some(grown(f64::from(i / 10 % 2))));
+        assert_ne!(s.step(), Stand, "{i}");
+    }
+    assert!(s.in_box());
+}
+
+#[test]
 fn with_the_dock_right_behind_her_she_still_goes_to_the_box() {
     let mut s = scene(30, 1230., 1370., DOCK);
     s.g.snow.set_dock(Some(grown(28.)));

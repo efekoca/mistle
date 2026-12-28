@@ -4,6 +4,7 @@ use super::*;
 use crate::objects::LEAP;
 mod crossing;
 use crossing::Trip;
+pub(crate) use crossing::box_room;
 
 /// Where she sits in the box, from its middle on the ground.
 pub const SEAT: [f64; 2] = [5.5, 16.9];
@@ -12,7 +13,7 @@ const NEAR: f64 = 600.;
 /// How far from the usual spot she may leap from. Whole steps end no closer to it.
 const SLACK: f64 = 18.;
 /// The least distance from the middle of the box at which she lands clear of it.
-pub(crate) const CLEAR: f64 = 70.;
+const CLEAR: f64 = 70.;
 /// Points per second squared.
 const PULL: f64 = 1130.;
 
@@ -133,6 +134,25 @@ impl CatSchedule {
         self.boxed().is_some_and(|boxed| boxed.within < 1.)
     }
 
+    /// Her paws are still on the ground before a leap into the box.
+    pub(super) fn winds_up(&self) -> bool {
+        self.state == Hop && IN.flown(self.local_ms()) == 0.
+    }
+
+    /// She thinks better of the leap into the box, if it isn't too late.
+    pub(super) fn stay_out(&mut self) {
+        if self.winds_up() {
+            self.nap.inside = false;
+            self.nap.sleepy = false;
+            self.enter(Stand);
+        }
+    }
+
+    /// She would leap into a box that she doesn't get out of again.
+    pub(super) fn closes_in(&self) -> bool {
+        self.winds_up() && self.nap.descent.is_none() && self.landing().is_none()
+    }
+
     /// The box is taken away under her paws or before her eyes, or the ground that she would come
     /// down on, and she isn't in the air yet.
     pub(super) fn misses_leap(&self) -> bool {
@@ -188,8 +208,11 @@ impl CatSchedule {
     /// As far as there is room. An app that opens can still move the end of the Dock before she
     /// takes off.
     pub(super) fn aim_out_of_box(&mut self) {
-        if self.state == HopOut && OUT.flown(self.local_ms()) == 0. {
-            self.nap.leap = self.landing().unwrap_or(LEAP[1]) - SEAT[0];
+        if self.state == HopOut
+            && OUT.flown(self.local_ms()) == 0.
+            && let Some(out) = self.landing()
+        {
+            self.nap.leap = out - SEAT[0];
         }
     }
 
