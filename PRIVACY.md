@@ -22,7 +22,7 @@ None of this leaves your computer. Mistle keeps only what the next part lists.
 
 Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which icons and bars it put away, on the Mac which apps, and on Linux which windows by number, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
 
-You can look at these files and delete them at any time. On the Mac they are in the folder `Mistle` in `~/Library/Application Support`. On Windows they are removed together with Mistle.
+You can look at these files and delete them at any time. On the Mac they are in the folder `Mistle` in `~/Library/Application Support`, and on Linux in `~/.config/mistle`. On Windows they are removed together with Mistle.
 
 ## What goes over the internet
 

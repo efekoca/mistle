@@ -6,7 +6,8 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 Mistle runs on Linux, in the Wayland session of KDE Plasma 6.3 or later.
 
-- Snow lies on your windows and on the panel. Kiri, the snowballs, the tree, Hesper and the plow are all there, and so are the four wallpapers.
+- Snow lies on your windows and on the panel. Kiri, the Cozy Box, the snowballs, the tree, Hesper and the plow are all there, and so are the four wallpapers.
+- Kiri's Purr works with PipeWire and PulseAudio, and goes quiet when an app uses the microphone.
 - On a touch screen, you can move the snowballs, Kiri and the tree with a finger.
 - Hide Everything Else puts away windows, panels and the icons on the desktop. Esc brings them back.
 - Postcards and clips are saved from the settings window, as on the Mac.
