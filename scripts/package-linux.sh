@@ -48,7 +48,7 @@ printf 'Source: mistle\n\nPackage: mistle\nArchitecture: any\n' > "$work/source/
 needs=$(cd "$work/source" && dpkg-shlibdeps -O "$root/usr/bin/mistle" "$root/usr/bin/mistle-home" |
     sed -n 's/^shlibs:Depends=//p')
 [[ $needs == *webengine* ]] || { echo "The window's libraries are missing: $needs" >&2; exit 1; }
-# Vulkan and Wayland are opened by name, where nothing can find them.
+# Vulkan, Wayland and the sound server's library are opened by name, where nothing can find them.
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: mistle
 Version: $version
@@ -56,7 +56,7 @@ Architecture: $arch
 Maintainer: Efe Koca <efekoca@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $needs, libvulkan1, libwayland-client0
-Recommends: mesa-vulkan-drivers | vulkan-icd, curl | wget, xdg-utils
+Recommends: mesa-vulkan-drivers | vulkan-icd, curl | wget, libpulse0, xdg-utils
 Suggests: plasma-desktop
 Section: x11
 Priority: optional

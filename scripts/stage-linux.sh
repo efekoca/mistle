@@ -32,8 +32,9 @@ install -D -m 644 -t "$share/art/ui/png" $art/ui/png/eolin*.png
 
 cat3d=${CAT3D:-$art/cat-3d}
 if [[ -d $cat3d ]]; then
+    signature=$(sed -n 's/.*SIGNATURE.*b"\(MCAT3D[0-9]*\)".*/\1/p' crates/effects-render/src/cat/frames.rs)
     for coat in ginger grey black white; do
-        [[ "$(head -c 8 "$cat3d/$coat.mcat")" == MCAT3D14 ]] ||
+        [[ "$(head -c 8 "$cat3d/$coat.mcat")" == "$signature" ]] ||
             { echo "Invalid cat capture: $cat3d/$coat.mcat" >&2; exit 1; }
         install -D -m 644 -t "$share/cat-3d" "$cat3d/$coat.mcat"
     done
