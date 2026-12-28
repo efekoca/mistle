@@ -83,10 +83,11 @@ impl Curtain {
             hidden
                 .save(marker)
                 .map_err(|e| format!("note what is still hidden: {e}"))?;
-            if shown? {
-                return Ok(());
+            // One that answered and couldn't won't the next time either.
+            if !shown.as_ref().is_err_and(|e| e.starts_with(ANSWERED)) {
+                owing();
             }
-            owing();
+            shown?;
             Err("Plasma isn’t there to show its panels and icons".into())
         });
     }
@@ -127,11 +128,14 @@ fn ask() -> Result<Hidden, String> {
     Hidden::parse(&answer, &rc.unwrap_or_default())
 }
 
+/// How the error starts that says what went wrong inside Plasma.
+const ANSWERED: &str = "Plasma answered: ";
+
 /// False without Plasma.
 fn run(script: &str) -> Result<bool, String> {
     match plasma::evaluate(script)?.as_deref().map(str::trim) {
         Some("") => Ok(true),
-        Some(said) => Err(format!("Plasma answered: {said}")),
+        Some(said) => Err(format!("{ANSWERED}{said}")),
         None => Ok(false),
     }
 }
