@@ -4,19 +4,14 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 ## 1.1.4
 
-A fix for Windows 11.
+Kiri sleeps in the Cozy Box, and Mistle comes to Windows.
 
-- Winter Wallpaper doesn't go on over a picture whose file is gone. Windows keeps the only copy of such a picture, and on Windows 11 Mistle could cover it. Now Mistle leaves it alone and tells you to choose a picture saved on your PC first.
-- Mistle doesn't ask Windows about such a picture while Winter Wallpaper is off. On Windows 11 the question alone could turn the desktop black.
-
-## 1.1.3
-
-The first version for Windows.
-
-- Mistle runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac.
-- New versions come through the Microsoft Store.
+- When the Cozy Box is close by, Kiri naps nowhere else. Before, the cat often lay down right beside it.
+- A snowball next to the box doesn't keep Kiri out of it anymore.
 - The recording behind Kiri's Purr no longer has a faint hiss.
-- The latest version for the Mac is still 1.1.2. It gets the cleaner purr with its next version.
+- This is the first version for Windows. It runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac. You will find it in the Microsoft Store once it has passed the review there.
+
+There was no version 1.1.3.
 
 ## 1.1.2
 
