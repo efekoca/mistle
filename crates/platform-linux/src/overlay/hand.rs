@@ -167,7 +167,9 @@ impl Hand {
                 self.time = time;
                 let down = state == ButtonState::Pressed && self.finger.is_none();
                 if down != std::mem::replace(&mut self.down, down) {
-                    self.show(if down { Shape::Grabbing } else { Shape::Grab });
+                    if self.over.is_some() {
+                        self.show(if down { Shape::Grabbing } else { Shape::Grab });
+                    }
                     self.tell(if down { Touch::Down } else { Touch::Up });
                 }
             }
