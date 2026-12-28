@@ -450,6 +450,7 @@ pub fn run(options: Options) -> Result<(), String> {
     if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
         eprintln!("can't note that Mistle ended well: {e}");
     }
+    let mut ends = false;
     if let Err(e) = &ran {
         let settled = start.elapsed() > SETTLED;
         // Pictures the compositor can't read end the connection, and ones the driver never finishes
@@ -457,7 +458,6 @@ pub fn run(options: Options) -> Result<(), String> {
         let mut told = (e.starts_with(REFUSED) || e.starts_with(STUCK))
             .then(|| (COPY, "1".into()))
             .filter(|(copy, _)| std::env::var_os(copy).is_none());
-        let mut ends = false;
         if e.starts_with(SHORT) {
             let waited = std::env::var(WAITED).ok().filter(|_| !settled);
             let wait = patience(waited.as_deref());
@@ -480,6 +480,9 @@ pub fn run(options: Options) -> Result<(), String> {
     if let Some(path) = &path {
         // The lock beside it is still ours. A refused connection says the same, so it may fail.
         let _ = std::fs::remove_file(path.with_file_name("agent.sock"));
+    }
+    if ends {
+        return Ok(());
     }
     let Some(image) = ran? else {
         return Ok(());
