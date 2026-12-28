@@ -23,6 +23,7 @@ pub mod login;
 pub mod motion;
 #[cfg(target_os = "linux")]
 pub mod overlay;
+pub mod pace;
 #[cfg(target_os = "linux")]
 pub mod plasma;
 pub mod purr;

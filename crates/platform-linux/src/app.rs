@@ -40,6 +40,7 @@ use crate::hide::Curtain;
 use crate::ipc::Said;
 use crate::kwin::{self, Bar, Feed, Windows};
 use crate::overlay::{LOST, Overlay, Page, Place, REFUSED, Size};
+use crate::pace::Pace;
 use crate::plasma::when_ready;
 use crate::purr;
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
@@ -252,8 +253,9 @@ struct Fall {
     stays: bool,
     /// There is a surface for it.
     shown: bool,
-    /// When the last picture was drawn.
+    /// When the last picture was drawn, and in which beat.
     drawn: f64,
+    turn: Option<Instant>,
     /// The generation of the packed piles whose peaks the last frame measured.
     packed: Option<u64>,
     plow: Plow,
@@ -290,6 +292,7 @@ impl Fall {
             stays: true,
             shown: true,
             drawn: 0.0,
+            turn: None,
             packed: None,
             plow: Plow::with_scale(PLOW_SCALE),
             visit: Visit::default(),
@@ -392,8 +395,7 @@ struct App {
     /// Seconds from UTC to local time when they last heard.
     zone: i64,
     start: Instant,
-    /// When the next frame is due.
-    due: Instant,
+    pace: Pace,
 }
 
 pub fn run(options: Options) -> Result<(), String> {
@@ -606,7 +608,7 @@ fn attend(
         changed: true,
         zone: 0,
         start,
-        due: start,
+        pace: Pace::new(start),
     };
     let tray = {
         let mailbox = mailbox.clone();
@@ -1325,7 +1327,7 @@ impl App {
         }
         let here = self.target(None).ok().map(|(key, _)| key);
         self.changed |= std::mem::replace(&mut self.here, here.clone()) != here;
-        let ready: Vec<(u32, String, Size)> = outputs
+        let mut ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
             .filter_map(|(id, name)| Some((id, name, self.overlay.wants(id, Place::Front)?)))
             .collect();
@@ -1344,13 +1346,12 @@ impl App {
             return Ok(wake);
         }
         let now = Instant::now();
-        if now < self.due {
-            return Ok(Some(self.due - now));
-        }
         let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps()));
-        self.due += interval;
-        if self.due <= now {
-            self.due = now + interval;
+        let beat = self.pace.reach(now, interval);
+        let falls = &self.falls;
+        ready.retain(|(id, ..)| falls.get(id).is_none_or(|f| f.turn != Some(beat)));
+        if ready.is_empty() {
+            return Ok(Some((beat + interval).saturating_duration_since(now)));
         }
         let seconds = self.seconds(now);
         let weather = self.control.weather(seconds, local_minutes);
@@ -1360,6 +1361,9 @@ impl App {
             self.draw(
                 id, &name, size, &settings, weather, &snapshot, at_home, seconds,
             )?;
+            if let Some(fall) = self.falls.get_mut(&id) {
+                fall.turn = Some(beat);
+            }
         }
         Ok(Some(Duration::ZERO))
     }
