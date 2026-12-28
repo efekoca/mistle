@@ -30,8 +30,9 @@ pub struct Colours {
 pub struct Movie {
     params: Mp4ExportParams,
     target: Destination,
-    part: UnfinishedClip,
+    // Closed before `part` goes, as a network folder may keep a file that is still open.
     file: BufWriter<File>,
+    part: UnfinishedClip,
     /// What a decoder needs to know first, as H.264 packs it.
     format: Vec<u8>,
     colours: Colours,
@@ -97,8 +98,12 @@ impl Movie {
         self.file.write_all(&pictures.to_be_bytes())?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
-        self.target.receive(&self.part.file)?;
-        Ok(self.target.path)
+        let Self {
+            file, part, target, ..
+        } = self;
+        drop(file);
+        target.receive(&part.file)?;
+        Ok(target.path)
     }
 
     fn index(&self) -> Vec<u8> {
