@@ -2,6 +2,13 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## 1.1.4
+
+A fix for Windows 11.
+
+- Winter Wallpaper doesn't go on over a picture whose file is gone. Windows keeps the only copy of such a picture, and on Windows 11 Mistle could cover it. Now Mistle leaves it alone and tells you to choose a picture saved on your PC first.
+- Mistle doesn't ask Windows about such a picture while Winter Wallpaper is off. On Windows 11 the question alone could turn the desktop black.
+
 ## 1.1.3
 
 The first version for Windows.
