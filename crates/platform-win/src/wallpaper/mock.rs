@@ -276,6 +276,10 @@ impl Backend for MockBackend {
     fn recorded(&self) -> String {
         self.whole.borrow().clone()
     }
+    fn own_recorded(&self) -> Vec<String> {
+        let own = self.assigned.borrow();
+        own.iter().map(|id| self.wp(id)).collect()
+    }
     fn shows_recorded(&self) -> bool {
         self.status.get() & 1 != 0 && self.assigned.borrow().is_empty()
     }

@@ -550,6 +550,17 @@ impl Plan {
             }
             return;
         }
+        // What is left of a lost picture stays up if nothing would change.
+        let mut after = d.clone();
+        self.writes.iter().for_each(|w| after.apply(w));
+        after.fit = d.fit;
+        let lost = |w: &Write| match w {
+            Write::All(path) | Write::Own(_, path) => state(path) == FileState::Lost,
+            _ => false,
+        };
+        if after == *d && self.writes.iter().any(lost) {
+            self.writes.retain(|w| matches!(w, Write::Fit(_)));
+        }
         // If cleanup cannot be saved, the next look can finish a partial restore.
         if let Some(k) = self
             .before
@@ -563,14 +574,6 @@ impl Plan {
         }
         for mut write in std::mem::take(&mut self.writes) {
             match &mut write {
-                // What is left of it is still up.
-                Write::All(path)
-                    if state(path) == FileState::Lost
-                        && d.own.is_empty()
-                        && same(path, &d.whole) =>
-                {
-                    continue;
-                }
                 Write::All(path) if state(path) != FileState::Here => {
                     self.missing = true;
                     h.windows.clone_into(path);

@@ -612,6 +612,8 @@ pub trait Backend {
     fn whole_desktop(&self) -> Result<String, String>;
     /// The name Windows keeps on record, also for a picture that it doesn't name.
     fn recorded(&self) -> String;
+    /// The same for displays that have a picture of their own.
+    fn own_recorded(&self) -> Vec<String>;
     /// Whether every display shows the picture on record.
     fn shows_recorded(&self) -> bool;
     fn windows_picture(&self) -> String;
@@ -770,9 +772,8 @@ impl<B: Backend> Manager<B> {
                 // Once Explorer starts again, Windows 11 names no picture whose file is gone. When
                 // the file is back, it takes a moment.
                 let path = b.recorded();
-                let mut here = monitors.iter().filter(|m| m.rect.is_some());
-                if plain || here.all(DesktopMonitor::is_unnamed) || b.file(&path) != FileState::Here
-                {
+                let unnamed = monitors.iter().any(DesktopMonitor::is_unnamed);
+                if plain || unnamed || b.file(&path) != FileState::Here {
                     whole = path;
                 }
             }
@@ -999,7 +1000,9 @@ impl<B: Backend> Manager<B> {
         // Windows 11 can drop a picture whose file is gone just for being asked its name.
         let unasked = match cause {
             Cause::On => old == Records::default() && self.backend.shows_recorded(),
-            Cause::Off | Cause::Look | Cause::Quit => idle,
+            // One display can still show winter without any record of ours.
+            Cause::Off => idle && !self.backend.own_recorded().iter().any(|path| ours(path)),
+            Cause::Look | Cause::Quit => idle,
         };
         if unasked {
             let path = self.backend.recorded();

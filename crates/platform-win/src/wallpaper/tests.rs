@@ -935,16 +935,44 @@ fn nobody_asks_windows_about_a_picture_without_its_file() {
 
 #[test]
 fn a_picture_whose_file_is_back_is_the_one_that_returns() {
-    let (_dir, mut p) = pair("file-back");
+    for other in ["U", "B"] {
+        let (_dir, mut p) = pair("file-back");
+        if other == "B" {
+            p.w().set_wallpaper("b", other).unwrap();
+            p.w().settle();
+        }
+        p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+        p.w().nameless.set(true);
+        assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
+        // Windows still doesn't name it.
+        p.w().files.borrow_mut().insert("U".into(), FileState::Here);
+        p.run(On).unwrap();
+        p.w().advance(LATE);
+        p.run(Off).unwrap();
+        assert_eq!([p.w().wp("a"), p.w().wp("b")], ["U", other]);
+    }
+}
+
+#[test]
+fn winter_that_is_left_on_one_display_goes_without_any_record() {
+    let (_dir, mut p) = pair("left-over");
+    p.w().show_no_picture().unwrap();
     p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
-    p.w().nameless.set(true);
-    assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
-    // Windows still names nothing.
-    p.w().files.borrow_mut().insert("U".into(), FileState::Here);
     p.run(On).unwrap();
-    p.w().advance(LATE);
+    p.w().settle();
     p.run(Off).unwrap();
-    assert_eq!(p.w().wp("a"), "U");
+    p.w().settle();
+    // A picture picked for one display before the colour is back.
+    p.w().set_wallpaper("a", "A").unwrap();
+    p.w().advance(SETTLE);
+    p.look();
+    p.w().advance(LATE);
+    p.look();
+    let folder = path_to_win_string(&p.mgr.library.folder).unwrap();
+    assert_eq!(p.records(), Records::default());
+    assert!(is_our_wallpaper(&p.w().wp("b"), &folder));
+    let _ = p.run(Off);
+    assert!(!is_our_wallpaper(&p.w().wp("b"), &folder));
 }
 
 #[test]
@@ -1160,17 +1188,30 @@ fn a_start_never_covers_the_last_copy_of_a_picture() {
 fn right_after_a_start_off_and_quit_leave_the_last_copy_up_too() {
     for cause in [Off, Quit] {
         for nameless in [false, true] {
-            let (_dir, mut p) = pair("last-copy-early");
-            p.run(On).unwrap();
-            p.w().advance(LATE);
-            p.run(Quit).unwrap();
-            p.w().settle();
-            p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
-            p.w().nameless.set(nameless);
-            p.restart();
-            p.look();
-            p.run(cause).unwrap();
-            assert_eq!(p.w().wp("a"), "U");
+            for (other, lost) in [
+                ("U", &["U"][..]),
+                ("B", &["U"]),
+                ("B", &["B"]),
+                ("B", &["U", "B"]),
+            ] {
+                let (_dir, mut p) = pair("last-copy-early");
+                if other == "B" {
+                    p.w().set_wallpaper("b", other).unwrap();
+                    p.w().settle();
+                }
+                p.run(On).unwrap();
+                p.w().advance(LATE);
+                p.run(Quit).unwrap();
+                p.w().settle();
+                for path in lost {
+                    (p.w().files.borrow_mut()).insert((*path).into(), FileState::Lost);
+                }
+                p.w().nameless.set(nameless && lost == ["U"]);
+                p.restart();
+                p.look();
+                p.run(cause).unwrap();
+                assert_eq!([p.w().wp("a"), p.w().wp("b")], ["U", other], "{lost:?}");
+            }
         }
     }
 }

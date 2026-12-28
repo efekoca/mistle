@@ -22,7 +22,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
 };
-use windows::core::{PCWSTR, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::{
     Backend, CHANGED, DWPOS_FILL_VAL, DesktopMonitor, FileState, Library, Manager, SETTLE,
@@ -164,6 +164,14 @@ fn until_nul(units: impl Iterator<Item = u16>) -> String {
     String::from_utf16_lossy(&units)
 }
 
+/// The name of the picture for all displays, or for one of them.
+fn recorded(display: &str) -> String {
+    let name = HSTRING::from(format!("TranscodedImageCache{display}"));
+    let bytes = binary(w!(r"Control Panel\Desktop"), PCWSTR(name.as_ptr())).unwrap_or_default();
+    let units = bytes.get(24..).unwrap_or_default().chunks_exact(2);
+    until_nul(units.map(|unit| u16::from_le_bytes([unit[0], unit[1]])))
+}
+
 pub(super) fn desktops() -> Result<(String, Vec<String>), String> {
     if crate::app::windows_build_number().is_some_and(|build| build < 22_000) {
         return Ok(Default::default());
@@ -302,10 +310,11 @@ impl Backend for DesktopWallpaperBackend {
     }
 
     fn recorded(&self) -> String {
-        let bytes =
-            binary(w!(r"Control Panel\Desktop"), w!("TranscodedImageCache")).unwrap_or_default();
-        let units = bytes.get(24..).unwrap_or_default().chunks_exact(2);
-        until_nul(units.map(|unit| u16::from_le_bytes([unit[0], unit[1]])))
+        recorded("")
+    }
+
+    fn own_recorded(&self) -> Vec<String> {
+        (0..16).map(|i| recorded(&format!("_{i:03}"))).collect()
     }
 
     fn shows_recorded(&self) -> bool {
@@ -419,7 +428,6 @@ mod tests {
     };
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
-    use windows::core::HSTRING;
 
     use super::*;
     use crate::wallpaper::{MonitorTarget, match_monitors};
