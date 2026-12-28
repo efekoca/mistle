@@ -29,6 +29,16 @@ impl Desk {
         }
     }
 
+    /// The displays that are here show the same.
+    fn looks_like(&self, old: &Desk) -> bool {
+        (self.plain, self.slides) == (old.plain, old.slides)
+            && same(&self.whole, &old.whole)
+            && self
+                .here
+                .iter()
+                .all(|(id, _)| same(self.shows(id), old.shows(id)))
+    }
+
     pub fn moved(&self, old: &Desk) -> bool {
         self.desktop != old.desktop || self.docked(old)
     }
@@ -553,13 +563,16 @@ impl Plan {
         // What is left of a lost picture stays up if nothing would change.
         let mut after = d.clone();
         self.writes.iter().for_each(|w| after.apply(w));
-        after.fit = d.fit;
         let lost = |w: &Write| match w {
-            Write::All(path) | Write::Own(_, path) => state(path) == FileState::Lost,
+            Write::All(path) => state(path) == FileState::Lost,
+            Write::Own(id, path) => d.has(id) && state(path) == FileState::Lost,
             _ => false,
         };
-        if after == *d && self.writes.iter().any(lost) {
-            self.writes.retain(|w| matches!(w, Write::Fit(_)));
+        if after.looks_like(d) && self.writes.iter().any(lost) {
+            self.writes.retain(|w| match w {
+                Write::Own(id, _) => !d.has(id),
+                _ => matches!(w, Write::Fit(_)),
+            });
         }
         // If cleanup cannot be saved, the next look can finish a partial restore.
         if let Some(k) = self

@@ -432,3 +432,44 @@ fn winter_leaves_the_same_desktop_as_its_twin_without_mistle() {
         sequence(&lib, seed);
     }
 }
+
+#[test]
+fn a_display_that_left_does_not_cost_the_last_copy_on_another() {
+    for cause in [Off, Quit] {
+        let (_dir, mut p) = pair("left-early");
+        p.w().set_wallpaper("b", "B").unwrap();
+        p.w().settle();
+        p.run(On).unwrap();
+        p.w().advance(LATE);
+        p.run(Quit).unwrap();
+        p.w().settle();
+        assert!(change(p.w(), Some(1), None, false));
+        p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+        p.restart();
+        p.look();
+        p.run(cause).unwrap();
+        assert_eq!(p.w().wp("a"), "U", "{cause:?}");
+    }
+}
+
+#[test]
+fn the_displays_that_stay_are_painted_again_when_a_lost_picture_leaves() {
+    let (_dir, mut p) = pair("left-on");
+    let third = desk("c", Some(frame(2)), Some("U"));
+    p.w().desktop.borrow_mut().push(third);
+    p.run(On).unwrap();
+    p.w().advance(LATE);
+    p.w().set_wallpaper("b", "B").unwrap();
+    p.w().set_wallpaper("c", "C").unwrap();
+    p.w().settle();
+    p.look();
+    p.w().files.borrow_mut().insert("B".into(), FileState::Lost);
+    assert!(!change(p.w(), Some(1), None, false));
+    p.w().writes.take();
+    p.look();
+    let writes = p.w().writes.take();
+    assert!(
+        matches!(&writes[..], [Write::All(_), Write::Own(id, _)] if id == "c"),
+        "{writes:?}"
+    );
+}
