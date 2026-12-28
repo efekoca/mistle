@@ -1,8 +1,11 @@
 //! Puts the winter wallpaper on the desktops and the user's own back. Plasma keeps a desktop for
 //! every screen and activity, each with its own wallpaper plugin and settings.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 use effects_core::Settings;
 use effects_core::wallpaper::change::{DIFFERENT, Display, Plan, Shown};
@@ -62,8 +65,40 @@ impl Look {
         let whole = decoded(path);
         // Plasma can note after a # which of a wallpaper's pictures to show.
         let plain = decoded(path.split('#').next().unwrap_or(path));
-        Path::new(&whole).exists() || Path::new(&plain).exists()
+        on_disk(whole.into()) || on_disk(plain.into())
     }
+}
+
+/// How long a folder on the network has to say whether a picture is there.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+fn on_disk(path: PathBuf) -> bool {
+    answers(path, PATIENCE, |path| path.try_exists().unwrap_or(true))
+}
+
+/// What `look` says about `path`. A folder that doesn't answer hasn't lost its picture, and nobody
+/// waits for it a second time.
+fn answers(path: PathBuf, patience: Duration, look: fn(&Path) -> bool) -> bool {
+    static WAITING: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+    let waiting = |change: &dyn Fn(&mut HashSet<PathBuf>) -> bool| {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        change(waiting.get_or_insert_default())
+    };
+    if !waiting(&|paths| paths.insert(path.clone())) {
+        return true;
+    }
+    let (say, hear) = mpsc::channel();
+    let asked = path.clone();
+    let asks = std::thread::Builder::new().spawn(move || {
+        let there = look(&asked);
+        waiting(&|paths| paths.remove(&asked));
+        let _ = say.send(there);
+    });
+    if asks.is_err() {
+        waiting(&|paths| paths.remove(&path));
+        return true;
+    }
+    hear.recv_timeout(patience).unwrap_or(true)
 }
 
 fn key(id: u32) -> String {
@@ -255,6 +290,10 @@ impl<S: Shell> Wallpapers<S> {
             if next.wallpaper {
                 // With a picture kept for it but another one shown, the user has chosen that one.
                 if desk.at.is_none() || (old.wallpaper && !ours && before.is_some()) {
+                    continue;
+                }
+                // One screen whose picture is gone doesn't keep the others waiting at the start.
+                if ask == Ask::Settle && !ours && !desk.look.is_there() {
                     continue;
                 }
             } else if !ours {
@@ -721,6 +760,32 @@ mod tests {
         assert_eq!(room.shown(), DAY);
         room.leave();
         assert_eq!(room.shown(), [DAY[0], "org.kde.slideshow", "Next"]);
+    }
+
+    #[test]
+    fn a_start_leaves_alone_only_the_screen_whose_picture_is_gone() {
+        let mut room = Room::new("gone");
+        room.change(12, |s| s.wallpaper = true).unwrap();
+        room.leave();
+        std::fs::remove_file(room.dir.join("mine.jpg")).unwrap();
+        room.settle();
+        assert_eq!(room.shown(), [OWN[0], DAY[1], "Next"]);
+        assert_eq!(room.settings.wallpaper_before.keys(), ["desktop-7"]);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_has_not_lost_its_picture() {
+        fn hangs(_: &Path) -> bool {
+            std::thread::sleep(Duration::from_millis(300));
+            false
+        }
+        let ask = |patience| answers("/net/mine.jpg".into(), patience, hangs);
+        assert!(ask(Duration::from_millis(1)));
+        let again = std::time::Instant::now();
+        assert!(ask(Duration::from_secs(9)), "nobody waits twice");
+        assert!(again.elapsed() < Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!ask(Duration::from_secs(9)), "it answers again");
     }
 
     #[test]
