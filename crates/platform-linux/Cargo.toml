@@ -24,10 +24,11 @@ libc = "0.2"
 bytemuck = "1.25.2"
 effects-render = { path = "../effects-render" }
 ash = { version = "0.38", default-features = false, features = ["std", "debug", "loaded"] }
+libloading = "0.8"
 wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
-zbus = { version = "6.8", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 effects-render = { path = "../effects-render", features = ["test-support"] }
