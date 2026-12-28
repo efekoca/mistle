@@ -75,11 +75,9 @@ impl Saver {
         let gone = |_| Err("Desktop positions can’t be saved right now.".into());
         told.recv().unwrap_or_else(gone)
     }
-}
 
-impl Drop for Saver {
-    /// Waits for what is still to be written.
-    fn drop(&mut self) {
+    /// Waits for what is still to be written, and takes nothing more.
+    fn finish(&mut self) {
         self.queue = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -201,6 +199,7 @@ impl Desktop {
         if self.desks.has_unsaved_changes() {
             self.save();
         }
+        self.saver.finish();
     }
 
     /// The user's hand on the screen `key`, `now` or when it did that.
@@ -415,6 +414,31 @@ mod tests {
             desktop.reset_tree_positions().unwrap();
             step(&mut desktop, 2);
             assert_eq!(base(&mut desktop), first);
+        });
+    }
+
+    #[test]
+    fn what_is_finished_is_on_the_disk() {
+        in_folder("finish", |path| {
+            let mut settings = Settings::default();
+            let tree = Tree {
+                enabled: true,
+                ..settings.tree()
+            };
+            settings.apply(&Command::SetTree { tree }).unwrap();
+            let mut desktop = load(&path, &settings);
+            step(&mut desktop, 2);
+            let base = |d: &mut Desktop| d.on("A", ROOM, |desk| desk.tree_base()).unwrap();
+            let [x, _] = base(&mut desktop);
+            desktop.touch("A", ROOM, Touch::Down([x, 480.0]), 1.0);
+            desktop.touch("A", ROOM, Touch::Drag([x + 90.0, 480.0]), 1.1);
+            step(&mut desktop, 1);
+            desktop.touch("A", ROOM, Touch::Up([x + 90.0, 480.0]), 1.2);
+            step(&mut desktop, 3);
+            desktop.finish();
+            let mut next = load(&path, &settings);
+            step(&mut next, 2);
+            assert_eq!(base(&mut next), [x + 90.0, 500.0]);
         });
     }
 

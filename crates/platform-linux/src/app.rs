@@ -632,7 +632,7 @@ fn attend(
     let ended = app.follow(&mailbox, &inbox, ending);
     if ended.as_ref().is_err_and(|e| e.starts_with(STUCK)) {
         // The driver would wait for the GPU before it lets go of anything.
-        (app.feed, app.server, app.tray) = (None, None, None);
+        (app.feed, app.server, app.tray, app.curtain) = (None, None, None, None);
         app.desktop.finish();
         std::mem::forget(app);
     }
@@ -1273,6 +1273,10 @@ impl App {
     /// Shows, hides and draws what is due; returns how long the loop may sleep.
     fn frame(&mut self) -> Result<Option<Duration>, String> {
         self.know_screens();
+        // Not under the user's hand.
+        if !self.desktop.holding() {
+            self.overlay.retry();
+        }
         let settings = self.control.settings().clone();
         let outputs: Vec<(u32, String)> = self
             .overlay
@@ -1321,6 +1325,8 @@ impl App {
         self.note_event();
         let cats = cat::available();
         self.changed |= std::mem::replace(&mut self.control.cats, cats) != cats;
+        let moves = !self.overlay.copies(&self.painter);
+        self.changed |= std::mem::replace(&mut self.control.moves, moves) != moves;
         let home = self.home(&settings, &outputs);
         if let Some(feed) = &mut self.feed {
             feed.follow_pointer(showing);

@@ -606,7 +606,7 @@ impl Gpu {
         };
         // SAFETY: the pipeline no longer needs the module once made.
         unsafe { self.device.destroy_shader_module(module, None) };
-        made.pipeline = pipelines.map_err(|(_, e)| format!("{name}: {e}"))?[0];
+        made.pipeline = pipelines.map_err(|(_, e)| failed(name, e))?[0];
         Ok(made)
     }
 
@@ -681,7 +681,7 @@ impl Gpu {
             // SAFETY: the pipeline no longer needs its modules once made.
             unsafe { self.device.destroy_shader_module(module, None) };
         }
-        made.pipeline = pipelines.map_err(|(_, e)| format!("{vs}/{fs}: {e}"))?[0];
+        made.pipeline = pipelines.map_err(|(_, e)| failed(&format!("{vs}/{fs}"), e))?[0];
         Ok(made)
     }
 

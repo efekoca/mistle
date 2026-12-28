@@ -4,7 +4,7 @@
 
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -34,6 +34,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::scene::{Painter, Target};
+use crate::vulkan::SHORT;
 use effects_render::motion::canvas;
 
 mod card;
@@ -228,7 +229,14 @@ pub struct Overlay {
     connection: Connection,
     /// The GPU can't bring its pictures to the screen itself.
     copying: bool,
+    /// When to see whether it can by now, where only the memory for that was missing.
+    again: Option<Instant>,
+    pause: Duration,
 }
+
+/// Until that is first tried, and at most. A try takes the snow away for a moment.
+const PAUSE: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(60 * 60);
 
 /// How the error starts that says so.
 pub const LOST: &str = "lost the compositor";
@@ -310,6 +318,8 @@ impl Overlay {
             queue,
             connection,
             copying: false,
+            again: None,
+            pause: PAUSE,
         };
         overlay
             .queue
@@ -474,10 +484,28 @@ impl Overlay {
         }
     }
 
+    /// Starts anew with pictures straight to the screen, once it is time to try that again.
+    pub fn retry(&mut self) {
+        if self.again.take_if(|at| *at <= Instant::now()).is_none() {
+            return;
+        }
+        eprintln!("trying pictures straight to the screen again");
+        self.copying = false;
+        let outputs = self.state.outputs.iter();
+        let covers = outputs.flat_map(|o| o.covers.iter().flatten().map(|c| (o.id, c.place)));
+        for (id, place) in covers.collect::<Vec<_>>() {
+            self.show(id, place, false);
+        }
+    }
+
     /// From now on pictures go through memory, which every compositor takes.
     fn copy(&mut self, why: &str) {
         eprintln!("copying every picture to the screen: {why}");
         self.copying = true;
+        if why.starts_with(SHORT) {
+            self.again = Some(Instant::now() + self.pause);
+            self.pause = (self.pause * 2).min(LONGEST);
+        }
         let outputs = self.state.outputs.iter_mut();
         for cover in outputs.flat_map(|o| o.covers.iter_mut().flatten()) {
             cover.chain = None;
