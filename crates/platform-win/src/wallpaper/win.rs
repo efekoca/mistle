@@ -15,7 +15,9 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper,
@@ -24,7 +26,7 @@ use windows::core::{PCWSTR, PWSTR, w};
 
 use super::{
     Backend, CHANGED, DWPOS_FILL_VAL, DesktopMonitor, FileState, Library, Manager, SETTLE,
-    clean_win_path, file_state, named, named_monitors, themes_folder,
+    clean_win_path, file_state, named, named_monitors, same, themes_folder,
 };
 use crate::geometry::PixelRect;
 
@@ -137,6 +139,29 @@ fn binary(key: PCWSTR, name: PCWSTR) -> Result<Vec<u8>, String> {
         return Err(CHANGED.into());
     }
     Ok(data)
+}
+
+/// A short text about the desktop as Windows writes it down, all zero without one.
+pub(super) fn desktop_text<const N: usize>(name: PCWSTR) -> [u16; N] {
+    let mut text = [0; N];
+    let mut len = size_of_val(&text) as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Control Panel\Desktop"),
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if read == ERROR_SUCCESS { text } else { [0; N] }
+}
+
+fn until_nul(units: impl Iterator<Item = u16>) -> String {
+    let units: Vec<_> = units.take_while(|&unit| unit != 0).collect();
+    String::from_utf16_lossy(&units)
 }
 
 pub(super) fn desktops() -> Result<(String, Vec<String>), String> {
@@ -279,14 +304,14 @@ impl Backend for DesktopWallpaperBackend {
     fn recorded(&self) -> String {
         let bytes =
             binary(w!(r"Control Panel\Desktop"), w!("TranscodedImageCache")).unwrap_or_default();
-        let text: Vec<_> = bytes
-            .get(24..)
-            .unwrap_or_default()
-            .chunks_exact(2)
-            .map(|v| u16::from_le_bytes([v[0], v[1]]))
-            .take_while(|&v| v != 0)
-            .collect();
-        String::from_utf16_lossy(&text)
+        let units = bytes.get(24..).unwrap_or_default().chunks_exact(2);
+        until_nul(units.map(|unit| u16::from_le_bytes([unit[0], unit[1]])))
+    }
+
+    fn shows_recorded(&self) -> bool {
+        // Empty over a colour, and Windows' own copy once displays differ.
+        let shown = desktop_text::<260>(w!("WallPaper"));
+        same(&until_nul(shown.into_iter()), &self.recorded())
     }
 
     fn windows_picture(&self) -> String {

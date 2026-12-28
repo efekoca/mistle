@@ -14,7 +14,6 @@ use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
     FindFirstChangeNotificationW, FindNextChangeNotification,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 use windows::core::{HSTRING, w};
 
@@ -23,25 +22,9 @@ const SETTLE_MS: u32 = 200;
 /// How often to read the fit and the desktop ID.
 const LOOK_MS: u32 = 2_000;
 
-/// The chosen fit as Windows writes it down, a number of a few digits.
-type Fit = [u16; 8];
-
-/// All zero without one.
-fn read_fit() -> Fit {
-    let mut fit = Fit::default();
-    let mut len = size_of::<Fit>() as u32;
-    let _ = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Control Panel\Desktop"),
-            w!("WallpaperStyle"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(fit.as_mut_ptr().cast()),
-            Some(&mut len),
-        )
-    };
-    fit
+/// The chosen fit, a number of a few digits.
+fn read_fit() -> [u16; 8] {
+    super::win::desktop_text(w!("WallpaperStyle"))
 }
 
 struct Event(HANDLE);
@@ -278,7 +261,7 @@ mod tests {
         let folder = TempFolder::new("missing");
         fs::remove_dir(&folder.0).unwrap();
         let (tx, rx) = mpsc::channel();
-        let fit = || Fit::default();
+        let fit = || [0u16; 8];
         let _watch = Watch::start_in(Some(&folder.0), fit, move || tx.send(()).unwrap()).unwrap();
         let look = Duration::from_millis(u64::from(LOOK_MS) + 500);
         assert_eq!(rx.recv_timeout(look), Err(RecvTimeoutError::Timeout));

@@ -276,6 +276,9 @@ impl Backend for MockBackend {
     fn recorded(&self) -> String {
         self.whole.borrow().clone()
     }
+    fn shows_recorded(&self) -> bool {
+        self.status.get() & 1 != 0 && self.assigned.borrow().is_empty()
+    }
     fn windows_picture(&self) -> String {
         WINDOWS_OWN.into()
     }

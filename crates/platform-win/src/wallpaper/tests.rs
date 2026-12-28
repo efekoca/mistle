@@ -902,12 +902,50 @@ fn on_checks_visible_originals_just_once_and_never_writes_over_a_missing_one() {
 fn a_last_copy_without_a_name_is_not_covered_either() {
     let (_dir, mut p) = pair("nameless");
     p.w().nameless.set(true);
+    // One display has a picture of its own, whose file is there.
+    p.w().set_wallpaper("a", "A").unwrap();
+    p.w().settle();
+    p.w().writes.take();
     for state in [FileState::Away, FileState::Lost] {
         p.w().files.borrow_mut().insert("U".into(), state);
         assert_eq!(p.w().whole_desktop().unwrap(), "");
         assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
         assert!(p.w().writes.borrow().is_empty());
         assert_eq!(p.saves, 0);
+    }
+}
+
+#[test]
+fn nobody_asks_windows_about_a_picture_without_its_file() {
+    let (_dir, mut p) = pair("unasked");
+    p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+    p.look();
+    p.run(Quit).unwrap();
+    assert_eq!(p.run(On), Err(NO_ORIGINAL.into()));
+    assert_eq!(p.w().reads.get(), 0);
+    // The switch can be on without any record.
+    p.settings.wallpaper = true;
+    p.run(Off).unwrap();
+    assert!(!p.settings.wallpaper);
+    p.w().files.borrow_mut().clear();
+    p.look();
+    assert_ne!(p.w().reads.get(), 0);
+}
+
+#[test]
+fn a_picture_on_record_that_nobody_sees_keeps_no_winter_away() {
+    for colour in [false, true] {
+        let (_dir, mut p) = pair("unseen");
+        p.w().files.borrow_mut().insert("U".into(), FileState::Lost);
+        if colour {
+            p.w().show_no_picture().unwrap();
+        } else {
+            p.w().set_wallpaper("a", "A").unwrap();
+            p.w().set_wallpaper("b", "B").unwrap();
+        }
+        p.w().settle();
+        p.run(On).unwrap();
+        assert!(p.settings.wallpaper);
     }
 }
 
@@ -921,7 +959,7 @@ fn a_command_stops_after_three_consecutive_changes_during_file_checks() {
     p.mgr
         .backend
         .during_check
-        .replace(vec!["3".into(), "2".into(), "1".into()]);
+        .replace(["4", "3", "2", "1"].map(str::to_owned).into());
     let result = p.mgr.update(
         &next,
         On,
@@ -940,7 +978,7 @@ fn a_command_stops_after_three_consecutive_changes_during_file_checks() {
     assert_eq!(result, Err(CHANGED.into()));
     assert_eq!((saves, rollbacks), (3, 3));
     assert!(p.w().writes.borrow().is_empty());
-    assert_eq!(p.w().wp("a"), "3");
+    assert_eq!(p.w().wp("a"), "4");
 }
 
 #[test]

@@ -613,6 +613,8 @@ pub trait Backend {
     fn whole_desktop(&self) -> Result<String, String>;
     /// The name Windows keeps on record, also for a picture that it doesn't name.
     fn recorded(&self) -> String;
+    /// Whether every display shows the picture on record.
+    fn shows_recorded(&self) -> bool;
     fn windows_picture(&self) -> String;
     fn position(&self) -> Result<u32, String>;
     fn file(&self, path: &str) -> FileState;
@@ -992,6 +994,24 @@ impl<B: Backend> Manager<B> {
         let windows = self.backend.windows_picture();
         let command = cause != Cause::Look || scene;
         let idle = !settings.wallpaper && old == Records::default();
+        // Windows 11 can drop a picture whose file is gone just for being asked its name.
+        let unasked = match cause {
+            Cause::On => old == Records::default() && self.backend.shows_recorded(),
+            Cause::Look | Cause::Quit => idle,
+            Cause::Off => false,
+        };
+        if unasked {
+            let path = self.backend.recorded();
+            let look = || self.backend.file(&path);
+            if !ours(&path)
+                && *files.entry(norm_win_path(&path)).or_insert_with(look) != FileState::Here
+            {
+                return match cause {
+                    Cause::On => Err(NO_ORIGINAL.into()),
+                    _ => Ok(None),
+                };
+            }
+        }
         for _ in 0..3 {
             let Some(mut d) = self.observed(command, idle)? else {
                 return Ok(None);
