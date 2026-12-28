@@ -47,7 +47,7 @@ use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray, last_word};
 use crate::update::{self, Offer, Updates, Way};
-use crate::vulkan::STUCK;
+use crate::vulkan::{SHORT, STUCK};
 use crate::{Options, crash, games, home, ipc, login, screens};
 
 mod away;
@@ -66,6 +66,8 @@ const SETTLED: Duration = Duration::from_secs(60);
 /// Set where every picture is to be copied to the screen: by Mistle once the straight way failed,
 /// or by hand, as some drivers need it.
 const COPY: &str = "MISTLE_COPY_FRAMES";
+/// How many seconds the Mistle before this one waited for memory, if it had none left.
+pub const WAITED: &str = "MISTLE_WAITED";
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
 /// Seconds without a picture after which a screen counts as asleep.
@@ -178,6 +180,12 @@ fn compositor_returns(ending: &OwnedFd) -> bool {
         }
     }
     false
+}
+
+/// How many seconds to wait for memory, after `waited` before.
+fn patience(waited: Option<&str>) -> u64 {
+    let waited = waited.and_then(|waited| waited.parse().ok()).unwrap_or(1);
+    u64::clamp(waited, 1, 30) * 2
 }
 
 fn clock() -> Clock {
@@ -443,17 +451,29 @@ pub fn run(options: Options) -> Result<(), String> {
         eprintln!("can't note that Mistle ended well: {e}");
     }
     if let Err(e) = &ran {
+        let settled = start.elapsed() > SETTLED;
         // Pictures the compositor can't read end the connection, and ones the driver never finishes
         // stop everything. Copied ones do neither, so that is worth a try at once.
-        let copy = (e.starts_with(REFUSED) || e.starts_with(STUCK))
-            .then_some(COPY)
-            .filter(|copy| std::env::var_os(copy).is_none());
+        let mut told = (e.starts_with(REFUSED) || e.starts_with(STUCK))
+            .then(|| (COPY, "1".into()))
+            .filter(|(copy, _)| std::env::var_os(copy).is_none());
+        let mut ends = false;
+        if e.starts_with(SHORT) {
+            let waited = std::env::var(WAITED).ok().filter(|_| !settled);
+            let wait = patience(waited.as_deref());
+            eprintln!("{e}; trying again in {wait} s");
+            ends = rings_within(&ending, Duration::from_secs(wait));
+            told = Some((WAITED, wait.to_string()));
+        }
         // A driver that was reset takes its device along, and only a new one draws again.
-        let again = copy.is_some()
-            || start.elapsed() > SETTLED && (!e.starts_with(LOST) || compositor_returns(&ending));
-        if again && let Some(program) = login::program() {
+        let again =
+            told.is_some() || settled && (!e.starts_with(LOST) || compositor_returns(&ending));
+        if again
+            && !ends
+            && let Some(program) = login::program()
+        {
             eprintln!("starting again, as {e}");
-            let e = update::restart(&program, copy);
+            let e = update::restart(&program, told);
             return Err(format!("couldn't start again: {e}"));
         }
     }
@@ -468,7 +488,7 @@ pub fn run(options: Options) -> Result<(), String> {
         .as_deref()
         .and_then(Path::parent)
         .is_some_and(home::close);
-    let e = update::restart(&image, home.then_some(home::REOPEN));
+    let e = update::restart(&image, home.then(|| (home::REOPEN, "1".into())));
     Err(format!("the new version didn't start: {e}"))
 }
 
@@ -491,10 +511,12 @@ fn attend(
     })?;
     let straight = std::env::var_os(COPY).is_none();
     let connection = straight.then_some(overlay.connection());
-    let painter = Painter::new(connection, overlay.card()).inspect_err(|_| {
-        last_word(
-            "Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.",
-        );
+    let painter = Painter::new(connection, overlay.card()).inspect_err(|e| {
+        if !e.starts_with(SHORT) {
+            last_word(
+                "Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.",
+            );
+        }
     })?;
     let way = match painter.gpu.presenter {
         Some(_) => "straight to the screen",
@@ -1651,5 +1673,11 @@ mod tests {
         assert_eq!(faded(half, false, FADE / 4.0), 0.25);
         assert_eq!(faded(half, true, FADE), 1.0);
         assert_eq!(faded(half, false, FADE), 0.0);
+    }
+
+    #[test]
+    fn it_waits_ever_longer_for_memory_but_never_gives_up() {
+        let waits = [None, Some("2"), Some("16"), Some("60"), Some("odd")].map(patience);
+        assert_eq!(waits, [2, 4, 32, 60, 2]);
     }
 }

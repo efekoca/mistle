@@ -156,20 +156,22 @@ pub fn open_page() -> io::Result<()> {
     Ok(())
 }
 
-/// Becomes the program at `image`, with `told` set in its environment; returns only if that fails.
+/// Becomes the program at `image`, with a name in its environment `told` a value; returns only if
+/// that fails.
 /// The process stays the same, so whoever started it keeps it.
 #[cfg(target_os = "linux")]
-pub fn restart(image: &Path, told: Option<&str>) -> io::Error {
+pub fn restart(image: &Path, told: Option<(&str, String)>) -> io::Error {
     use std::os::unix::process::CommandExt;
     let mut next = Command::new(image);
     // They belong to the image that ends here.
     for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
         next.env_remove(name);
     }
-    // The last restart may have set it for this version.
+    // The last restart may have set them for this version.
     next.env_remove(crate::home::REOPEN);
-    if let Some(name) = told {
-        next.env(name, "1");
+    next.env_remove(crate::app::WAITED);
+    if let Some((name, value)) = told {
+        next.env(name, value);
     }
     crate::child::heeding(&mut next);
     // SAFETY: a plain call. The old image is unmounted once the last of its files is closed, its

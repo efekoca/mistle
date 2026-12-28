@@ -18,8 +18,20 @@ pub const STUCK: &str = "the GPU doesn't finish";
 /// all the time it takes: it builds a shader when it first draws with it.
 const LIMIT: u64 = 30_000_000_000;
 
+/// How the error starts that says there was no memory, which another program may give back.
+pub const SHORT: &str = "there is no memory left";
+
 pub fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T> {
-    result.map_err(|e| format!("{what}: {e}"))
+    result.map_err(|e| failed(what, e))
+}
+
+pub fn failed(what: &str, e: vk::Result) -> String {
+    match e {
+        vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
+            format!("{SHORT}: {what}")
+        }
+        e => format!("{what}: {e}"),
+    }
 }
 
 pub struct Gpu {

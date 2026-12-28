@@ -8,7 +8,7 @@ use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::scene::{FORMAT, Painter, Target};
-use crate::vulkan::{Gpu, Presenter, Result, check, extent};
+use crate::vulkan::{Gpu, Presenter, Result, check, extent, failed};
 
 /// How long to wait for a page, in nanoseconds. One is free once the compositor has asked for the
 /// next picture, so this only keeps a stuck driver from holding up everything else.
@@ -241,7 +241,7 @@ impl Chain {
                 self.stale = true;
                 return self.miss().map(|()| None);
             }
-            Err(e) => return Err(format!("take the screen's next image: {e}")),
+            Err(e) => return Err(failed("take the screen's next image", e)),
         };
         self.taken = Some(index);
         let page = &self.pages[index as usize];
@@ -276,7 +276,7 @@ impl Chain {
                 self.stale = true;
                 self.miss().map(|()| false)
             }
-            Err(e) => Err(format!("show a picture: {e}")),
+            Err(e) => Err(failed("show a picture", e)),
         }
     }
 
