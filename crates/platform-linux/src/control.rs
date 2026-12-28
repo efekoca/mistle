@@ -229,7 +229,7 @@ impl Control {
             to.wallpaper_scene.clone_from(&next.wallpaper_scene);
             to.wallpaper_before.clone_from(&next.wallpaper_before);
         };
-        self.save(copy)?;
+        self.save_or_forget(copy)?;
         copy(&mut self.settings);
         Ok(())
     }
@@ -262,7 +262,17 @@ impl Control {
             return false;
         }
         self.settings.toured = true;
-        self.save(|saved| saved.toured = true).is_ok()
+        self.save_or_forget(|saved| saved.toured = true).is_ok()
+    }
+
+    /// For what holds only once it is saved: a later save must not bring it back.
+    fn save_or_forget(&mut self, edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let before = self.saved.clone();
+        let result = self.save(edit);
+        if result.is_err() {
+            self.saved = before;
+        }
+        result
     }
 
     /// Only what `edit` changes is written, so command-line choices stay out of the file.
@@ -643,6 +653,30 @@ mod tests {
             std::fs::write(path, "{").unwrap();
             let mut broken = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
             assert!(!broken.owes_tour(), "it would come back every time");
+        });
+    }
+
+    #[test]
+    fn what_counts_only_once_saved_doesnt_come_back_with_a_later_save() {
+        in_folder("later", |path| {
+            let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
+            // Nothing takes the place of a folder.
+            std::fs::create_dir(path).unwrap();
+            let next = Settings {
+                wallpaper: true,
+                ..Settings::default()
+            };
+            assert!(c.keep_wallpaper(&next).is_err());
+            assert!(!c.owes_tour(), "it would come back every time");
+            let name = "Heavy".to_owned();
+            let density = Command::SetDensity { name };
+            assert!(c.apply(density, None, clock(0), 0.0).is_err());
+            std::fs::remove_dir(path).unwrap();
+            c.apply(Command::SetFps { fps: 20 }, None, clock(0), 0.0)
+                .unwrap();
+            let saved = Settings::recover(path).unwrap();
+            assert_eq!((saved.density(), saved.fps()), (3, 20));
+            assert!(!saved.wallpaper && !saved.toured);
         });
     }
 
