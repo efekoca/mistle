@@ -38,7 +38,11 @@ const frames = new Set();
 const webview = new FakeNode();
 webview.postMessage = (msg) => sent.push(msg);
 globalThis.Node = globalThis.Element = FakeNode;
-globalThis.window = { chrome: { webview }, addEventListener() {} };
+const pointer = {};
+globalThis.window = {
+  chrome: { webview },
+  addEventListener: (type, listener) => (pointer[type] ??= []).push(listener),
+};
 globalThis.document = {
   documentElement: new FakeNode(),
   createElement: () => new FakeNode(),
@@ -114,6 +118,33 @@ test("an answer that comes after eight seconds still completes its step", (t) =>
   assert.equal(primary().textContent, "Pause Effects");
   button("removal-close", modal).listeners.click();
   tick();
+});
+
+test("a button that is held down while its step completes does not act on the next one", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const restored = { wallpaper_restore_keys: [], applied: { type: "set_wallpaper", on: false } };
+  const mouse = (type) => {
+    for (const listener of pointer[type]) listener({ pointerType: "mouse", button: 0, pointerId: 1 });
+  };
+  for (const id of ["removal-primary", "removal-continue"]) {
+    state({ ...restored, applied: null });
+    tick();
+    button("general-prepare-uninstall").listeners.click();
+    button("removal-primary", modal).listeners.click();
+    t.mock.timers.tick(8000);
+    const count = sent.length;
+    const held = button(id, modal);
+    mouse("pointerdown");
+    state(restored);
+    assert.equal(button(id, modal), held);
+    mouse("pointerup");
+    held.listeners.click();
+    t.mock.timers.tick(1);
+    assert.equal(sent.length, count, id);
+    assert.equal(button("removal-primary", modal).textContent, "Pause Effects", id);
+    button("removal-close", modal).listeners.click();
+    tick();
+  }
 });
 
 test("holding a dialog key cannot confirm a second step", async () => {

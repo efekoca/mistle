@@ -287,6 +287,10 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
             const busy = isBusy();
             const allDone = isPreQuitComplete();
             const stepResult = flow.results[currentStep.id];
+            // The guide can go on to the next step while a button of this one is held down.
+            const inStep = (act) => () => {
+              if (STEPS[flow.currentIdx] === currentStep) act();
+            };
 
             const prevScrollTop = scroll.scrollTop;
             clear(scroll);
@@ -469,10 +473,10 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
                   createButton("Continue", {
                     focusId: "removal-continue",
                     title: "Leaves this step unfinished and moves to the next one.",
-                    onClick: () => {
+                    onClick: inStep(() => {
                       advance();
                       renderFn("removal-primary");
-                    },
+                    }),
                   })
                 );
               }
@@ -493,7 +497,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
                   primary: true,
                   disabled: actionDisabled,
                   focusId: "removal-primary",
-                  onClick: startCurrentStep,
+                  onClick: inStep(startCurrentStep),
                 })
               );
 
