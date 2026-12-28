@@ -86,12 +86,15 @@ fn beside_a_short_dock_there_is_room_to_come_and_go() {
 fn a_place_that_she_can_use_comes_before_the_right_half() {
     let bar = Rect::new(0., 913., 1512., 69.);
     let dock = Rect::new(100., 913., 1312., 69.);
+    let tall = Rect::new(278., 897., 956., 85.);
     for (dock, [left, right], bottom) in [
         (None, [228., 1512.], 982.),
         (None, [400., 1350.], 982.),
         (Some(bar), [228., 1512.], 913.),
         (Some(bar), [400., 1350.], 913.),
         (Some(dock), [329., 1440.], 982.),
+        (Some(tall), [523., 1512.], 982.),
+        (Some(tall), [277., 1512.], 982.),
     ] {
         let mut d = Desk::new(1512., 982., &[]);
         d.set_cozy_box(true);

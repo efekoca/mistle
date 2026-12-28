@@ -103,6 +103,32 @@ fn she_gets_to_the_box_in_its_first_place() {
 }
 
 #[test]
+fn the_room_that_the_box_needs_is_the_room_that_she_needs() {
+    let [width, floor] = SCREEN;
+    for height in [44., 69., 85., 96.] {
+        let dock = Rect::new(400., floor - height, 712., height);
+        let ends = [dock.x, dock.x + dock.width];
+        for (ground, y) in [
+            ([0., ends[0]], floor),
+            (ends, dock.y),
+            ([ends[1], width], floor),
+        ] {
+            let usable = |x| {
+                let mut starts = [128., 756., 1384.].into_iter();
+                starts.all(|from| Trip::plan(SCREEN, Some(dock), from, [x, y]).is_some())
+            };
+            let [before, after] = box_room(ground, Some(dock), floor);
+            // Half of the box is 46 pt wide.
+            let [first, last] = [ground[0] + before.max(46.), ground[1] - after];
+            for n in 0..=(last - first) as usize {
+                assert!(usable(first + n as f64), "{height} {ground:?} {n}");
+            }
+            assert!(!usable(last + 1.) && (before == 0. || !usable(first - 1.)));
+        }
+    }
+}
+
+#[test]
 fn a_long_walk_on_one_ground() {
     let floor = Input {
         surface: Surface {

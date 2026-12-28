@@ -14,6 +14,8 @@ const CRAMPED: f64 = 34.;
 /// How high she passes over the Dock, and on her way from there into the box.
 const CLEARANCE: f64 = 12.;
 const CLEARANCE_IN: f64 = 20.;
+/// How far from its end she lands on the Dock.
+const UP: f64 = 52.;
 
 /// A leap over an end of the Dock.
 #[derive(Clone, Copy)]
@@ -54,12 +56,29 @@ fn climbs(dock: Rect, floor: f64) -> bool {
     dock.width >= 2. * REACH && (40. ..=100.).contains(&(floor - dock.y))
 }
 
-/// How far the middle of the box has to be from both ends of its ground for her to use it.
+/// How far from an end of the Dock she comes down beside it. Her tail trails low on the way, so
+/// there is a little more room at tall Docks.
+fn down(height: f64) -> f64 {
+    if height > 85. { 61. } else { 56. }
+}
+
+/// How far the middle of the box has to be from both ends of its ground for her to use it from
+/// wherever she is.
 pub(crate) fn box_room(ground: [f64; 2], dock: Option<Rect>, floor: f64) -> [f64; 2] {
-    // From the end of the Dock she comes down into it.
-    let below = dock.is_some_and(|d| d.x + d.width == ground[0] && climbs(d, floor));
-    let before = LEAP[0] - NEARER + CRAMPED;
-    [if below { 0. } else { before }, CLEAR + REACH]
+    let before = LEAP[0] - NEARER;
+    let Some(dock) = dock.filter(|&dock| climbs(dock, floor)) else {
+        return [before + CRAMPED, CLEAR + REACH];
+    };
+    let ends = [dock.x, dock.x + dock.width];
+    let [before, after] = if ground == ends {
+        [before + REACH, UP]
+    } else if ground[0] == ends[1] {
+        // From the end of the Dock she can come down in it.
+        [0., REACH]
+    } else {
+        [before + REACH, down(floor - dock.y)]
+    };
+    [before, CLEAR + after]
 }
 
 /// How far she would fall in the time that a leap over a step of this height takes.
@@ -115,7 +134,7 @@ impl Trip {
             // At tall Docks her nose reaches the corner before the forepaws clear it.
             let back = 64. + 0.6 * (height - 80.).max(0.);
             let off = edge - sign * back;
-            let on = edge + sign * 52.;
+            let on = edge + sign * UP;
             if !fits(from, off, REACH) || !lands([a, b], on) {
                 return None;
             }
@@ -132,8 +151,7 @@ impl Trip {
         if !on_dock {
             let right = to[0] >= b;
             let (edge, sign) = if right { (b, 1.) } else { (a, -1.) };
-            // Her tail trails low on the way down. Give it a little more room at tall Docks.
-            let far = if height > 85. { 61. } else { 56. };
+            let far = down(height);
             into_box = right && usual + NEARER < edge + far;
             let on = if into_box {
                 box_x + SEAT[0]
@@ -282,7 +300,7 @@ impl CatSchedule {
             // She goes on looking if it is still the same leap from there.
             let leap = |trip: Trip| trip.next.map(|bound| bound.into_box);
             let there = trip.start(self.x) == (true, self.facing == Facing::Right);
-            if self.takes_aim() && !(there && leap(trip) == leap(was)) {
+            if self.takes_aim() && !flying && !(there && leap(trip) == leap(was)) {
                 self.enter(Stand);
             }
             self.nap.trip = Some(trip);

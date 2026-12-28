@@ -403,6 +403,21 @@ fn a_changed_support_takes_her_from_the_last_drawn_position() {
 }
 
 #[test]
+fn a_screen_that_changes_under_a_leap_does_so_too() {
+    for (down, width) in [(false, 1728.), (false, 1440.), (true, 1728.), (true, 1440.)] {
+        let mut s = at_vault(down, 1260);
+        let last = s.at();
+        s.g.cat.rebind_display(SCREEN[0], width);
+        s.g.desk.fit(width, SCREEN[1]);
+        s.g.snow = Snow::new(width as f32, SCREEN[1] as f32, DENSITIES[0].1, 30.);
+        let dock = Rect::new((width - DOCK.width) / 2., DOCK.y, DOCK.width, DOCK.height);
+        s.g.snow.set_dock(Some(dock));
+        assert_eq!(s.step(), Land, "{down} {width}");
+        assert!(distance(last, s.at()) <= 1., "{down} {width}");
+    }
+}
+
+#[test]
 fn a_small_change_in_tile_size_still_leaves_a_way_across() {
     for ms in [500, 1150, 1400, 2000] {
         let mut s = at_vault(false, ms);
