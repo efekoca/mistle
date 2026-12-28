@@ -552,6 +552,8 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .iter()
             .copied()
             .chain([Pounce])
+            // The leap over an end of the Dock has its own tests.
+            .filter(|&s| s != Vault)
             .filter(|s| {
                 !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle | Rub)
             })

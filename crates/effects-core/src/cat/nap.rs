@@ -12,7 +12,7 @@ const NEAR: f64 = 600.;
 /// How far from the usual spot she may leap from. Whole steps end no closer to it.
 const SLACK: f64 = 18.;
 /// The least distance from the middle of the box at which she lands clear of it.
-const CLEAR: f64 = 70.;
+pub(crate) const CLEAR: f64 = 70.;
 /// Points per second squared.
 const PULL: f64 = 1130.;
 
@@ -133,13 +133,15 @@ impl CatSchedule {
         self.boxed().is_some_and(|boxed| boxed.within < 1.)
     }
 
-    /// The box is taken away under her paws or before her eyes, and she isn't in the air yet.
+    /// The box is taken away under her paws or before her eyes, or the ground that she would come
+    /// down on, and she isn't in the air yet.
     pub(super) fn misses_leap(&self) -> bool {
         let waits = match self.flight() {
             Some((flight, _)) => flight.flown(self.local_ms()) == 0.,
             None => matches!(self.state, Alarm | Spin),
         };
-        self.nap.inside && !self.nap.rests && waits
+        let lands = self.state != HopOut || self.landing().is_some();
+        self.nap.inside && waits && !(self.nap.rests && lands)
     }
 
     pub(super) fn boxed(&self) -> Option<Boxed> {
@@ -183,8 +185,12 @@ impl CatSchedule {
         }
     }
 
-    pub(super) fn leap_out_of_box(&mut self) {
-        self.nap.leap = self.way_out().unwrap_or(LEAP[1]) - SEAT[0];
+    /// As far as there is room. An app that opens can still move the end of the Dock before she
+    /// takes off.
+    pub(super) fn aim_out_of_box(&mut self) {
+        if self.state == HopOut && OUT.flown(self.local_ms()) == 0. {
+            self.nap.leap = self.landing().unwrap_or(LEAP[1]) - SEAT[0];
+        }
     }
 
     /// Where she comes down if she was held over the box.
@@ -201,11 +207,15 @@ impl CatSchedule {
         self.nap.inside && self.way_out().is_some()
     }
 
-    /// How far from the middle of the box she lands on the way out, if there is room.
     fn way_out(&self) -> Option<f64> {
+        self.landing().filter(|_| self.nap.rests && !self.reduced)
+    }
+
+    /// How far from the middle of the box she lands on the way out, if there is room.
+    fn landing(&self) -> Option<f64> {
         let last = (self.span[1] - self.timing.edge_margin).min(self.limits[1] - NOSE);
         let out = LEAP[1].min(last - self.nap.x?);
-        (out >= CLEAR && self.nap.rests && !self.reduced).then_some(out)
+        (out >= CLEAR).then_some(out)
     }
 
     /// Points to the spot she leaps in from, if she can get there.
@@ -225,21 +235,42 @@ impl CatSchedule {
         (clear && near && fits(self.span, spot, SLACK + self.timing.edge_margin)).then_some(way)
     }
 
-    /// Close to the box she naps nowhere else, and doesn't lie down before. From further off she
-    /// goes there about every third time.
+    /// The same, if she can also get out of the box again.
+    fn steps(&self) -> Option<f64> {
+        self.to_spot().filter(|_| self.way_out().is_some())
+    }
+
+    /// Whether the box that she can set out for from here is close by.
+    fn box_in_reach(&self) -> Option<bool> {
+        if self.nap.inside || self.passed() || self.reduced {
+            return None;
+        }
+        let (right, close) = match (self.steps(), self.nap.offer) {
+            (Some(way), _) => (way >= -SLACK, true),
+            (None, offer) => (offer?.start(self.x).1, offer?.close),
+        };
+        let faces_it = right == (self.facing == Facing::Right);
+        (faces_it || self.can_turn()).then_some(close)
+    }
+
+    /// Close to the box she lies down nowhere else.
+    pub(super) fn has_box(&self) -> bool {
+        self.box_in_reach() == Some(true)
+    }
+
+    /// From further off she goes there for about every third nap, and only gets up from a rest.
     pub(super) fn prefers_box(&mut self) -> bool {
-        if self.nap.inside || self.passed() || self.reduced || !self.can_turn() {
-            return false;
+        let goes = match self.box_in_reach() {
+            Some(true) => true,
+            Some(false) => self.state != Sit && self.rng.draw([0, 2]) == 0,
+            None => false,
+        };
+        if goes {
+            let near = self.steps().is_some();
+            self.nap.trip = self.nap.offer.take().filter(|_| !near);
+            self.nap.sleepy = true;
         }
-        let steps = self.to_spot().is_some() && self.way_out().is_some();
-        let close = steps || self.nap.offer.is_some_and(|trip| trip.close);
-        let far = self.nap.offer.is_some() && self.state != Sit;
-        if !(close || far && self.rng.draw([0, 2]) == 0) {
-            return false;
-        }
-        self.nap.trip = self.nap.offer.take().filter(|_| !steps);
-        self.nap.sleepy = true;
-        true
+        goes
     }
 
     /// Until the nap of a cat beside a busy user is over. Only the box can get her up then.
@@ -265,7 +296,7 @@ impl CatSchedule {
         if let Some(trip) = self.nap.trip {
             return self.approach_edge(trip);
         }
-        let way = self.to_spot().filter(|_| self.way_out().is_some());
+        let way = self.steps();
         let there = way.is_some_and(|way| way.abs() <= SLACK);
         self.enter(match way {
             None => StandToSit,
@@ -275,18 +306,16 @@ impl CatSchedule {
         });
     }
 
-    /// Whether she has to stop to come to a stand at that spot.
+    /// Whether she has to stop to come to a stand at that spot, or because the box is gone.
     pub(super) fn nears_box(&self) -> bool {
-        let Some(x) = self.nap.x.filter(|_| self.nap.sleepy) else {
-            return false;
-        };
-        let ahead = (x - LEAP[0] - self.x) * self.facing.sign();
-        ahead < 1.5 * self.timing.cycle_distance + self.timing.ramp_distance
+        let near = 1.5 * self.timing.cycle_distance + self.timing.ramp_distance;
+        let ahead = |x: f64| (x - LEAP[0] - self.x) * self.facing.sign();
+        self.nap.sleepy && self.nap.x.is_none_or(|x| ahead(x) < near)
     }
 
-    /// The box moved or went away while she looked at it.
+    /// The box moved or went away while she looked at it, or she wouldn't get out of it anymore.
     pub(super) fn lost_box(&self) -> bool {
-        self.to_spot().is_none_or(|way| way.abs() > SLACK)
+        self.steps().is_none_or(|way| way.abs() > SLACK)
     }
 }
 

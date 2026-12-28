@@ -27,6 +27,7 @@ pub use escape::{
 };
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
+pub(crate) use nap::CLEAR;
 pub use nap::{Boxed, SEAT};
 pub use rub::Snowman;
 pub use shove::strain;
@@ -980,7 +981,7 @@ impl CatSchedule {
             Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
             Vault => self.clock.reset(self.flight_ms()),
             Hop => self.leap_into_box(),
-            HopOut => self.leap_out_of_box(),
+            HopOut => self.aim_out_of_box(),
             _ => {}
         }
     }
@@ -1163,7 +1164,7 @@ impl CatSchedule {
             (Petted, Stage::Exit) => {
                 // The cat looks after a guest who leaves.
                 let settles = self.arrival.is_none() && self.guest.is_none() && self.ball.is_none();
-                let loaf = settles && self.choose(Loaf);
+                let loaf = settles && !self.has_box() && self.choose(Loaf);
                 self.enter(if loaf { Loaf } else { Sit });
             }
             (Sit, _) if self.rub.look => self.enter(SitFront),
@@ -1465,6 +1466,7 @@ impl CatSchedule {
         }
         let (span, dock) = input.surface.span(x, self.timing.edge_margin);
         self.span = span;
+        self.aim_out_of_box();
         // A complete pickup and drop can change supports between two samples.
         let fell = self.dock
             && !dock
@@ -1548,8 +1550,7 @@ impl CatSchedule {
     }
 
     fn respond(&mut self) {
-        if self.nap.trip.is_some()
-            && self.state != Hop
+        if (self.state == Peer || self.nap.trip.is_some() && self.state != Hop)
             && (self.passed()
                 || self.reduced
                 || self.ball.is_some()

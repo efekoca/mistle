@@ -165,6 +165,21 @@ fn close_to_the_box_she_lies_down_nowhere_else() {
     }
 }
 
+#[test]
+fn stroked_beside_the_box_she_sits_until_she_goes_there() {
+    for (near, next) in [(Some(BOX), Sit), (None, Loaf)] {
+        let mut cat = drowsy(3, BOX - 200., Facing::Right);
+        cat.timing.loaf_percent = 100;
+        cat.set_box(near, near.is_some());
+        cat.update(0, WORK, &[Event::Petted]);
+        let mut now = 0;
+        let seen = until(&mut cat, &mut now, 20, WORK, next);
+        assert_eq!(seen, [Petted, next]);
+        let sleeps = until(&mut cat, &mut now, 20, WORK, Sleep);
+        assert_eq!(cat.in_box(), near.is_some(), "{sleeps:?}");
+    }
+}
+
 /// A cat that has further to go to the box.
 fn far_off(seed: u64) -> CatSchedule {
     let [x, base] = [100., 1000.];
@@ -351,12 +366,56 @@ fn a_user_who_is_back_at_work_does_not_stop_her_on_the_way() {
 }
 
 #[test]
+fn a_box_that_is_put_away_stops_her_on_the_way() {
+    for input in [IDLE, WORK] {
+        let (mut cat, mut now) = sleepy(BOX - 500., Facing::Right);
+        until(&mut cat, &mut now, 20, IDLE, Walk);
+        let x = cat.x;
+        cat.set_box(None, false);
+        let seen = until(&mut cat, &mut now, 20, input, Sit);
+        assert_eq!(seen, [Walk, Stop, Stand, StandToSit, Sit]);
+        assert!(cat.x - x <= 2. * cat.timing.cycle_distance, "{}", cat.x - x);
+    }
+}
+
+#[test]
+fn a_visitor_the_plow_or_reduce_motion_stops_her_before_she_leaps() {
+    for (reduced, event) in [
+        (true, None),
+        (false, Some(Event::HesperStart)),
+        (false, Some(Event::PlowPassing(true))),
+    ] {
+        let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
+        until(&mut cat, &mut now, 20, IDLE, Peer);
+        let input = Input { reduced, ..IDLE };
+        now += 500;
+        let f = cat.update(now, input, event.as_slice());
+        assert_eq!(f.state, Stand);
+        let seen = until(&mut cat, &mut now, 20, input, Sit);
+        assert_eq!(seen[..2], [Stand, StandToSit]);
+        assert!(!cat.in_box() && !cat.nap.sleepy);
+    }
+}
+
+#[test]
 fn a_box_that_moves_before_her_eyes_startles_her() {
-    for x in [None, Some(BOX + 60.)] {
+    // Within her reach it can still be too close to the end of the ground to get out again.
+    let narrow = Input {
+        surface: Surface {
+            floor: [0., BOX + 120.],
+            ..IDLE.surface
+        },
+        ..IDLE
+    };
+    for (x, input) in [
+        (None, IDLE),
+        (Some(BOX + 60.), IDLE),
+        (Some(BOX + 14.), narrow),
+    ] {
         let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
         until(&mut cat, &mut now, 20, IDLE, Peer);
         cat.set_box(x, true);
-        let seen = until(&mut cat, &mut now, 20, IDLE, Sit);
+        let seen = until(&mut cat, &mut now, 20, input, Sit);
         assert_eq!(seen, [Peer, Startled, Sit]);
         assert!(!cat.in_box() && !cat.nap.sleepy);
     }

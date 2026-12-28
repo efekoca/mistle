@@ -1,6 +1,9 @@
 use super::placement::{Motion, free_x, saved_positions};
 use super::{BTreeMap, Desk, Desks, Hold, Window, shelf};
-use crate::{ObjectLayer, Rect, cat::REACH};
+use crate::{
+    ObjectLayer, Rect,
+    cat::{CLEAR, REACH},
+};
 
 const HALF: f64 = 46.0;
 const HEIGHT: f64 = 35.5;
@@ -8,6 +11,8 @@ const HEIGHT: f64 = 35.5;
 pub(crate) const LEAP: [f64; 2] = [112., 98.];
 /// With room to stop and turn there as well.
 const ROOM: [f64; 2] = [LEAP[0] + REACH + 18., LEAP[1] + REACH];
+/// The least on the right with which she gets out again.
+const LANDING: f64 = CLEAR + REACH;
 
 #[derive(Default)]
 pub(super) struct Placement {
@@ -146,8 +151,10 @@ impl Desk {
                 .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
         };
         let clear = |windows: &[Window]| {
-            let spots = [ROOM, LEAP, [HALF; 2]].map(|room| find(room, windows));
-            let mut spots = spots.into_iter().flatten().peekable();
+            // She can come down into it from the end of the Dock too.
+            let rooms = [ROOM, [LEAP[0], LANDING], [HALF, LANDING], [HALF; 2]];
+            let spots = rooms.into_iter().filter_map(|room| find(room, windows));
+            let mut spots = spots.peekable();
             let first = spots.peek().copied();
             spots.find(|&x| x >= self.width * 0.5).or(first)
         };

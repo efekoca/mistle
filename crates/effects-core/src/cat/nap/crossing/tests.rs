@@ -75,6 +75,34 @@ fn room_for_every_step_and_for_the_way_out() {
 }
 
 #[test]
+fn she_gets_to_the_box_in_its_first_place() {
+    for width in [1024., 1280., 1512., 1920.] {
+        for length in (320..width as usize).step_by(10) {
+            let length = length as f64;
+            let dock = Rect::new((width - length) / 2., DOCK.y, length, DOCK.height);
+            // A window can cover the whole Dock while the box is turned on.
+            let window = crate::Window {
+                id: 1,
+                frame: Rect::new(0., 0., width, dock.y + 1.),
+                seen: 0.,
+            };
+            // Beside a longer Dock the box is only where it can be seen.
+            let covered = [window];
+            let covered = &covered[..usize::from(dock.x >= 164.)];
+            for windows in [&[][..], covered] {
+                let mut desk = Desk::new(width, SCREEN[1], &[]);
+                desk.set_cozy_box(true);
+                desk.step_on_desktop(0.03, Some(dock), windows);
+                let base = desk.resting_cozy_box().unwrap();
+                let home = if dock.x < 256. { width / 2. } else { 128. };
+                let trip = Trip::plan([width, SCREEN[1]], Some(dock), home, base);
+                assert!(trip.is_some(), "{width} {length} {base:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_long_walk_on_one_ground() {
     let floor = Input {
         surface: Surface {

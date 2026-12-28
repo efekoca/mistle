@@ -420,7 +420,7 @@ fn a_small_change_in_tile_size_still_leaves_a_way_across() {
 fn an_app_that_opens_on_the_way_does_not_stop_her() {
     // The Dock grows or shrinks by a tile at both ends.
     for by in [28., -28.] {
-        let dock = Rect::new(DOCK.x - by, DOCK.y, DOCK.width + 2. * by, DOCK.height);
+        let dock = grown(by);
         for (down, state, ms) in [
             (false, Walk, 0),
             (false, Peer, 1200),
@@ -457,6 +457,75 @@ fn an_app_that_opens_on_the_way_does_not_stop_her() {
             }
             assert!(s.in_box(), "{by} {down} {state:?} {seen:?} {:?}", s.at());
         }
+    }
+}
+
+/// The Dock with room for one more app at each end.
+fn grown(by: f64) -> Rect {
+    Rect::new(DOCK.x - by, DOCK.y, DOCK.width + 2. * by, DOCK.height)
+}
+
+#[test]
+fn a_dock_that_grows_on_her_last_steps_sends_her_round_over_it() {
+    for gap in [130., 140., 150., 178.] {
+        let mut s = scene(30, 1450., 1177. + gap, DOCK);
+        s.until(Walk);
+        s.g.snow.set_dock(Some(grown(28.)));
+        let mut seen = vec![];
+        for _ in 0..60 * 30 {
+            let state = s.step();
+            if seen.last() != Some(&state) {
+                seen.push(state);
+            }
+            if s.in_box() {
+                break;
+            }
+        }
+        let starts = seen.iter().filter(|&&state| state == Start).count();
+        assert!(s.in_box() && starts <= 3, "{gap} {seen:?} {:?}", s.at());
+    }
+}
+
+#[test]
+fn with_the_dock_right_behind_her_she_still_goes_to_the_box() {
+    let mut s = scene(30, 1230., 1370., DOCK);
+    s.g.snow.set_dock(Some(grown(28.)));
+    let mut seen = vec![];
+    while seen.last() != Some(&Settle) {
+        let state = s.step();
+        if seen.last() != Some(&state) {
+            seen.push(state);
+        }
+        assert!(!matches!(state, Loaf | Turn), "{seen:?} {:?}", s.at());
+    }
+}
+
+#[test]
+fn a_dock_that_grows_before_she_leaps_out_leaves_her_beside_it() {
+    let _ = testing::require_cat_frames!();
+    for by in [0., 28., 42., 56.] {
+        let mut s = scene(30, 100., 215., DOCK);
+        s.idle = IDLE;
+        s.until(HopOut);
+        for _ in 0..20 {
+            assert_eq!(s.step(), HopOut);
+        }
+        let dock = grown(by);
+        s.g.snow.set_dock(Some(dock));
+        let mut last = s.at();
+        let leaves = dock.x - 215. - 40. >= 70.;
+        for _ in 0..120 {
+            let state = s.step();
+            assert!(distance(last, s.at()) < 12., "{by} {state:?}");
+            clears_edge(&s, dock);
+            last = s.at();
+            if matches!(state, Stretch | Sit) {
+                break;
+            }
+        }
+        assert_eq!(s.g.cat.schedule.in_box(), !leaves, "{by} {last:?}");
+        let ground = if leaves { SCREEN[1] } else { s.seat()[1] };
+        assert!((last[1] - ground).abs() < 1e-3, "{by} {last:?}");
     }
 }
 

@@ -38,6 +38,10 @@ pub(in crate::cat) struct Trip {
     last: Option<Bound>,
 }
 
+fn no_dock([_, floor]: [f64; 2]) -> Rect {
+    Rect::new(0., floor, 0., 0.)
+}
+
 fn surface(width: f64, dock: Rect) -> Surface {
     Surface {
         floor: [0., width],
@@ -63,7 +67,7 @@ impl Trip {
         [box_x, y]: [f64; 2],
     ) -> Option<Self> {
         let [width, floor] = screen;
-        let dock = dock.unwrap_or(Rect::new(0., floor, 0., 0.));
+        let dock = dock.unwrap_or(no_dock(screen));
         let height = floor - dock.y;
         let [a, b] = [dock.x, dock.x + dock.width];
         let surface = surface(width, dock);
@@ -154,16 +158,31 @@ impl Trip {
         (travel <= FAR).then_some(trip)
     }
 
-    fn crosses(&self, screen: [f64; 2], dock: Option<Rect>) -> bool {
-        let same = |d: Rect| {
-            [d.x, d.width] == [self.dock.x, self.dock.width]
-                && !support_moved(true, d.y - self.dock.y)
-        };
-        screen == self.screen && dock.is_some_and(same)
+    /// The Dock and the screen are still as she knew them.
+    fn holds(&self, screen: [f64; 2], dock: Option<Rect>) -> bool {
+        let dock = dock.unwrap_or(no_dock(screen));
+        screen == self.screen
+            && [dock.x, dock.width] == [self.dock.x, self.dock.width]
+            && !support_moved(true, dock.y - self.dock.y)
     }
 
     pub(in crate::cat) fn spot(self) -> f64 {
         self.next.map_or(self.beside, |bound| bound.off)
+    }
+
+    /// Whether a cat at `x` is there, and whether she faces right on her way or for the leap.
+    pub(super) fn start(&self, x: f64) -> (bool, bool) {
+        let dx = self.spot() - x;
+        let there = match self.next {
+            Some(_) => dx.abs() <= walk::SLACK,
+            None => (self.box_x - LEAP[0] - x).abs() <= SLACK,
+        };
+        let right = if there {
+            self.next.is_none_or(|bound| bound.on > bound.off)
+        } else {
+            dx > 0.
+        };
+        (there, right)
     }
 
     fn height(&self) -> f64 {
@@ -229,7 +248,7 @@ impl CatSchedule {
         if let Some(was) = self.nap.trip {
             if self.state == Hop {
                 // Into the box she goes in any case, once her paws have left the Dock.
-                if IN.flown(self.local_ms()) == 0. && !was.crosses(screen, dock) {
+                if IN.flown(self.local_ms()) == 0. && !was.holds(screen, dock) {
                     self.nap.inside = false;
                     self.nap.sleepy = false;
                     self.enter(Stand);
@@ -238,7 +257,7 @@ impl CatSchedule {
             }
             let flying = self.vault_airborne();
             // An app that opens on the way moves the ends of the Dock.
-            let trip = if flying || was.next.is_none() || was.crosses(screen, dock) {
+            let trip = if flying || was.holds(screen, dock) {
                 Some(was)
             } else {
                 plan()
@@ -254,7 +273,7 @@ impl CatSchedule {
         } else if free
             && !self.nap.sleepy
             && !self.nap.inside
-            && matches!(self.state, Sit | Loaf | LieDown | Sleep)
+            && matches!(self.state, Sit | Petted | Loaf | LieDown | Sleep)
         {
             self.nap.offer = plan();
         }
@@ -263,7 +282,7 @@ impl CatSchedule {
     /// The support changes under a leap. The ordinary fall takes over where she is drawn then.
     pub fn lost_crossing(&self, screen: [f64; 2], dock: Option<Rect>) -> bool {
         let trip = self.nap.trip.filter(|_| self.vault_airborne());
-        trip.is_some_and(|trip| !trip.crosses(screen, dock))
+        trip.is_some_and(|trip| !trip.holds(screen, dock))
     }
 
     pub fn vault_airborne(&self) -> bool {
@@ -292,16 +311,7 @@ impl CatSchedule {
     }
 
     pub(in crate::cat) fn approach_edge(&mut self, trip: Trip) {
-        let dx = trip.spot() - self.x;
-        let there = match trip.next {
-            Some(_) => dx.abs() <= walk::SLACK,
-            None => (trip.box_x - LEAP[0] - self.x).abs() <= SLACK,
-        };
-        let right = if there {
-            trip.next.is_none_or(|b| b.on > b.off)
-        } else {
-            dx > 0.
-        };
+        let (there, right) = trip.start(self.x);
         if trip.next.is_none() && self.way_out().is_none() {
             self.enter(StandToSit);
         } else if right != (self.facing == Facing::Right) {
@@ -311,7 +321,7 @@ impl CatSchedule {
         } else if there {
             self.enter(Peer);
         } else {
-            self.start_walk(dx.abs());
+            self.start_walk((trip.spot() - self.x).abs());
         }
     }
 
