@@ -4,15 +4,15 @@ import UniformTypeIdentifiers
 
 // The Objects tab is recreated when switching tabs. Keep an active export cancellable on return.
 @MainActor @Observable
-final class PostcardJob {
-    static let shared = PostcardJob()
+public final class PostcardJob {
+    public static let shared = PostcardJob()
 
     enum Format { case picture, clip }
     var format = Format.picture
     var aspect = PostcardAspect.landscape
     var progress: Double?
     var message: String?
-    private var task: Task<Void, Never>?
+    public private(set) var task: Task<Void, Never>?
 
     func animatesPreview(reduceMotion: Bool, visible: Bool) -> Bool {
         format == .clip && !reduceMotion && visible && progress == nil
