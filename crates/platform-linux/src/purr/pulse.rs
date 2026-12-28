@@ -336,7 +336,9 @@ impl Speaker {
         let buffer = Attributes {
             most: NONE,
             target: AHEAD,
-            before_start: 0,
+            // Until the buffer is full. A stream that runs without waiting leaves out as much of
+            // the recording as time has passed, and its rise with it.
+            before_start: NONE,
             least_request: AHEAD / 4,
             fragment: NONE,
         };

@@ -156,7 +156,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers spirv-tools qt6-webengine-dev pulseaudio pulseaudio-utils
           pulseaudio -n --daemonize --exit-idle-time=-1 -L module-native-protocol-unix \
-            -L "module-null-sink sink_name=out" -L "module-null-source source_name=mic"
+            -L "module-null-sink sink_name=out norewinds=1" -L "module-null-source source_name=mic"
       - name: Lint
         run: cargo clippy --locked -p platform-linux -p home-linux -p agent --all-targets -- -D warnings
       - name: Test
