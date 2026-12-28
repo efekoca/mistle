@@ -446,7 +446,7 @@ for (const d of desktops()) {{
         id: d.id,
         plugin: String(d.wallpaperPlugin),
         image: String(d.readConfig("Image", "")),
-        fill: String(d.readConfig("FillMode", "")),
+        fill: String(d.readConfig("FillMode", "{FILL}")),
         at: g && [g.x, g.y, g.width, g.height],
     }});
 }}
