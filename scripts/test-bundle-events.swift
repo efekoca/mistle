@@ -33,7 +33,6 @@ struct BundleEvents {
         }
         let folder = URL(fileURLWithPath: args[1], isDirectory: true)
         let settings = folder.appendingPathComponent("settings.json")
-        let before = try Data(contentsOf: settings)
         let socket = folder.appendingPathComponent("agent.sock").path
         let first = Agent(path: socket), second = Agent(path: socket)
         let clients = [first, second]
@@ -53,6 +52,8 @@ struct BundleEvents {
                   s.catCoat == (hasCat ? (restart ? .black : .ginger) : nil)
             else { throw Failure("Wrong 3D availability, default or restored coat") }
         }
+        // At its start Mistle can add the displays it finds.
+        let before = try Data(contentsOf: settings)
         for command in [Command.inviteHesper, .runSnowplow] {
             first.send(command)
             try await waitFor("Missing pause feedback") { first.problem?.contains("resume") == true }
