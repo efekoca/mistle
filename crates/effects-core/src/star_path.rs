@@ -102,17 +102,22 @@ impl Stage {
             return Some(new);
         }
         let [elapsed, duration] = self.flight?;
-        let dock = shelf(dock, screen[1].into())?;
-        let end = (dock.x + dock.width).min(screen[0].into());
+        // The floor beside the Dock stays where it is.
+        if self.original_ground < screen[1] {
+            let dock = shelf(dock, screen[1].into())?;
+            self.clip = [dock.x.max(0.) as f32, (dock.x + dock.width) as f32];
+            self.clip[1] = self.clip[1].min(screen[0]);
+            self.ground = dock.y as f32;
+        }
+        let [left, right] = self.clip.map(f64::from);
+        let ground = f64::from(self.ground);
         if elapsed < duration
-            || support_moved(true, dock.y - f64::from(self.original_ground))
-            || !fits(end - dock.x.max(0.), dock.y)
+            || support_moved(true, ground - f64::from(self.original_ground))
+            || !fits(right - left, ground)
         {
             return None;
         }
         let age = elapsed + dt - duration;
-        self.clip = [dock.x.max(0.) as f32, end as f32];
-        self.ground = dock.y as f32;
         self.flight = Some([elapsed + dt, duration]);
         self.firs[0] = ramp(HOLD + GROW - f64::from(age), GROW);
         (self.firs[0] > 0.).then_some(self)
@@ -227,7 +232,7 @@ mod tests {
         for n in 1..=66 {
             idle = idle.and_then(|s| s.follow(None, dt, DOCK, screen));
             let pass = plow.step(f64::from(dt), SIZE, DOCK, false, false).unwrap();
-            assert_eq!(pass.sweep.is_some(), n > 43);
+            assert_eq!(pass.pose.opacity > 0., n > 43);
             next = next.follow(pass.stage, dt, DOCK, screen).unwrap();
             assert_eq!(next.firs[0], 1., "second growth at frame {n}");
         }
@@ -305,7 +310,7 @@ mod tests {
             plow.start(SIZE, dock);
             visit.start(SIZE, dock, &[]);
             let pass = plow.step(1. / 30., SIZE, dock, false, reduced).unwrap();
-            assert!(pass.sweep.is_some() && pass.pose.opacity < 0.1 && pass.stage.is_none());
+            assert!((0.001..0.1).contains(&pass.pose.opacity) && pass.stage.is_none());
             let actor = visit.step(1. / 30., SIZE, dock, reduced).unwrap();
             assert!(actor.opacity() < 0.1 && visit.stage().is_none());
         }

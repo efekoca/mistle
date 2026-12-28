@@ -3,10 +3,9 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 const LIMIT: usize = 5;
 
@@ -239,22 +238,17 @@ fn reports(directory: &Path) -> io::Result<Vec<u64>> {
     Ok(dates)
 }
 
-fn read_date(path: &Path) -> io::Result<Option<u64>> {
-    match fs::read_to_string(path) {
-        Ok(date) => Ok(date.trim().parse().ok()),
+/// A damaged marker still reads, as text that is no date.
+fn read_marker(path: &Path) -> io::Result<Option<String>> {
+    match fs::read(path) {
+        Ok(text) => Ok(Some(String::from_utf8_lossy(&text).into_owned())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
 fn write_report(directory: &Path, ms: u64, text: &str) -> io::Result<()> {
-    let path = report_path(directory, ms);
-    let temp = path.with_extension("partial");
-    let mut file = File::create_new(&temp)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)
+    crate::persistence::replace(&report_path(directory, ms), text.as_bytes())
 }
 
 impl Reports {
@@ -273,12 +267,7 @@ impl Reports {
         let latest = dates.last().copied();
         // Keep run ids distinct even if the wall clock moves backwards.
         let mut started_ms = millis(now).max(latest.unwrap_or_default().saturating_add(1));
-        let last = match fs::read_to_string(&marker) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        if let Some(last) = last
+        if let Some(last) = read_marker(&marker)?
             && let (previous, build) = last.split_once(' ').unwrap_or((&last, &system.build))
             // Windows can end the running app without warning to update it. That is not a crash.
             && build == system.build
@@ -296,7 +285,8 @@ impl Reports {
         for ms in dates.drain(..excess) {
             fs::remove_file(report_path(&directory, ms))?;
         }
-        let reviewed = read_date(&directory.join("reviewed"))?;
+        let reviewed = read_marker(&directory.join("reviewed"))?
+            .and_then(|date| date.trim().parse::<u64>().ok());
         let unreviewed = dates.last().copied().filter(|date| Some(*date) != reviewed);
         fs::write(marker, format!("{started_ms} {}", system.build))?;
         Ok(Some(Self {
@@ -452,6 +442,21 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), report);
         assert_eq!(reports(&dir).unwrap(), [200]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_files_of_an_earlier_run_do_not_stop_the_reports() {
+        for name in ["running", "reviewed", "mistle-501.partial"] {
+            let dir = directory("damaged");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(report_path(&dir, 500), "old").unwrap();
+            fs::write(dir.join("running"), "501 42").unwrap();
+            fs::write(dir.join(name), [0xff]).unwrap();
+            // The clock is behind the last report.
+            assert_eq!(start(&dir, 150).unreviewed(), Some(501), "{name}");
+            assert_eq!(reports(&dir).unwrap(), [500, 501]);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

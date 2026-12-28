@@ -12,6 +12,61 @@ Mistle runs on Linux, in the Wayland session of KDE Plasma 6.3 or later.
 - Postcards and clips are saved from the settings window, as on the Mac.
 - There is an AppImage that updates itself, and a .deb for Debian 13 and Kubuntu 26.04. Both come for x86_64 and ARM64.
 
+## 1.1.4
+
+Kiri sleeps in the Cozy Box, and Mistle comes to Windows.
+
+- When the Cozy Box is close by, Kiri naps nowhere else. Before, the cat often lay down right beside it.
+- A snowball next to the box doesn't keep Kiri out of it anymore.
+- When the Dock grows while Kiri is on the way to the box, the cat finds a new way. Before, Kiri could get stuck at the end of the Dock.
+- When you turn the Cozy Box on for the first time while windows are open, it still stands where Kiri has room to get in and out.
+- The recording behind Kiri's Purr no longer has a faint hiss.
+- On the Mac, you can close the settings window while a clip is being saved. Before, the clip was lost.
+- This is the first version for Windows. It runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac. You will find it in the Microsoft Store once it has passed the review there.
+
+There was no version 1.1.3.
+
+## 1.1.2
+
+Kiri finds the way to the Cozy Box.
+
+- Kiri goes to a Cozy Box beside the Dock. The cat leaps onto the Dock, walks along it and leaps down on the other side. When the box stands close to the end of the Dock, Kiri leaps straight into it. Before, the cat only went to a box on the same ground.
+- A box far away on the same ground is worth the walk too.
+- Snowballs and snowmen on the way to the box don't stop Kiri anymore.
+- When you turn the Cozy Box on for the first time, it stands where Kiri has room to get in and out.
+
+## 1.1.1
+
+Small fixes for Kiri and Hesper.
+
+- Hesper comes to Kiri on the ground beside the Dock. When the Dock leaves enough room at the side of the screen, Kiri lives there, and Hesper used to walk past on top of the Dock without stopping.
+- Hesper pets Kiri in front of a window too, and stops at a snowman there. With objects in front of windows, any window that reached down to the Dock used to send Hesper straight past.
+- Kiri also naps in the Cozy Box while you work. Before, the cat went in by itself only when you had left the mouse and the keyboard alone for a while.
+- When an app quits and the Dock gets shorter, Kiri no longer gets stuck at its end.
+- When a full Dock makes its icons smaller for one more app, Kiri still goes to the Cozy Box and to snowmen. Before, both stayed out of reach until the cat landed on the Dock again.
+
+## 1.1.0
+
+Kiri gets a box to nap in and can purr, Hesper stops to pet the cat, and Hide Everything Else has a small bar.
+
+- **Cozy Box.** Turn it on with the cat under Objects, and a gift box with a soft blanket stands on your desktop. Drag it where you like. Kiri climbs in for a nap now and then, and you can put the cat in yourself. When the snowplow comes, Kiri leaps out and runs.
+- **Kiri's Purr.** Turn it on and Kiri purrs when you or Hesper pet the cat, and quietly while falling asleep. It is a recording of a real cat. The purr is off until you turn it on, and it goes quiet when an app uses the microphone.
+- When Hesper comes by and Kiri is on the way, Hesper puts the lantern down and pets the cat. A sleeping cat wakes up for the visit, but a nap in the box goes on.
+- On a walk, Kiri stops at a snowman now and then and rubs a cheek on it. When a snowman breaks close by, the cat hops back and looks.
+- On the Mac, a small bar in **Hide Everything Else** makes a snowball, runs the snowplow or invites Hesper. It shows at the start and when you click the wallpaper.
+- Clicks on Kiri's back, tail and paws now reach the cat. Before, they went to the desktop, and macOS moved your windows away.
+- Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
+- Kiri also gets away when the Dock is almost as wide as the screen and there is no tree or window to climb. The cat leaps from the end of the Dock at the side of the screen.
+- Kiri stays in sight when you put the cat down beside Hesper, and finishes a leap at a snowball when Hesper or the snowplow comes along.
+- Kiri's back is smoother, sitting and lying down.
+- Snowballs come to rest at the very end of the Dock and in narrow gaps beside it, and a flick after a short stop keeps its speed.
+- On the Mac, turning Winter Wallpaper off brings your own picture back the way it was placed, for example centered or fitted to the screen. Before, it always filled the screen. With several desktops, each gets its own picture back.
+- Undo after the snowplow brings back only what its last run broke, also with more than one display and while effects are paused.
+- When many very wide windows drop their snow at once, all of it falls. Before, part of it went missing.
+- When the Mac runs short of memory for a moment, snow and Kiri come back by themselves. Before, they could stay away until you opened Mistle again.
+- On the Mac, pressing Esc while you decorate the tree asks before your changes are lost. Before, they were gone at once.
+- Many small fixes from a review of the whole app.
+
 ## 1.0.2
 
 Small fixes, most of them around the Dock.

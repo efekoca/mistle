@@ -101,6 +101,17 @@ impl TargetPath {
         {
             return;
         }
+        // A failed target-name query also omits which member of a clone is the panel.
+        if self.monitor_device_path.is_empty()
+            && self.edid_ids.is_none()
+            && self.friendly_name.is_empty()
+            && !self.internal
+            && !self.name_from_edid
+        {
+            self.internal = old.internal;
+            self.name_from_edid = old.name_from_edid;
+            self.friendly_name.clone_from(&old.friendly_name);
+        }
         self.edid.clone_from(&old.edid);
         self.edid_ids = self.edid_ids.or(old.edid_ids);
         if self.monitor_device_path.is_empty() {
@@ -255,6 +266,11 @@ pub fn resolve_monitor_keys(
     let now: Vec<Display> = monitors.iter().map(|m| m.display).collect();
     let mut display_keys = previous_keys.clone();
     let keys = display_keys.resolve(before, &now);
+    for (display, key) in now.iter().zip(&keys) {
+        if display.serial == 0 {
+            display_keys.note_place(key, display.id);
+        }
+    }
     let changed = display_keys != *previous_keys;
     let monitors = monitors
         .iter()
@@ -590,7 +606,10 @@ mod tests {
         let r2 = resolve(Some(&r1), &[mon(2, 0, 2560, 1440, r"\\.\DISPLAY1", &p2)]);
         assert_eq!(r1.keys(), ["10ac-d0e4-0"]);
         assert_eq!(r2.keys(), ["10ac-d0e4-0"]);
-        assert!(r2.display_keys.is_empty());
+        // What follows it is only the note of where it was last.
+        let place = |r: &ResolvedMonitors| r.display_keys.place("10ac-d0e4-0");
+        assert_eq!(place(&r2), Some(r2.monitors[0].monitor.display.id));
+        assert_ne!(place(&r1), place(&r2));
     }
 
     #[test]
@@ -664,6 +683,22 @@ mod tests {
         // Internal panel beats external projector despite higher target_id.
         assert_eq!(m_a.display, solo.display);
         assert_eq!(m_b.display, solo.display);
+
+        // A failed target-name query leaves only the source, adapter and target ID.
+        let mut active = order_a.to_vec();
+        let mut next = active.clone();
+        next[0] = TargetPath {
+            adapter: active[0].adapter,
+            target_id: active[0].target_id,
+            gdi_device_name: active[0].gdi_device_name.clone(),
+            ..Default::default()
+        };
+        update_targets(&mut active, Some(next));
+        assert_eq!(
+            mon(1, 0, 1920, 1080, r"\\.\DISPLAY1", &active).display,
+            solo.display
+        );
+
         let r_solo = resolve(None, &[solo]);
         let r_a = resolve(Some(&r_solo), &[m_a, m_side]);
         let r_b = resolve(Some(&r_solo), &[m_b, m_side]);

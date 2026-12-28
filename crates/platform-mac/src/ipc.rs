@@ -91,7 +91,16 @@ pub(crate) fn listen(
     thread::Builder::new().name("ipc".into()).spawn(move || {
         let _lock = lock;
         let next = AtomicU64::new(1);
-        for stream in listener.incoming().flatten() {
+        for stream in listener.incoming() {
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    // At the file descriptor limit the next accept would fail immediately too.
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            };
             let id = next.fetch_add(1, Relaxed);
             if let Err(e) = attach(&s, id, stream, WRITE_TIMEOUT, on.clone()) {
                 eprintln!("ipc client {id}: {e}");

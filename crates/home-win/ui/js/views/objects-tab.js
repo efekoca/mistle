@@ -51,6 +51,7 @@ import {
   warningTriangleSvg,
 } from "../dom.js";
 import {
+  POSTCARD_DURATION,
   PostcardRenderer,
   buildPostcardSpec,
   loadPostcardScene,
@@ -62,10 +63,8 @@ import {
 } from "../postcard-render.js";
 import { openTreeEditorModal, renderTreeThumbnail } from "../tree-render.js";
 
-function looksLikeRecipeCodeFormat(raw) {
-  let cleaned = String(raw || "")
-    .replace(/[\s-]+/g, "")
-    .toUpperCase();
+function looksLikeRecipeCodeFormat(code) {
+  let cleaned = code.toUpperCase();
   if (cleaned.length === 20 && cleaned.startsWith("MIST")) {
     cleaned = cleaned.slice(4);
   }
@@ -110,6 +109,7 @@ export class PostcardController {
     this.progressFillEl = null;
     this.progressLabelEl = null;
 
+    this.clockLight = null; // the Auto light last drawn from the clock
     this.loadedKey = null;
     this.loadedScene = null;
     this.previewRenderer = null;
@@ -130,6 +130,10 @@ export class PostcardController {
     return this.exportMode !== null;
   }
 
+  get lightIsStale() {
+    return this.clockLight !== null && this.clockLight !== postcardLightAt();
+  }
+
   setFormat(next) {
     if (this.busy || next === this.format) return;
     this.format = next;
@@ -147,6 +151,7 @@ export class PostcardController {
     this.lastSavedKind = null;
     this.previewRenderer = null;
     this.previewRendererKey = null;
+    this.stopAnimation();
     this.onChange();
   }
 
@@ -212,12 +217,13 @@ export class PostcardController {
     treeGifts = null,
   }) {
     let light;
+    this.clockLight = null;
     if (this.lighting === "day" || this.lighting === "night") {
       light = this.lighting;
     } else if (wallpaperTimeMode === "day" || wallpaperTimeMode === "night") {
       light = wallpaperTimeMode;
     } else {
-      light = postcardLightAt();
+      light = this.clockLight = postcardLightAt();
     }
 
     const spec = buildPostcardSpec(state, light, treeGifts);
@@ -276,9 +282,11 @@ export class PostcardController {
 
   ensurePreviewRenderer() {
     if (!this.loadedScene) return;
-    const rKey = `${this.loadedKey}:${this.aspect}`;
+    // The snow of a saved picture doesn't depend on the length chosen for a clip.
+    const duration = this.format === "clip" ? this.duration : POSTCARD_DURATION;
+    const rKey = `${this.loadedKey}:${this.aspect}:${duration}`;
     if (this.previewRendererKey !== rKey || !this.previewRenderer) {
-      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true);
+      this.previewRenderer = new PostcardRenderer(this.loadedScene, this.aspect, true, duration);
       this.previewRendererKey = rKey;
     }
   }
@@ -321,8 +329,10 @@ export class PostcardController {
     }
   }
 
+  // Each export keeps the scene it was started with, as a repaint may load another one meanwhile.
   async copyImage() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -334,7 +344,7 @@ export class PostcardController {
 
     await nextMacrotask();
     try {
-      const pngBase64 = renderPostcardPngBase64(this.loadedScene, this.aspect);
+      const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
       const res = await requestCopyPng(pngBase64);
       if (res.ok) {
         this.message = "Picture copied.";
@@ -357,7 +367,8 @@ export class PostcardController {
   }
 
   async saveImage() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -369,7 +380,7 @@ export class PostcardController {
 
     await nextMacrotask();
     try {
-      const pngBase64 = renderPostcardPngBase64(this.loadedScene, this.aspect);
+      const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
       const res = await requestSavePng("Postcard.png", pngBase64);
       if (res.ok) {
         this.lastSavedKind = "picture";
@@ -396,7 +407,8 @@ export class PostcardController {
   }
 
   async saveVideo() {
-    if (this.busy || !this.loadedScene) return;
+    const scene = this.loadedScene;
+    if (this.busy || !scene) return;
     this.message = null;
     this.messageIsError = false;
     this.lastSavedKind = null;
@@ -407,16 +419,8 @@ export class PostcardController {
     this.onChange();
 
     await nextMacrotask();
-    if (!this.loadedScene || this.exportMode !== "clip") {
-      this.exportMode = null;
-      this.exportStage = null;
-      this.exportProgress = null;
-      this.onChange();
-      return;
-    }
-
     try {
-      this.activeMp4 = startPostcardMp4Export(this.loadedScene, this.aspect, {
+      this.activeMp4 = startPostcardMp4Export(scene, this.aspect, {
         duration: this.duration,
         fps: this.fps,
         onProgress: (fraction) => {
@@ -568,13 +572,21 @@ export function renderObjectsTab({
   }
 
   // 2. Memory
-  if (state.memory) {
-    objectCards.push(renderMemoryCard({ state, uiState, send, requestRender }));
-  } else {
-    if (uiState.memoryTrying) {
+  const memory = state.memory;
+  const memoryKey = memory ? JSON.stringify({ density: memory.density, wind: memory.wind }) : null;
+  const activePreview = Boolean(state.previewing) && !state.recipe_trial;
+  if (uiState.memoryTrying) {
+    if (uiState.lastMemoryKey !== memoryKey) {
+      uiState.memoryTrying = false;
+      if (activePreview) send({ type: "end_preview" });
+    } else if (uiState.lastMemoryPreviewing && !activePreview) {
       uiState.memoryTrying = false;
     }
-    uiState.lastMemoryPreviewing = Boolean(state.previewing) && !state.recipe_trial;
+  }
+  uiState.lastMemoryKey = memoryKey;
+  uiState.lastMemoryPreviewing = activePreview;
+  if (memory) {
+    objectCards.push(renderMemoryCard({ state, uiState, send, requestRender }));
   }
 
   // 3. Christmas Tree (with Gift Boxes summary, inline toggle & Gifts editor entry)
@@ -811,7 +823,10 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
                 destructive: true,
                 onClick: () => {
                   const cmd = { type: "remove_snowballs" };
-                  if (removal.screen) cmd.screen = removal.screen.key;
+                  if (removal.screen) {
+                    cmd.screen = removal.screen.key;
+                    cmd.confirmed = removal.screen.snowballs;
+                  }
                   send(cmd);
                 },
               });
@@ -820,7 +835,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
               buttons.push({
                 label: "Remove from All Displays",
                 destructive: true,
-                onClick: () => send({ type: "remove_snowballs", all: true }),
+                onClick: () => send({ type: "remove_snowballs", all: true, confirmed: state.snowballs }),
               });
             }
             openConfirmDialog({
@@ -879,20 +894,6 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
 
 function renderMemoryCard({ state, uiState, send, requestRender }) {
   const memory = state.memory;
-  const memoryKey = JSON.stringify({ density: memory.density, wind: memory.wind });
-  if (uiState.lastMemoryKey !== memoryKey) {
-    uiState.lastMemoryKey = memoryKey;
-    if (uiState.memoryTrying) {
-      uiState.memoryTrying = false;
-      send({ type: "end_preview" });
-    }
-  }
-  const activePreview = Boolean(state.previewing) && !state.recipe_trial;
-  if (uiState.lastMemoryPreviewing === true && !activePreview && uiState.memoryTrying) {
-    uiState.memoryTrying = false;
-  }
-  uiState.lastMemoryPreviewing = activePreview;
-
   const canvas = h("canvas", {
     className: "memory-canvas",
     role: "img",
@@ -1294,20 +1295,7 @@ function renderTreeCard({
             focusId: "tree-reset-pos",
             title:
               "Reset the tree’s position on every display. Size and decorations stay the same.",
-            onClick: () => {
-              send({ type: "reset_tree_positions" });
-              if (uiState.treePositionResetTimer != null) {
-                clearTimeout(uiState.treePositionResetTimer);
-              }
-              uiState.treePositionReset = true;
-              announceStatus("Position reset.");
-              requestRender();
-              uiState.treePositionResetTimer = setTimeout(() => {
-                uiState.treePositionResetTimer = null;
-                uiState.treePositionReset = false;
-                requestRender();
-              }, 2500);
-            },
+            onClick: () => send({ type: "reset_tree_positions" }),
           })
         : null
     )
@@ -1350,6 +1338,8 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     "div",
     {
       className: "postcard-stage",
+      tabIndex: -1,
+      dataset: { focusId: "postcard-stage" },
       role: "img",
       "aria-label": `Postcard preview, ${sceneTitle}`,
     },
@@ -1681,7 +1671,8 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
   const tryInput = () => {
     const trimmed = String(uiState.recipeInput || "").trim();
     if (!trimmed) return;
-    if (!looksLikeRecipeCodeFormat(trimmed)) {
+    const code = trimmed.replace(/[\s-]+/g, "");
+    if (!looksLikeRecipeCodeFormat(code)) {
       uiState.recipeFeedback = {
         text: "That isn’t a Mistle recipe code. Check it and try again.",
         isError: true,
@@ -1693,7 +1684,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     uiState.recipeFeedback = null;
     renderRecipeFeedback();
     uiState.pendingRecipeTryUntil = Date.now() + 5000;
-    send({ type: "preview_recipe", code: trimmed });
+    send({ type: "preview_recipe", code });
   };
 
   const tryBtn = createButton("Try", {
@@ -1721,7 +1712,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
       }
     },
     onKeyDown: (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         tryInput();
       }
@@ -1823,11 +1814,11 @@ function renderCatName(cat, uiState, send) {
     dataset: { focusId: "cat-name" },
     placeholder: cat.placeholder,
     disabled: !cat.enabled,
-    value: uiState.catNameDraft ?? (cat.name === cat.placeholder ? "" : cat.name),
+    value: uiState.catNameDraft?.text ?? (cat.name === cat.placeholder ? "" : cat.name),
     "aria-label": "Cat Name",
     "aria-describedby": "cat-name-count cat-name-error",
     onInput() {
-      uiState.catNameDraft = input.value;
+      uiState.catNameDraft = { text: input.value, sent: false };
       validate();
     },
     onKeyDown(event) {
@@ -1851,7 +1842,8 @@ function renderCatName(cat, uiState, send) {
     counter.textContent = count ? `${count}/${cat.limit}` : "";
     const message = /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.value)
       ? "Use a single line without control characters."
-      : count > cat.limit ? `Use up to ${cat.limit} characters.` : "";
+      : count > cat.limit || new TextEncoder().encode(value).length > 4096
+        ? `Use up to ${cat.limit} characters.` : "";
     error.hidden = !message;
     error.textContent = message;
     input.setAttribute("aria-invalid", String(Boolean(message)));
@@ -1859,13 +1851,14 @@ function renderCatName(cat, uiState, send) {
   }
 
   function commit() {
-    if (uiState.catNameDraft == null) return;
+    if (uiState.catNameDraft == null || uiState.catNameDraft.sent) return;
     const name = validate();
     if (name == null) return;
-    uiState.catNameDraft = null;
     input.value = name === cat.placeholder ? "" : name;
     validate();
-    if ((name || cat.placeholder) !== cat.name) send({ type: "set_cat_name", name });
+    // Also the name that Home still shows: an earlier one can be on its way.
+    uiState.catNameDraft = { text: input.value, sent: true };
+    send({ type: "set_cat_name", name });
   }
 
   validate();
@@ -1923,6 +1916,49 @@ function renderCatCard({ cat, uiState, send }) {
       })
     ),
   ];
+
+  if (cat.cozyBox != null) {
+    const note = createNote(`A gift box with a soft blanket. ${cat.name ?? "The cat"} naps in it. Drag it to where you want it.`);
+    note.id = "cozy-box-note";
+    children.push(
+      h(
+        "div",
+        { className: "col top-rule", style: { gap: "4px" } },
+        createSwitch({
+          label: "Cozy Box",
+          checked: cat.cozyBox,
+          disabled: !cat.enabled,
+          ariaLabel: "Cozy Box",
+          ariaDescribedBy: note.id,
+          focusId: "cozy-box",
+          onChange: (on) => send({ type: "set_cozy_box", on }),
+        }),
+        note
+      )
+    );
+  }
+
+  if (cat.purr != null) {
+    const label = `${cat.name ?? "The Cat"}’s Purr`;
+    const note = createNote(`A quiet purr when ${cat.name ?? "the cat"} is petted or falls asleep. Mistle makes no other sound.`);
+    note.id = "cat-purr-note";
+    children.push(
+      h(
+        "div",
+        { className: "col top-rule", style: { gap: "4px" } },
+        createSwitch({
+          label,
+          checked: cat.purr,
+          disabled: !cat.enabled,
+          ariaLabel: label,
+          ariaDescribedBy: note.id,
+          focusId: "cat-purr",
+          onChange: (on) => send({ type: "set_cat_purr", on }),
+        }),
+        note
+      )
+    );
+  }
 
   return createCard("gap-8", ...children);
 }

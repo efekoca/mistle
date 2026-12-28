@@ -9,6 +9,7 @@ struct RecipeSection: View {
     let send: (Command) -> Void
     @Environment(\.homeTextScale) private var textScale
     @State private var pasted = ""
+    @State private var copyFailed = false
 
     private var pastedCode: String { pasted.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -34,8 +35,9 @@ struct RecipeSection: View {
                     Text(code).fontWeight(.medium).kerning(0.2).textSelection(.enabled)
                 } action: {
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(code, forType: .string)
+                        let pasteboard = NSPasteboard.general
+                        pasteboard.clearContents()
+                        copyFailed = !pasteboard.setString(code, forType: .string)
                     } label: {
                         HStack(spacing: 8) {
                             HomeIcon("copy", 16)
@@ -44,6 +46,7 @@ struct RecipeSection: View {
                     }
                     .accessibilityLabel("Copy your recipe code")
                 }
+                if copyFailed { Note("Couldn’t copy the recipe code.").padding(.bottom, 10) }
                 recipeRow("Try a Recipe") {
                     TextField("Try a Recipe", text: $pasted,
                               prompt: Text(verbatim: "MIST-XXXX-XXXX-XXXX-XXXX").foregroundColor(.soft))
@@ -84,9 +87,15 @@ struct RecipeSection: View {
         .frame(minHeight: 48)
     }
 
+    nonisolated static func previewCode(_ text: String) -> String {
+        // At most 20 symbols including MIST. Keep one extra so the agent rejects a longer code.
+        let symbols = text.unicodeScalars.lazy.filter { !$0.properties.isWhitespace && $0 != "-" }
+        return String(String.UnicodeScalarView(symbols.prefix(21)))
+    }
+
     private func tryPasted() {
         guard !pastedCode.isEmpty else { return }
-        send(.previewRecipe(pastedCode))
+        send(.previewRecipe(Self.previewCode(pastedCode)))
     }
 }
 

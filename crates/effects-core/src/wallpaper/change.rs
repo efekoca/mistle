@@ -8,7 +8,16 @@ pub struct Display {
     pub key: String,
     pub current: Option<String>,
     pub ours: bool,
+    /// The [`mark`] that our picture carries here.
+    pub mark: Option<u8>,
     pub target: Option<String>,
+}
+
+/// What a display shows at a moment.
+#[derive(Clone)]
+pub struct Shown {
+    pub url: String,
+    pub mark: Option<u8>,
 }
 
 struct Change {
@@ -16,7 +25,28 @@ struct Change {
     key: String,
     from: String,
     was_ours: bool,
+    mark: Option<u8>,
     to: String,
+    original: String,
+}
+
+impl Change {
+    /// Whether `now` is still what it found. A picture of ours can stand for another photo in the
+    /// next Space. The colour behind the user's own photo is no mark and can read slightly different.
+    fn found(&self, now: &Shown) -> bool {
+        now.url == self.from && (!self.was_ours || now.mark == self.mark)
+    }
+
+    /// Whether `now` is what it put up: a picture of ours if `on`, or the user's, behind which the
+    /// mark stays as it was.
+    fn put_up(&self, now: &Shown, on: bool) -> bool {
+        let mark = if on {
+            Some(mark(&self.original))
+        } else {
+            self.mark
+        };
+        now.url == self.to && (now.mark.is_none() || now.mark == mark)
+    }
 }
 
 pub struct Plan {
@@ -25,9 +55,16 @@ pub struct Plan {
 }
 
 const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.";
+const CHANGED: &str = "The desktop changed. Please try again.";
 const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
 pub const DIFFERENT: &str =
     "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
+
+/// Tells the Spaces of one display apart: what our picture carries in place of `original`.
+pub fn mark(original: &str) -> u8 {
+    let mix = |hash: u32, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    original.bytes().fold(0x811c_9dc5, mix).to_be_bytes()[0]
+}
 
 impl Plan {
     /// URLs are opaque to the common layer. The platform checks that a picture can be reopened.
@@ -49,7 +86,7 @@ impl Plan {
                         .into(),
                 );
             }
-            let previous = next.wallpaper_before.get(&d.key);
+            let previous = next.wallpaper_before.find(&d.key, d.mark);
             // The same display can show the same file in more than one Space.
             // Only our picture identifies a desktop that we can restore or update.
             if !next.wallpaper && (!d.ours || previous.is_none()) {
@@ -61,15 +98,17 @@ impl Plan {
                 return Err(DIFFERENT.into());
             }
             let current = d.current.as_deref().ok_or(NO_ORIGINAL)?;
+            let missing = if d.ours { NO_BACKUP } else { NO_ORIGINAL };
+            let original = if d.ours {
+                let i = previous.ok_or(missing)?;
+                next.wallpaper_before.0[i].1.clone()
+            } else {
+                current.to_owned()
+            };
+            if !readable(&original) {
+                return Err(missing.into());
+            }
             let to = if next.wallpaper {
-                let original = if d.ours {
-                    previous.ok_or(NO_BACKUP)?
-                } else {
-                    current
-                };
-                if !readable(original) {
-                    return Err(if d.ours { NO_BACKUP } else { NO_ORIGINAL }.into());
-                }
                 let target = d
                     .target
                     .as_deref()
@@ -80,11 +119,8 @@ impl Plan {
                 }
                 target.to_owned()
             } else {
-                let original = next.wallpaper_before.take(&d.key).expect("checked above");
-                if !readable(&original) {
-                    return Err(NO_BACKUP.into());
-                }
-                original
+                next.wallpaper_before.forget(&d.key, &original);
+                original.clone()
             };
             if current != to {
                 changes.push(Change {
@@ -92,7 +128,9 @@ impl Plan {
                     key: d.key.clone(),
                     from: current.to_owned(),
                     was_ours: d.ours,
+                    mark: d.mark,
                     to,
+                    original,
                 });
             }
         }
@@ -100,13 +138,14 @@ impl Plan {
     }
 
     /// Save new originals before touching the desktop. Publish the switch, scene and
-    /// removal of restored originals only after every display accepts the change.
+    /// removal of restored originals only after every display accepts the change. `set` also gets
+    /// the original that a picture of ours stands in for.
     pub fn execute(
         self,
         old: &Settings,
-        current: impl Fn(usize) -> Option<String>,
+        current: impl Fn(usize) -> Option<Shown>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
-        mut set: impl FnMut(usize, &str, bool) -> Result<(), String>,
+        mut set: impl FnMut(usize, &str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let on = self.next.wallpaper;
         let mut checkpoint = old.clone();
@@ -120,10 +159,11 @@ impl Plan {
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
                 // A Space switch can invalidate the snapshot between display writes.
-                if current(change.display).as_ref() != Some(&change.from) {
-                    return Err(DIFFERENT.into());
+                if !current(change.display).is_some_and(|now| change.found(&now)) {
+                    return Err(CHANGED.into());
                 }
-                set(change.display, &change.to, on)?;
+                let original = on.then_some(change.original.as_str());
+                set(change.display, &change.to, original)?;
                 applied += 1;
             }
             if self.next != checkpoint {
@@ -138,9 +178,10 @@ impl Plan {
         let mut failed = Vec::new();
         for change in self.changes[..applied].iter().rev() {
             // The getter may still report the old picture while the write is in flight.
-            let expected =
-                current(change.display).is_some_and(|url| url == change.from || url == change.to);
-            if !expected || set(change.display, &change.from, change.was_ours).is_err() {
+            let expected = current(change.display)
+                .is_some_and(|now| change.found(&now) || change.put_up(&now, on));
+            let original = change.was_ours.then_some(change.original.as_str());
+            if !expected || set(change.display, &change.from, original).is_err() {
                 failed.push(&change.key);
             }
         }
@@ -149,8 +190,11 @@ impl Plan {
         }
         if &checkpoint != old {
             // An unused backup would block the next attempt on that display.
-            checkpoint.wallpaper_before.0.retain(|record| {
-                old.wallpaper_before.0.contains(record) || failed.contains(&&record.0)
+            // A new Space can have the same original as an earlier one.
+            let mut index = 0;
+            checkpoint.wallpaper_before.0.retain(|(key, _)| {
+                index += 1;
+                index <= old.wallpaper_before.0.len() || failed.contains(&key)
             });
             if checkpoint.wallpaper_before != self.next.wallpaper_before
                 && let Err(cleanup) = persist(&checkpoint)
@@ -176,10 +220,24 @@ impl Previous {
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
+        self.find(key, None).map(|i| self.0[i].1.as_str())
+    }
+
+    /// The latest picture recorded for `key`, if possible the one with this `mark`.
+    fn find(&self, key: &str, mark: Option<u8>) -> Option<usize> {
+        let of_key = |r: &(String, String)| r.0 == key;
+        let marked = |r: &(String, String)| of_key(r) && Some(self::mark(&r.1)) == mark;
         self.0
             .iter()
-            .rfind(|(k, _)| k == key)
-            .map(|(_, url)| url.as_str())
+            .rposition(marked)
+            .or_else(|| self.0.iter().rposition(of_key))
+    }
+
+    /// Drops the record of `url` for `key`.
+    pub fn forget(&mut self, key: &str, url: &str) {
+        if let Some(i) = self.0.iter().rposition(|(k, u)| k == key && u == url) {
+            self.0.remove(i);
+        }
     }
 }
 
@@ -188,12 +246,53 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
+    #[test]
+    fn winter_goes_up_whatever_the_colour_behind_the_photo_reads() {
+        let photo = "file:///lake.jpg";
+        let here = Display {
+            mark: Some(11),
+            ..screen("A", photo)
+        };
+        let next = Settings {
+            wallpaper: true,
+            ..Default::default()
+        };
+        let plan = Plan::prepare(next, false, &[here], |_| true).unwrap();
+        let now = |_| {
+            Some(Shown {
+                url: photo.into(),
+                mark: Some(22),
+            })
+        };
+        let set = Cell::new(false);
+        let put_up = |_, _: &str, _: Option<&str>| {
+            set.set(true);
+            Ok(())
+        };
+        plan.execute(&Settings::default(), now, |_| Ok(()), put_up)
+            .unwrap();
+        assert!(set.get());
+    }
+
     fn screen(key: &str, url: &str) -> Display {
         Display {
             key: key.into(),
             current: Some(url.into()),
             ours: url.starts_with("winter"),
+            mark: None,
             target: Some(format!("winter-{key}")),
+        }
+    }
+
+    impl From<String> for Shown {
+        fn from(url: String) -> Self {
+            Self { url, mark: None }
+        }
+    }
+
+    impl From<&str> for Shown {
+        fn from(url: &str) -> Self {
+            url.to_owned().into()
         }
     }
 
@@ -311,7 +410,8 @@ mod tests {
                         Ok(())
                     }
                 },
-                |_, url, ours| {
+                |_, url, original| {
+                    let ours = original.is_some();
                     assert_eq!(url, if ours { "winter-a" } else { "first" });
                     applied.set(ours);
                     Ok(())
@@ -352,8 +452,8 @@ mod tests {
                     .push(format!("saved {}", s.wallpaper_before.0.len()));
                 Ok(())
             },
-            |i, url, ours| {
-                assert_eq!(ours, url.starts_with("winter"));
+            |i, url, original| {
+                assert_eq!(original.is_some(), url.starts_with("winter"));
                 events.borrow_mut().push(url.into());
                 if i == 2 {
                     Err("rejected".into())
@@ -393,7 +493,7 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |i, _, on| if i == 1 || !on {
+                |i, _, original| if i == 1 || original.is_none() {
                     Err("OS failure".into())
                 } else {
                     Ok(())
@@ -420,15 +520,15 @@ mod tests {
         let mut writes = 0;
         let result = plan.execute(
             &old,
-            |_| Some(current.borrow().clone()),
+            |_| Some(current.borrow().clone().into()),
             |s| {
                 writes += 1;
                 assert_eq!(s, &next);
                 assert_eq!(*current.borrow(), "winter-a");
                 Err("disk full".into())
             },
-            |_, url, ours| {
-                assert!(ours);
+            |_, url, original| {
+                assert_eq!(original, Some("first"));
                 current.replace(url.to_owned());
                 Ok(())
             },
@@ -454,8 +554,8 @@ mod tests {
                 disk = s.clone();
                 Ok(())
             },
-            |i, url, on| {
-                assert_eq!((i, url, on), (0, "winter-a", true));
+            |i, url, before| {
+                assert_eq!((i, url, before), (0, "winter-a", Some("first")));
                 Ok(())
             },
         )
@@ -481,8 +581,8 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |_, url, on| {
-                    assert_eq!((url, on), (original, false));
+                |_, url, before| {
+                    assert_eq!((url, before), (original, None));
                     restored.set(true);
                     Ok(())
                 },
@@ -507,7 +607,7 @@ mod tests {
         let mut disk = old.clone();
         let result = plan.execute(
             &old,
-            |i| Some(visible[i].borrow().clone()),
+            |i| Some(visible[i].borrow().clone().into()),
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -521,9 +621,131 @@ mod tests {
             },
         );
         assert_eq!(*visible[1].borrow(), "manual");
-        assert_eq!(result, Err(DIFFERENT.into()));
+        assert_eq!(result, Err(CHANGED.into()));
         assert_eq!(*visible[0].borrow(), "winter-a");
         assert_eq!(disk, old);
+    }
+
+    #[test]
+    fn a_failed_restore_puts_ours_back_only_in_the_space_that_had_it() {
+        let lake = "file:///lake.jpg";
+        let ours = Some(mark(lake));
+        let mut old = enabled();
+        old.wallpaper_before.push("a", lake);
+        let next = Settings {
+            wallpaper: false,
+            ..old.clone()
+        };
+        for (seen, writes) in [(ours, &[lake, "winter-a"][..]), (Some(221), &[lake])] {
+            let mut here = screen("a", "winter-a");
+            here.mark = ours;
+            let plan = Plan::prepare(next.clone(), true, &[here], |_| true).unwrap();
+            let written = RefCell::new(Vec::new());
+            let shown = |_| {
+                let before = written.borrow().is_empty();
+                let (url, mark) = if before {
+                    ("winter-a", ours)
+                } else {
+                    (lake, seen)
+                };
+                Some(Shown {
+                    url: url.into(),
+                    mark,
+                })
+            };
+            let result = plan.execute(
+                &old,
+                shown,
+                |_| Err("disk full".into()),
+                |_, url, _| {
+                    written.borrow_mut().push(url.to_owned());
+                    Ok(())
+                },
+            );
+            let error = result.unwrap_err();
+            assert_eq!(*written.borrow(), writes);
+            assert_eq!(error.contains("could not be reverted"), seen != ours);
+        }
+    }
+
+    #[test]
+    fn a_change_taken_back_leaves_the_winter_picture_of_another_space() {
+        // The colour behind the user's own picture reads as the mark of the other Space's photo.
+        let [lake, forest] = ["file:///lake.jpg", "file:///forest12.jpg"];
+        let by_chance = Some(mark(forest));
+        let mut old = Settings::default();
+        old.wallpaper_before.push("a", forest);
+        let next = Settings {
+            wallpaper: true,
+            ..old.clone()
+        };
+        let mut here = screen("a", lake);
+        here.mark = by_chance;
+        let plan = Plan::prepare(next, false, &[here], |_| true).unwrap();
+        let wrote = RefCell::new(Vec::new());
+        let result = plan.execute(
+            &old,
+            |_| {
+                let switched = !wrote.borrow().is_empty();
+                let url = if switched { "winter-a" } else { lake };
+                Some(Shown {
+                    url: url.into(),
+                    mark: by_chance,
+                })
+            },
+            |s| (!s.wallpaper).then_some(()).ok_or("disk full".into()),
+            |_, url, _| {
+                wrote.borrow_mut().push(url.to_owned());
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("could not be reverted"));
+        assert_eq!(*wrote.borrow(), ["winter-a"]);
+    }
+
+    #[test]
+    fn a_space_switch_cannot_give_one_photo_the_place_of_another() {
+        // Both Spaces show the same file, each over a photo of its own.
+        let [lake, forest] = ["lake", "forest"].map(|photo| Shown {
+            url: "winter-a".into(),
+            mark: Some(mark(photo)),
+        });
+        assert_ne!(lake.mark, forest.mark);
+        let mut old = enabled();
+        old.wallpaper_before.push("a", "lake");
+        old.wallpaper_before.push("a", "forest");
+        let mut next = old.clone();
+        next.wallpaper = false;
+        let displays = || {
+            let mut first = screen("a", &lake.url);
+            first.mark = lake.mark;
+            [first, screen("b", "winter-b")]
+        };
+        old.wallpaper_before.push("b", "second");
+        next.wallpaper_before.push("b", "second");
+        let wrote = RefCell::new(Vec::new());
+        let restore = |switched_after: usize| {
+            wrote.borrow_mut().clear();
+            let plan = Plan::prepare(next.clone(), true, &displays(), |_| true).unwrap();
+            plan.execute(
+                &old,
+                |i| match (i, wrote.borrow().len() < switched_after) {
+                    (0, true) => Some(lake.clone()),
+                    (0, false) => Some(forest.clone()),
+                    _ => Some("winter-b".into()),
+                },
+                |_| Ok(()),
+                |i, url, _| {
+                    wrote.borrow_mut().push((i, url.to_owned()));
+                    (i == 0).then_some(()).ok_or("rejected".into())
+                },
+            )
+        };
+        assert_eq!(restore(0), Err(CHANGED.into()));
+        assert!(wrote.borrow().is_empty());
+        // Neither does taking back a change that failed later.
+        assert!(restore(1).unwrap_err().starts_with("rejected"));
+        assert_eq!(*wrote.borrow(), [(0, "lake".into()), (1, "second".into())]);
     }
 
     #[test]
@@ -534,7 +756,7 @@ mod tests {
         let mut disk = Settings::default();
         let result = plan.execute(
             &Settings::default(),
-            |i| Some(visible[i].borrow().clone()),
+            |i| Some(visible[i].borrow().clone().into()),
             |s| {
                 disk.clone_from(s);
                 Ok(())
@@ -579,8 +801,8 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |i, url, ours| {
-                    restored.push((i, url.to_owned(), ours));
+                |i, url, original| {
+                    restored.push((i, url.to_owned(), original.is_some()));
                     Ok(())
                 },
             )
@@ -611,8 +833,8 @@ mod tests {
                         disk = s.clone();
                         Ok(())
                     },
-                    |i, url, ours| {
-                        restored.push((i, url.to_owned(), ours));
+                    |i, url, original| {
+                        restored.push((i, url.to_owned(), original.is_some()));
                         Ok(())
                     },
                 )
@@ -644,13 +866,13 @@ mod tests {
         let mut disk = old.clone();
         plan.execute(
             &old,
-            |i| displays[i].current.clone(),
+            |i| displays[i].current.clone().map(Into::into),
             |s| {
                 disk.clone_from(s);
                 Ok(())
             },
-            |i, url, ours| {
-                restored.push((i, url.to_owned(), ours));
+            |i, url, original| {
+                restored.push((i, url.to_owned(), original.is_some()));
                 Ok(())
             },
         )
@@ -732,6 +954,51 @@ mod tests {
                     .unwrap();
             }
             assert!(disk.wallpaper_before.0.is_empty());
+        }
+    }
+
+    #[test]
+    fn each_space_of_a_display_gets_its_own_picture_back_in_any_order() {
+        let mut disk = Settings::default();
+        let mut turn = |on, was_on, shown: Display| {
+            let (url, mark) = (shown.current.clone().unwrap(), shown.mark);
+            let (from, mut set) = (Shown { url, mark }, None);
+            let (old, mut next) = (disk.clone(), disk.clone());
+            next.wallpaper = on;
+            let plan = Plan::prepare(next, was_on, &[shown], |_| true).unwrap();
+            plan.execute(
+                &old,
+                |_| Some(from.clone()),
+                |s| {
+                    disk = s.clone();
+                    Ok(())
+                },
+                |_, url, original| {
+                    set = Some((url.to_owned(), original.map(str::to_owned)));
+                    Ok(())
+                },
+            )
+            .unwrap();
+            (set, disk.wallpaper_before.0.len())
+        };
+        let winter = |original| Display {
+            mark: Some(mark(original)),
+            ..screen("a", "winter-old")
+        };
+        for order in [["first", "second"], ["second", "first"]] {
+            let ours = |original: &str| Some(("winter-a".into(), Some(original.into())));
+            // In the second Space it takes turning off and on again.
+            for (i, original) in ["first", "second"].into_iter().enumerate() {
+                let set = turn(true, false, screen("a", original));
+                assert_eq!(set, (ours(original), i + 1));
+            }
+            for original in order {
+                assert_eq!(turn(true, true, winter(original)), (ours(original), 2));
+            }
+            for (i, original) in order.into_iter().enumerate() {
+                let set = turn(false, i == 0, winter(original));
+                assert_eq!(set, (Some((original.into(), None)), 1 - i));
+            }
         }
     }
 

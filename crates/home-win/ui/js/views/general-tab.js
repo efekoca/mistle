@@ -59,6 +59,11 @@ const privacyItems = (cat) => [
     title: "Idle time",
     detail: `Used to time Hesper’s visits and keep ${cat} calm while you work.`,
   },
+  {
+    icon: "microphone",
+    title: "Microphone status",
+    detail: `Checked only while the purr is on, so ${cat} stays quiet during calls. Mistle never listens.`,
+  },
 ];
 
 export function renderGeneralTab({
@@ -225,7 +230,7 @@ export function renderGeneralTab({
       createButton(showTour ? "Restart Tour" : "Take the Tour Again", {
         compact: true,
         focusId: "general-tour-again",
-        title: "Shows the four-step introduction at the top of Settings.",
+        title: "Shows the introduction at the top of Settings.",
         onClick: onOpenTour,
       })
     )
@@ -312,6 +317,7 @@ export function renderGeneralTab({
                     h(
                       "ul",
                       { className: "confirm-list" },
+                      h("li", { text: "The Snowfall and Automatic switches" }),
                       h("li", {
                         text: "Snow density, wind, snowflake style, crystal size, and frame rate",
                       }),

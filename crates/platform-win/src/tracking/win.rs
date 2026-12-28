@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -27,13 +28,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM, IsHungAppWindow,
     IsIconic, IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG,
     MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PM_NOREMOVE, PM_REMOVE,
-    PeekMessageW, PostThreadMessageW, QS_ALLINPUT, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SetWindowPos, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_USER, WS_CHILD as WIN_WS_CHILD,
-    WS_EX_APPWINDOW as WIN_WS_EX_APPWINDOW, WS_EX_LAYERED as WIN_WS_EX_LAYERED,
-    WS_EX_NOACTIVATE as WIN_WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW as WIN_WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST as WIN_WS_EX_TOPMOST, WS_EX_TRANSPARENT as WIN_WS_EX_TRANSPARENT,
-    WS_MAXIMIZE as WIN_WS_MAXIMIZE,
+    PeekMessageW, PostMessageW, PostThreadMessageW, QS_ALLINPUT, SC_HOTKEY, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_SYSCOMMAND, WM_USER,
+    WS_CHILD as WIN_WS_CHILD, WS_EX_APPWINDOW as WIN_WS_EX_APPWINDOW,
+    WS_EX_LAYERED as WIN_WS_EX_LAYERED, WS_EX_NOACTIVATE as WIN_WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW as WIN_WS_EX_TOOLWINDOW, WS_EX_TOPMOST as WIN_WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT as WIN_WS_EX_TRANSPARENT, WS_MAXIMIZE as WIN_WS_MAXIMIZE,
 };
 use windows::core::BOOL;
 
@@ -235,8 +236,7 @@ impl Tracker {
         self.paused.load(Acquire)
     }
 
-    /// True when the tracker is actively listening and has published at least one full snapshot
-    /// since the latest `start` or `resume`.
+    /// True when the tracker is active and its latest full pass in this session succeeded.
     pub fn has_fresh_snapshot(&self) -> bool {
         !self.paused.load(Acquire)
             && self.published_epoch.load(Acquire) == self.target_epoch.load(Acquire)
@@ -568,6 +568,8 @@ fn enumerate_all(state: &mut LoopState, at: f64) -> bool {
     };
     // SAFETY: `ctx` lives for the synchronous duration of `EnumWindows`.
     if let Err(err) = unsafe { EnumWindows(Some(collect_window), LPARAM(&raw mut ctx as isize)) } {
+        state.published_epoch.store(0, Release);
+        state.coalescer.retry_enumeration(at);
         eprintln!("EnumWindows failed: {err}");
         return false;
     }
@@ -691,24 +693,24 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
     })
 }
 
-fn shows_app(hwnd: HWND) -> bool {
+fn shown_app(hwnd: HWND) -> Option<WindowCandidate> {
     let own_pid = std::process::id();
-    read_candidate(hwnd, own_pid, false).is_some_and(|c| is_app_window(&c, own_pid))
+    read_candidate(hwnd, own_pid, false).filter(|c| is_app_window(c, own_pid))
 }
 
 /// Whether an app's window is in front, not the desktop, the taskbar or one of ours.
 pub(crate) fn app_in_front() -> bool {
-    // SAFETY: Takes nothing; `shows_app` tolerates a missing window.
-    shows_app(unsafe { GetForegroundWindow() })
+    // SAFETY: Takes nothing; `shown_app` tolerates a missing window.
+    shown_app(unsafe { GetForegroundWindow() }).is_some()
 }
 
 /// The apps' windows on show, the front one first.
-pub(crate) fn app_windows() -> Vec<HWND> {
+pub(crate) fn app_windows() -> Vec<(HWND, WindowCandidate)> {
     unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
-        if shows_app(hwnd) {
+        if let Some(app) = shown_app(hwnd) {
             // SAFETY: `found` points to the local below for the synchronous duration of
             // `EnumWindows`.
-            unsafe { &mut *(found.0 as *mut Vec<HWND>) }.push(hwnd);
+            unsafe { &mut *(found.0 as *mut Vec<(HWND, WindowCandidate)>) }.push((hwnd, app));
         }
         TRUE
     }
@@ -723,9 +725,10 @@ pub(crate) fn app_windows() -> Vec<HWND> {
 pub(crate) fn return_behind(windows: &[HWND], front: Option<HWND>) {
     let away = |w: &&HWND| Some(**w) != front && unsafe { IsIconic(**w) }.as_bool();
     let windows: Vec<_> = windows.iter().filter(away).map(|w| w.0 as usize).collect();
+    let front = front.map(|w| w.0 as usize);
     // Each has to be back before the next one, and its app may take its time.
     thread::spawn(move || {
-        for window in windows.into_iter().map(|w| HWND(w as *mut _)) {
+        for window in windows.iter().map(|&w| HWND(w as *mut _)) {
             // SAFETY: All of these tolerate windows that are gone.
             unsafe {
                 if IsHungAppWindow(window).as_bool() {
@@ -739,7 +742,29 @@ pub(crate) fn return_behind(windows: &[HWND], front: Option<HWND>) {
                 }
             }
         }
+        let Some(front) = front.map(|w| HWND(w as *mut _)) else {
+            return;
+        };
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(50));
+            hand_back(front, &windows);
+        }
     });
+}
+
+/// Gives the keyboard back to `front` when one of `others` has taken it from behind, as some do
+/// once they are back. Only the app that has it may hand it on, so it is asked to.
+fn hand_back(front: HWND, others: &[usize]) {
+    // SAFETY: Takes nothing.
+    let active = unsafe { GetForegroundWindow() };
+    let first = |w: &HWND| *w == front || *w == active;
+    if others.contains(&(active.0 as usize))
+        && app_windows().into_iter().map(|(w, _)| w).find(first) == Some(front)
+    {
+        let (command, window) = (WPARAM(SC_HOTKEY as usize), LPARAM(front.0 as isize));
+        // SAFETY: Tolerates windows that are gone.
+        let _ = unsafe { PostMessageW(Some(active), WM_SYSCOMMAND, command, window) };
+    }
 }
 
 fn read_cloaked(hwnd: HWND) -> Option<bool> {
@@ -807,10 +832,22 @@ mod tests {
     fn tracker_starts_pauses_resumes_and_shuts_down_cleanly() {
         let snapshot = SharedSnapshot::default();
         let tracker = Tracker::start(Arc::clone(&snapshot), || {}).expect("start tracker");
-        assert!(tracker.counters().snapshot().full_enumerations >= 1);
+        let listed = || tracker.counters().snapshot().full_enumerations;
+        let soon = |done: &dyn Fn() -> bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                done()
+            })
+        };
+        assert!(listed() >= 1);
         tracker.pause();
+        assert!(soon(&|| tracker.is_paused()));
+        let before = listed();
         tracker.resume();
+        assert!(soon(&|| !tracker.is_paused() && listed() > before));
+        let before = listed();
         tracker.refresh();
+        assert!(soon(&|| listed() > before));
         tracker.shutdown();
     }
 }

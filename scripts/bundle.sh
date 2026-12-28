@@ -64,7 +64,7 @@ if [[ -d assets/art/cat-3d ]]; then
     mkdir "$app/Contents/Resources/Cat3D"
     for coat in ginger grey black white; do
         file="assets/art/cat-3d/$coat.mcat"
-        [[ "$(head -c 8 "$file")" == MCAT3D14 ]] || { echo "Invalid cat capture: $file" >&2; exit 1; }
+        [[ "$(head -c 8 "$file")" == MCAT3D19 ]] || { echo "Invalid cat capture: $file" >&2; exit 1; }
         cp "$file" "$app/Contents/Resources/Cat3D/"
     done
 fi
@@ -72,7 +72,8 @@ cp assets/art/Tree.png assets/art/Gifts.png assets/art/Snowman.png assets/art/fl
 
 # Copy the exact Metal library embedded in the agent. Other Cargo profiles can
 # leave older builds in the same directory, so use this build's reported OUT_DIR.
-cargo build --release -p agent --target aarch64-apple-darwin \
+target_dir=${CARGO_TARGET_DIR:-target}
+cargo build --locked --release -p agent --target-dir "$target_dir" --target aarch64-apple-darwin \
     --message-format=json-render-diagnostics > "$work/build.jsonl"
 swift - "$work/build.jsonl" "$helper/Contents/Resources/Aurora.metallib" <<'SWIFT'
 import Foundation
@@ -91,12 +92,12 @@ guard libraries.count == 1 else {
 }
 try FileManager.default.copyItem(at: libraries[0], to: URL(fileURLWithPath: args[2]))
 SWIFT
-cargo build --release -p agent --target x86_64-apple-darwin
+cargo build --locked --release -p agent --target-dir "$target_dir" --target x86_64-apple-darwin
 home=(swift build -c release --package-path apps/home --arch arm64 --arch x86_64)
 "${home[@]}"
 home_bin="$("${home[@]}" --show-bin-path)/Home"
 
-lipo -create target/{aarch64,x86_64}-apple-darwin/release/agent -output "$app/Contents/MacOS/Mistle"
+lipo -create "$target_dir"/{aarch64,x86_64}-apple-darwin/release/agent -output "$app/Contents/MacOS/Mistle"
 cp "$home_bin" "$helper/Contents/MacOS/Home"
 cp -R "$(dirname "$home_bin")/Home_HomeCore.bundle" "$helper/Contents/Resources/"
 swift - "$helper" assets/art/ui/png <<'SWIFT'

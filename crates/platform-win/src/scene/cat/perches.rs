@@ -5,7 +5,7 @@ use crate::objects::{HitKind, hit_area_to_pixel_rect, hover_due};
 use effects_core::cat::{CatTiming, IdleSample, State};
 use effects_core::objects::{Desk, HitArea};
 use effects_core::screens::Snapshot;
-use effects_core::{DENSITIES, ObjectLayer};
+use effects_core::{DENSITIES, ObjectLayer, Rect};
 use effects_render::{DOCK, cat::Play};
 
 struct Desktop {
@@ -86,7 +86,7 @@ impl Desktop {
             .cat
             .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
             .unwrap();
-        let [x, y] = target.parts()[0].center;
+        let [x, y] = [target.anchor[0] + 9., target.anchor[1] - 27.];
         self.desk.set_cat(Some(target));
         assert!(self.desk.grab([x, y], 0.));
         self.desk.drag(
@@ -125,11 +125,10 @@ impl Desktop {
             )
             .unwrap();
         assert_eq!(target.anchor, anchor);
-        let head = target.parts()[0].center;
+        let head = [anchor[0] + 9., anchor[1] - 27.];
         self.desk.set_cat(Some(target));
         let area = self
             .snow
-            .params()
             .desktop_hover(
                 &self.desk,
                 head,
@@ -172,7 +171,7 @@ fn dragging_then_closing_preserves_the_hit_target_through_the_fade() {
         }
         let x = 224. + (hz / 5) as f64 * 16.;
         let after = game.hover([x, 152.]);
-        assert!(hover_due(Some((before, 3.)), Some(after), 3.1));
+        assert!(hover_due(Some((before, 3.)), Some(after), 3.1, 0.));
         assert_eq!(game.snow.params().fade, 1.);
         game.windows(&[]);
         assert_eq!(game.tick(false), State::Land);

@@ -58,7 +58,7 @@ fn pick_up_mid_stride_and_lower_onto_four_paws() {
                 .with_cat(|c| c.unwrap().drawing.uniforms.anchor[0]);
             stage.snow.set_pointer(now, [x as f64, 158.]);
             let target = stage.cat_target();
-            press = target.parts()[1].center;
+            [_, press, _] = stage.cat_parts(&target);
             desk.set_cat(Some(target));
             assert!(desk.grab(press, now));
         }
@@ -101,7 +101,7 @@ fn hold_just_above_the_floor() {
         let now = f64::from(i) / 30.;
         if i == 10 {
             let target = stage.cat_target();
-            press = target.parts()[1].center;
+            [_, press, _] = stage.cat_parts(&target);
             desk.set_cat(Some(target));
             assert!(desk.grab(press, now));
         }
@@ -157,7 +157,7 @@ fn drag_and_release_over_snow() {
             let now = f64::from(i) / 30.;
             if i == 10 {
                 let target = stage.cat_target();
-                press = target.parts()[1].center;
+                [_, press, _] = stage.cat_parts(&target);
                 desk.set_cat(Some(target));
                 assert!(desk.grab(press, now));
             }

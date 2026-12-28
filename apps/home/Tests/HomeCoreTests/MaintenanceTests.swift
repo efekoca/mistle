@@ -112,6 +112,14 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(flow.pending[0].contains(state.screens[1].name))
         XCTAssertTrue(flow.pending[1].contains("missing"))
         XCTAssertTrue(flow.canContinue)
+        // Two displays of one model need instructions that can be told apart.
+        let twins = ["a", "b"].map { Screen(key: $0, name: "Studio Display", on: true) }
+        var pair = state
+        pair.screens = twins
+        pair.wallpaperRestoreKeys = twins.map(\.key)
+        flow.receive(pair)
+        XCTAssertTrue(flow.pending[0].hasPrefix("Studio Display: "))
+        XCTAssertTrue(flow.pending[1].hasPrefix("Studio Display (2): "))
         state.wallpaperRestoreKeys = ["missing"]
         state.applied = flow.start()
         XCTAssertEqual(state.applied, .setWallpaper(false))

@@ -34,7 +34,10 @@ const SLIDE: Duration = Duration::from_secs(5);
 
 struct Away {
     control: HWND,
+    /// Whether no other app had the key.
+    esc: bool,
     since: Instant,
+    restored: HWND,
     /// The windows that were on show, the front one first.
     windows: Vec<HWND>,
     /// The desktop of the Explorer that minimised them.
@@ -53,10 +56,15 @@ pub(crate) fn active() -> bool {
     AWAY.with_borrow(Option::is_some)
 }
 
-/// Hides everything; `control` hears Esc from now on. Returns whether it can.
-pub(crate) fn start(control: HWND, settings: &Path) -> bool {
+/// Whether Esc brings everything back.
+pub(crate) fn hears_esc() -> bool {
+    AWAY.with_borrow(|away| away.as_ref().is_some_and(|away| away.esc))
+}
+
+/// Hides everything; `control` hears Esc from now on, if it can.
+pub(crate) fn start(control: HWND, settings: &Path) {
     if active() {
-        return false;
+        return;
     }
     let icons = icons().filter(|&list| unsafe { IsWindowVisible(list) }.as_bool());
     let marker = marker(settings);
@@ -68,9 +76,9 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     };
     if let Err(err) = touched.save(&marker) {
         eprintln!("Could not note what is hidden: {err}");
-        return false;
+        return;
     }
-    let windows = tracking::app_windows();
+    let windows: Vec<_> = tracking::app_windows().into_iter().map(|w| w.0).collect();
     if !windows.is_empty() {
         minimise(true);
     }
@@ -86,22 +94,33 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     }
     AWAY.set(Some(Away {
         control,
+        esc: heard.is_ok(),
         since: Instant::now(),
+        restored: HWND::default(),
         windows,
         shell: unsafe { GetShellWindow() },
         looks: 0,
         touched,
         marker,
     }));
-    heard.is_ok()
 }
 
 /// Whether an app that came to the front ends it. A window that was minimised may still be on its
 /// way up, and an app may not show its first one yet, so `timer` asks `control` to look again.
 /// `switched` tells that another window has just come to the front.
-pub(crate) fn follow(timer: usize, switched: bool) -> bool {
+pub(crate) fn follow(timer: usize, switched: bool, restored: Option<HWND>) -> bool {
     let control = AWAY.with_borrow_mut(|away| {
-        let away = away.as_mut().filter(|a| a.since.elapsed() > SETTLE)?;
+        let away = away.as_mut()?;
+        // The foreground and restore events can arrive in either order. During minimisation
+        // only a window that came back up can distinguish a switch from one left on screen.
+        if let Some(hwnd) = restored {
+            away.restored = hwnd;
+        }
+        if (restored.is_some() || away.since.elapsed() <= SETTLE)
+            && (away.restored.is_invalid() || unsafe { GetForegroundWindow() } != away.restored)
+        {
+            return None;
+        }
         if switched {
             away.looks = LOOKS;
         }
@@ -159,20 +178,27 @@ pub(crate) fn repair(settings: &Path) {
 }
 
 fn restore(touched: Touched, marker: &Path) {
+    let mut pending = touched;
     if touched.icons
         && let Some(list) = icons()
     {
-        let _ = unsafe { ShowWindowAsync(list, SW_SHOWNA) };
+        pending.icons = !unsafe { ShowWindowAsync(list, SW_SHOWNA) }.as_bool();
     }
     if touched.taskbar {
         displays::hide_taskbar(false);
         // Explorer may have kept it hiding for when it returns.
-        if displays::taskbar().is_invalid() || displays::taskbar_hides() {
+        pending.taskbar = displays::taskbar().is_invalid() || displays::taskbar_hides();
+        if pending.taskbar {
             eprintln!("The taskbar still hides; trying again when it or Mistle restarts");
-            return;
         }
     }
-    if let Err(err) = fs::remove_file(marker) {
+    if pending != Touched::default() {
+        if pending != touched
+            && let Err(err) = pending.save(marker)
+        {
+            eprintln!("Could not note what is hidden: {err}");
+        }
+    } else if let Err(err) = fs::remove_file(marker) {
         eprintln!("Could not remove {}: {err}", marker.display());
     }
 }
@@ -222,7 +248,7 @@ mod tests {
     #[test]
     fn looking_for_icons_and_apps_changes_nothing() {
         let _ = (icons(), tracking::app_windows(), tracking::app_in_front());
-        assert!(!active() && !follow(0, true) && taskbar_leaving().is_none());
+        assert!(!active() && !follow(0, true, None) && taskbar_leaving().is_none());
         end();
     }
 }

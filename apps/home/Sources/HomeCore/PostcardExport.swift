@@ -2,6 +2,45 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Where a postcard goes, and the file the save panel has asked about replacing there.
+struct PostcardDestination: Sendable {
+    private struct Standing: Equatable {
+        let size: Int?
+        let changed: Date?
+
+        init?(at url: URL) {
+            guard let file = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+            size = file[.size] as? Int
+            changed = file[.modificationDate] as? Date
+        }
+    }
+
+    let url: URL
+    private let replaces: Standing?
+
+    /// To be made as soon as the panel closes: later a file could have arrived unasked.
+    init(chosen url: URL) {
+        self.url = url
+        replaces = Standing(at: url)
+    }
+
+    /// A folder on the same disk, to make the file in.
+    func workshop() throws -> URL {
+        try FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+    }
+
+    func receive(_ file: URL) throws {
+        let files = FileManager.default
+        if let replaces, Standing(at: url) == replaces {
+            _ = try files.replaceItemAt(url, withItemAt: file)
+        } else {
+            do { try files.moveItem(at: file, to: url) }
+            catch CocoaError.fileWriteFileExists { throw PostcardError.nameTaken }
+        }
+    }
+}
+
 struct PostcardExport: Sendable {
     let scene: PostcardScene
     let aspect: PostcardAspect
@@ -9,7 +48,7 @@ struct PostcardExport: Sendable {
     #if compiler(>=6.2)
     @concurrent
     #endif
-    func picture(to url: URL? = nil) async throws -> Data {
+    func picture(to target: PostcardDestination? = nil) async throws -> Data {
         let frame = try PostcardRenderer(scene, aspect: aspect).frame()
         let data = NSMutableData()
         guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
@@ -17,20 +56,25 @@ struct PostcardExport: Sendable {
         CGImageDestinationAddImage(output, frame, nil)
         guard CGImageDestinationFinalize(output) else { throw PostcardError.drawing }
         try Task.checkCancellation()
-        if let url { try (data as Data).write(to: url, options: .atomic) }
+        if let target {
+            let folder = try target.workshop()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let file = folder.appendingPathComponent("Postcard.png")
+            try (data as Data).write(to: file)
+            try target.receive(file)
+        }
         return data as Data
     }
 
     #if compiler(>=6.2)
     @concurrent
     #endif
-    func clip(to url: URL, progress: @Sendable (Double) async -> Void = { _ in }) async throws {
+    func clip(to target: PostcardDestination, progress: @Sendable (Double) async -> Void = { _ in }) async throws {
         try Task.checkCancellation()
         let renderer = try PostcardRenderer(scene, aspect: aspect)
         // A cancelled or failed encode must also leave a previously saved file intact.
-        let files = FileManager.default
-        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
-        defer { try? files.removeItem(at: folder) }
+        let folder = try target.workshop()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let movie = folder.appendingPathComponent("Postcard.mov")
         let writer = try AVAssetWriter(outputURL: movie, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -73,11 +117,7 @@ struct PostcardExport: Sendable {
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? PostcardError.encoding }
         try Task.checkCancellation()
-        if files.fileExists(atPath: url.path) {
-            _ = try files.replaceItemAt(url, withItemAt: movie)
-        } else {
-            try files.moveItem(at: movie, to: url)
-        }
+        try target.receive(movie)
         await progress(1)
     }
 }

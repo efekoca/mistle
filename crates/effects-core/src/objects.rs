@@ -1,8 +1,10 @@
-//! Desktop objects: snowballs, snowmen and a movable tree.
+//! Desktop objects: snowballs, snowmen, tree and Cozy Box.
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
 mod cat;
+mod cozy_box;
 mod packing;
+mod placement;
 pub mod play;
 mod plow;
 mod rock;
@@ -13,7 +15,8 @@ mod soft_tests;
 mod tree;
 mod undo;
 
-pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW_BINS};
+pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatTarget, Outline, PICTURE, SNOW_BINS};
+pub(crate) use cozy_box::LEAP;
 use packing::{Joint, Packing};
 use play::CatBody;
 pub use play::Splat;
@@ -40,6 +43,23 @@ pub enum HitKind {
 pub struct HitArea {
     pub rect: Rect,
     pub kind: HitKind,
+}
+
+/// What stands here but could not be drawn, as when memory is short. It takes no clicks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unseen {
+    pub cat: bool,
+    pub tree: bool,
+    pub cozy_box: bool,
+    pub balls: bool,
+}
+
+/// Where all but the cat stands. Settings and menus can change it while a frame is on its way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places {
+    balls: Vec<Ball>,
+    tree: Option<([f64; 2], f64)>,
+    cozy_box: Option<[f64; 2]>,
 }
 
 /// Balls on one screen at most; mirrors `BALLS` in snow.wgsl.
@@ -336,8 +356,7 @@ pub(super) struct ShatterUndo {
     pub shatter_id: u64,
     pub saved: Saved,
     pub material: Vec<(f64, f64)>,
-    /// The pass of the snowplow that broke it.
-    pub pass: Option<u64>,
+    pub plowed: bool,
 }
 
 struct ShatterImpact {
@@ -378,6 +397,7 @@ impl Flight {
 }
 
 /// A roller can join a stack before the frame consumes its path.
+#[derive(Clone, Copy)]
 struct Scoop {
     path: [f64; 2],
     radius: f64,
@@ -491,6 +511,7 @@ enum Hold {
         trail: VecDeque<(f64, [f64; 2])>,
     },
     Tree(tree::Drag),
+    CozyBox(cozy_box::Drag),
     Cat(cat::Drag),
 }
 
@@ -517,6 +538,11 @@ pub struct Objects {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub tree_y: BTreeMap<String, f64>,
+    #[serde(
+        deserialize_with = "cozy_box::saved_x",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub cozy_box_x: BTreeMap<String, f64>,
 }
 
 impl Objects {
@@ -539,7 +565,9 @@ impl Objects {
 pub struct Desk {
     objects: Vec<Object>,
     tree: tree::Placement,
+    cozy_box: cozy_box::Placement,
     cat: cat::Placement,
+    unseen: Unseen,
     width: f64,
     floor: f64,
     next_id: u64,
@@ -551,16 +579,19 @@ pub struct Desk {
     /// A drag can cross from one surface to the other between frames.
     scoop: Option<Scoop>,
     dock_scoop: Option<Scoop>,
-    roller: Option<u64>,
+    roller: Option<Scoop>,
     grooves: Vec<Groove>,
     splats: Vec<Splat>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
+    /// A frame requested a write, but the writer may still be waiting on the main thread.
+    save_requested: bool,
     snowballs_edited: bool,
     /// Balls in a snowman the user has just built or grown, or zero.
     new_snowman: usize,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
     last_dock: Option<Rect>,
+    check_support: bool,
     reduced_motion: bool,
     clean_windows: bool,
     panels: Vec<u32>,
@@ -568,9 +599,6 @@ pub struct Desk {
     shatter_windows: Option<Vec<Window>>,
     pending_shatters: Vec<ShatterEvent>,
     pending_shatter_undo: Vec<ShatterUndo>,
-    /// The snowplow is on its way; passes so far.
-    plowing: bool,
-    passes: u64,
     undone_shatters: Vec<u64>,
     cleared_shatters: bool,
 }
@@ -581,7 +609,9 @@ impl Desk {
         let mut desk = Self {
             objects: Vec::new(),
             tree: tree::Placement::default(),
+            cozy_box: cozy_box::Placement::default(),
             cat: cat::Placement::default(),
+            unseen: Unseen::default(),
             width,
             floor: height,
             next_id: 0,
@@ -595,9 +625,11 @@ impl Desk {
             grooves: Vec::new(),
             splats: Vec::new(),
             unsaved: false,
+            save_requested: false,
             snowballs_edited: false,
             new_snowman: 0,
             last_dock: None,
+            check_support: true,
             reduced_motion: false,
             clean_windows: false,
             panels: Vec::new(),
@@ -605,8 +637,6 @@ impl Desk {
             shatter_windows: None,
             pending_shatters: Vec::new(),
             pending_shatter_undo: Vec::new(),
-            plowing: false,
-            passes: 0,
             undone_shatters: Vec::new(),
             cleared_shatters: false,
         };
@@ -675,6 +705,10 @@ impl Desk {
         self.shatter_windows = windows.map(|w| w.to_vec());
     }
 
+    pub fn shatters(&self) -> &[ShatterEvent] {
+        &self.pending_shatters
+    }
+
     pub fn take_shatters(&mut self) -> Vec<ShatterEvent> {
         std::mem::take(&mut self.pending_shatters)
     }
@@ -699,6 +733,7 @@ impl Desk {
             || self.objects.iter().any(|o| o.flight.is_some());
         self.grasp = None;
         self.last_dock = None;
+        self.check_support = true;
         self.tree_after_dock(None, None);
         self.cleared_shatters = true;
         let mut objects = std::mem::take(&mut self.objects);
@@ -709,6 +744,7 @@ impl Desk {
         self.unsaved |= interrupted;
         self.cancel_cat();
         self.hold = None;
+        self.box_after_dock(None);
         self.scoop = None;
         self.dock_scoop = None;
         self.roller = None;
@@ -761,8 +797,9 @@ impl Desk {
         self.objects.push(Object {
             id: self.next_id,
             balls: vec![ball],
-            flight: (vx.abs() >= roll::ROLL_MIN).then_some(Flight {
-                vel: [vx, 0.],
+            // Even a stationary clump needs the landing check to clear other balls.
+            flight: Some(Flight {
+                vel: [if vx.abs() >= ROLL_MIN { vx } else { 0. }, 0.],
                 rolling: true,
                 ..Flight::default()
             }),
@@ -776,6 +813,7 @@ impl Desk {
     }
 
     /// Search the preferred surface first. A maximised window may leave room only at the sides.
+    /// What is new keeps clear of the box if either surface has room.
     fn spot(
         &self,
         preferred: f64,
@@ -786,53 +824,30 @@ impl Desk {
         windows: &[Window],
     ) -> Option<[f64; 2]> {
         let ledge = shelf(dock, self.floor);
-        let find = |left: f64, right: f64, y: f64| {
+        let find = |clear: bool, left: f64, right: f64, y: f64| {
             if height > y {
                 return None;
             }
-            let mut blocked = Vec::new();
-            for r in dock.iter().chain(windows.iter().map(|w| &w.frame)) {
-                if r.y < y && r.y + r.height > y - height {
-                    blocked.push((r.x, r.x + r.width));
-                }
-            }
-            for o in self.objects.iter().filter(|o| Some(o.id) != skip) {
-                let (x, r) = (o.bottom().x, o.widest());
-                blocked.push((x - r, x + r));
-            }
-            blocked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            // Prefer separation but still allow an exact fit on a crowded desktop.
-            for pad in [16.0, 0.0] {
-                let mut start = left + pad + radius;
-                let mut best = None;
-                for &(lo, hi) in blocked.iter().chain(&[(right, right)]) {
-                    let end = lo.min(right) - pad - radius;
-                    if start <= end {
-                        let x = preferred.clamp(start, end);
-                        if best
-                            .is_none_or(|was: f64| (x - preferred).abs() < (was - preferred).abs())
-                        {
-                            best = Some(x);
-                        }
-                    }
-                    start = start.max(hi + pad + radius);
-                }
-                if let Some(x) = best {
-                    return Some([x, y]);
-                }
-            }
-            None
+            let mut blocked = self.blocked(y, height, skip, dock, windows);
+            blocked.extend(self.box_span(y).filter(|_| clear));
+            placement::free_x(preferred, [left, right], [radius; 2], blocked).map(|x| [x, y])
         };
-        let on_dock = || {
-            let d = ledge?;
-            find(d.x, d.x + d.width, d.y)
+        let either = |clear: bool| {
+            let on_dock = || {
+                let d = ledge?;
+                find(clear, d.x, d.x + d.width, d.y)
+            };
+            let floor = || find(clear, 0.0, self.width, self.floor);
+            if surface_at(ledge, self.floor, preferred) < self.floor {
+                on_dock().or_else(floor)
+            } else {
+                floor().or_else(on_dock)
+            }
         };
-        let floor = || find(0.0, self.width, self.floor);
-        if surface_at(ledge, self.floor, preferred) < self.floor {
-            on_dock().or_else(floor)
-        } else {
-            floor().or_else(on_dock)
-        }
+        skip.is_none()
+            .then(|| either(true))
+            .flatten()
+            .or_else(|| either(false))
     }
 
     /// Start a little above the chosen spot so the user can see the new ball fall into place.
@@ -886,13 +901,18 @@ impl Desk {
         windows: &[Window],
         cat: Option<&mut CatBody>,
     ) {
-        if self.last_dock != dock {
+        let was = self.last_dock;
+        if was != dock {
+            self.check_support = true;
             let tree = self.tree_base();
-            let was = std::mem::replace(&mut self.last_dock, dock);
+            let cozy_box = self.cozy_box_base();
+            self.last_dock = dock;
             self.tree_after_dock(tree, was);
-            let was = shelf(was, self.floor);
+            self.box_after_dock(cozy_box);
+        }
+        if std::mem::take(&mut self.check_support) {
             if let Some(d) = shelf(dock, self.floor) {
-                self.yield_to(d, was);
+                self.yield_to(d, shelf(was, self.floor), windows);
             }
             // Neighbours make room for what a narrower screen moved, and get their place back too.
             let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);
@@ -904,18 +924,24 @@ impl Desk {
                 let b = o.bottom();
                 let y = surface_at(shelf(dock, self.floor), self.floor, b.x);
                 let gap = y - (b.y + b.r);
+                let free = || {
+                    let radius = o.widest();
+                    self.objects.iter().all(|other| {
+                        other.id == o.id
+                            || (other.bottom().x - b.x).abs() >= radius + other.widest()
+                    })
+                };
                 if gap > 0.01 && y == self.floor {
                     self.objects[i].flight = Some(Flight::default());
-                } else if gap.abs() > 0.01 || dock.is_some_and(|d| d.contains([b.x, b.y])) {
+                } else if gap.abs() > 0.01
+                    || dock.is_some_and(|d| d.contains([b.x, b.y]))
+                    || o.kept_x() != b.x && !free()
+                    || self.roller.is_some_and(|r| r.id == o.id && r.ball == 0)
+                        && self.overlaps_resting(i)
+                {
                     // A window covering a saved spot must not move the stack sideways
                     // when the Dock moves up or down.
-                    let radius = o.widest();
-                    if y < self.floor
-                        && self.objects.iter().all(|other| {
-                            other.id == o.id
-                                || (other.bottom().x - b.x).abs() >= radius + other.widest()
-                        })
-                    {
+                    if y < self.floor && free() {
                         let o = &mut self.objects[i];
                         o.balls[0].y = y - b.r;
                         o.stack();
@@ -934,6 +960,18 @@ impl Desk {
         };
         self.advance(dt, windows, Some(cat));
         self.splats.extend(cat.splat.take());
+    }
+
+    /// A ball can grow after landing, when the last scoop arrives.
+    fn overlaps_resting(&self, i: usize) -> bool {
+        let b = self.objects[i].bottom();
+        self.objects.iter().enumerate().any(|(k, o)| {
+            let other = o.bottom();
+            k != i
+                && !self.holding_balls(o.id)
+                && o.flight.is_none()
+                && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
+        })
     }
 
     /// A window alone is no reason to move a stack if there is no clear spot for it.
@@ -1210,6 +1248,7 @@ impl Desk {
         let save = self.unsaved && settled;
         if save {
             self.unsaved = false;
+            self.save_requested = true;
             self.before_drag = None;
         }
         save
@@ -1315,8 +1354,19 @@ impl Desk {
         })
     }
 
+    pub fn places(&self) -> Places {
+        Places {
+            balls: self.balls().collect(),
+            tree: self.tree_base().map(|base| (base, self.tree_scale())),
+            cozy_box: self.cozy_box_base(),
+        }
+    }
+
     /// The object and ball under `at`, the one drawn last first.
     fn under(&self, at: [f64; 2]) -> Option<(usize, usize)> {
+        if self.unseen.balls {
+            return None;
+        }
         let found = |near: bool| {
             self.objects
                 .iter()
@@ -1326,11 +1376,6 @@ impl Desk {
                 .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
         };
         found(true).or_else(|| found(false))
-    }
-
-    /// Whether a ball hides the cat at `at`.
-    fn before_cat(&self, at: [f64; 2]) -> bool {
-        self.under(at).is_some_and(|(i, _)| self.objects[i].near)
     }
 
     /// The ball under `at`.
@@ -1348,6 +1393,10 @@ impl Desk {
 
     pub fn dragging_tree(&self) -> bool {
         matches!(self.hold, Some(Hold::Tree(_)))
+    }
+
+    pub fn set_unseen(&mut self, unseen: Unseen) {
+        self.unseen = unseen;
     }
 
     /// Small interactive hit panel region under `at`, what is drawn last first.
@@ -1391,7 +1440,7 @@ impl Desk {
             }
         } else {
             HitArea {
-                rect: self.tree_hit(at)?,
+                rect: self.cozy_box_hit(at).or_else(|| self.tree_hit(at))?,
                 kind: HitKind::Object { front },
             }
         };
@@ -1413,7 +1462,12 @@ impl Desk {
     }
 
     fn transfer_scoops(&mut self, from: u64, start: usize, to: u64, offset: usize) {
-        for scoop in self.scoop.iter_mut().chain(&mut self.dock_scoop) {
+        for scoop in self
+            .scoop
+            .iter_mut()
+            .chain(&mut self.dock_scoop)
+            .chain(&mut self.roller)
+        {
             if scoop.id == from && scoop.ball >= start {
                 scoop.id = to;
                 scoop.ball = scoop.ball - start + offset;
@@ -1421,13 +1475,13 @@ impl Desk {
         }
     }
 
-    /// The cat takes priority over the balls behind her, and both over the tree behind them.
+    /// The cat takes priority over the balls behind her, and those over the box and the tree.
     pub fn grab(&mut self, at: [f64; 2], seen: f64) -> bool {
         if !self.before_cat(at) && self.grab_cat(at, seen) {
             return true;
         }
         let Some((i, j)) = self.under(at) else {
-            return self.grab_tree(at);
+            return self.grab_box(at) || self.grab_tree(at);
         };
         if self.before_drag.is_none() {
             self.before_drag = Some(self.saved());
@@ -1438,10 +1492,11 @@ impl Desk {
             id: object.id,
             balls: object.balls.drain(..j).collect(),
             flight: object.flight.take(),
-            displaced: object.displaced.take(),
+            displaced: object.displaced,
             near: object.near,
         };
         if !rest.balls.is_empty() {
+            object.displaced = None;
             self.snowballs_edited = true;
             object.id = self.next_id;
             self.next_id += 1;
@@ -1472,6 +1527,7 @@ impl Desk {
                 id, offset, trail, ..
             }) => (*id, *offset, trail),
             Some(Hold::Tree(_)) => return self.drag_tree(at),
+            Some(Hold::CozyBox(_)) => return self.drag_box(at),
             Some(Hold::Cat(_)) => return self.drag_cat(at, seen),
             None => return,
         };
@@ -1498,7 +1554,7 @@ impl Desk {
             at[1] + offset[1]
         };
         if let Some(d) = ledge {
-            Self::round_corner(d, b, r, &mut [0.; 2]);
+            Self::round_corner(d, b, r, width, &mut [0.; 2]);
         }
         if pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT {
             b.spin += (b.x - before.x) / b.r;
@@ -1519,7 +1575,7 @@ impl Desk {
                 id,
                 ball: 0,
             });
-            self.roller = Some(id);
+            self.roller = *scoop;
         }
         object.stack();
     }
@@ -1527,6 +1583,18 @@ impl Desk {
     /// Only balls fly on at the pointer's speed when released.
     pub fn release(&mut self, seen: f64) {
         self.finish_drag(seen, true);
+    }
+
+    /// Lets go at `at`, if the drag has not been there yet. Says whether balls were moved, and
+    /// whether only with this last stretch.
+    pub fn release_at(&mut self, at: Option<[f64; 2]>, seen: f64) -> (bool, bool) {
+        let before = self.moved_balls();
+        if let Some(at) = at {
+            self.drag(at, seen);
+        }
+        let moved = self.moved_balls();
+        self.release(seen);
+        (moved, moved && !before)
     }
 
     pub fn cancel_drag(&mut self, seen: f64) {
@@ -1543,11 +1611,19 @@ impl Desk {
                 ..
             }) => (id, trail, source, origin_x),
             Some(Hold::Tree(drag)) => return self.release_tree(drag),
+            Some(Hold::CozyBox(drag)) => return self.release_box(drag),
             Some(Hold::Cat(drag)) => return self.finish_cat(drag, user),
             None => return,
         };
-        let (t0, a) = trail[0];
+        let (mut t0, mut a) = trail[0];
         let (t1, b) = trail[trail.len() - 1];
+        if t1 - t0 > THROW_SPAN {
+            // The first sample can precede a long pause. Cut that segment at the measuring window.
+            let (next, p) = trail[1];
+            let fraction = (t1 - THROW_SPAN - t0) / (next - t0);
+            a = [0, 1].map(|i| a[i] + (p[i] - a[i]) * fraction);
+            t0 = t1 - THROW_SPAN;
+        }
         let vel = if seen - t1 > THROW_STILL || t1 <= t0 {
             [0.0; 2]
         } else {
@@ -1610,18 +1686,26 @@ impl Desk {
         if area <= 0.0 {
             return;
         }
-        let Some(object) = self.objects.iter_mut().find(|o| Some(o.id) == self.roller) else {
+        let Some(roller) = self.roller else { return };
+        let Some(object) = self.objects.iter_mut().find(|o| o.id == roller.id) else {
             return;
         };
         if self.grasp.is_some_and(|g| g.id == object.id) {
             return;
         }
-        let b = &mut object.balls[0];
-        let r = packed_radius(b.r, area);
+        let Some((below, [b, ..])) = object.balls.split_at_mut_checked(roller.ball) else {
+            return;
+        };
+        let limit = below.last().map_or(MAX_RADIUS, |base| base.r);
+        let r = packed_radius(b.r, area).min(limit);
+        if r <= b.r {
+            return;
+        }
         b.y -= r - b.r;
         b.r = r;
         b.x = b.x.clamp(r, (self.width - r).max(r));
         object.stack();
+        self.check_support |= roller.ball == 0 && !self.holding_balls(roller.id);
         self.unsaved = true;
     }
 
@@ -1662,13 +1746,7 @@ impl Desk {
                 };
                 let stack = &self.objects[landed];
                 let b = stack.bottom();
-                let occupied = self.objects.iter().enumerate().any(|(k, o)| {
-                    let other = o.bottom();
-                    k != landed
-                        && self.grasp_id() != Some(o.id)
-                        && o.flight.is_none()
-                        && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
-                });
+                let occupied = self.overlaps_resting(landed);
                 let required = occupied || self.last_dock.is_some_and(|d| d.contains([b.x, b.y]));
                 if required || (flight.released && stack.covered(windows)) {
                     self.reposition(landed, windows, required);
@@ -1688,6 +1766,7 @@ impl Desk {
         }
         self.settle_tree(dt);
         self.place_tree(windows);
+        self.step_box(dt, windows);
     }
 
     /// The earliest contact with a surface during `[0, dt]` that is hard enough to break `object`.
@@ -1729,13 +1808,15 @@ impl Desk {
                 (raw_x, flight.vel[0])
             };
             let speed = vy.hypot(0.45 * vx);
-            // A ball thrown sideways is there to be played with, so only its fall counts.
-            let breaks = if single {
+            Some((t, x, vx, vy, speed))
+        };
+        // A ball thrown sideways is there to be played with, so only its fall counts.
+        let breaks = |vy: f64, speed: f64| {
+            if single {
                 vy >= BALL_SHATTER_SPEED
             } else {
                 speed >= SHATTER_SPEED
-            };
-            breaks.then_some((t, x, vx, vy, speed))
+            }
         };
 
         let mut best: Option<ShatterImpact> = None;
@@ -1797,7 +1878,7 @@ impl Desk {
                 let Some((t, x, vx, vy, speed)) = cross_y(f.y, false) else {
                     continue;
                 };
-                if x < f.x || x >= f.x + f.width {
+                if x < f.x || x >= f.x + f.width || !breaks(vy, speed) {
                     continue;
                 }
                 let hit_pt = [x, f.y];
@@ -1820,7 +1901,8 @@ impl Desk {
                 });
             }
         }
-        best
+        // A soft landing on the Dock still stops the fall before the floor.
+        best.filter(|hit| breaks(hit.vy, hit.speed))
     }
 
     /// The impact that breaks object `i` in this step, unless a ball that can carry it is in the way.
@@ -1896,7 +1978,7 @@ impl Desk {
                 radii,
             },
             material,
-            pass: impact.plowed.then_some(self.passes),
+            plowed: impact.plowed,
         });
         self.unsaved = true;
         if !self.holding() && self.objects.iter().all(|o| o.flight.is_none()) {
@@ -1948,7 +2030,7 @@ impl Desk {
             vel[0] = 0.;
         }
         if let Some(d) = ledge {
-            Self::round_corner(d, b, r, &mut vel);
+            Self::round_corner(d, b, r, width, &mut vel);
         }
         object.flight = Some(Flight { vel, ..flight });
         object.stack();
@@ -2123,6 +2205,15 @@ pub struct Desks {
     removed: BTreeMap<String, undo::Removed>,
 }
 
+/// What Home shows about snowballs, all from the same frame.
+#[derive(Debug, PartialEq)]
+pub struct SnowballState {
+    pub per_screen: Vec<(String, Snowballs)>,
+    pub total: Snowballs,
+    pub undo: BTreeMap<String, Snowballs>,
+    pub snowman: Option<Vec<f32>>,
+}
+
 /// Resolve one display and a preferred local x before queuing a desktop action.
 pub fn snowball_screen(
     requested: Option<&str>,
@@ -2265,6 +2356,7 @@ impl Desks {
             None => {
                 let kept = self.kept.screens.remove(key).unwrap_or_default();
                 let mut desk = Desk::new(size[0], size[1], &kept);
+                desk.cozy_box.saved_x = self.kept.cozy_box_x.remove(key);
                 desk.tree.saved_x = self.kept.tree_x.remove(key);
                 desk.tree.saved_y = desk.tree.saved_x.and(self.kept.tree_y.remove(key));
                 self.desks.push((key.to_owned(), desk));
@@ -2289,6 +2381,9 @@ impl Desks {
         for (key, desk) in &self.desks {
             let balls = desk.before_drag.clone().unwrap_or_else(|| desk.saved());
             objects.screens.insert(key.clone(), balls);
+            if let Some(x) = desk.cozy_box.saved_x {
+                objects.cozy_box_x.insert(key.clone(), x);
+            }
             if let Some(x) = desk.tree.saved_x {
                 objects.tree_x.insert(key.clone(), x);
                 if let Some(y) = desk.tree.saved_y {
@@ -2298,6 +2393,28 @@ impl Desks {
         }
         objects.screens.retain(|_, saved| !saved.is_empty());
         Some((path, objects))
+    }
+
+    /// Only the writer taking a snapshot can retire a frame's request.
+    pub fn take_write(&mut self) -> Option<(PathBuf, Objects)> {
+        for (_, desk) in &mut self.desks {
+            desk.save_requested = false;
+        }
+        self.to_save()
+    }
+
+    /// Keep a failed snapshot pending for shutdown without asking every frame to retry.
+    pub fn write_failed(&mut self) {
+        for (_, desk) in &mut self.desks {
+            desk.save_requested = true;
+        }
+    }
+
+    /// A release can happen either side of the last frame before quit.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.desks
+            .iter()
+            .any(|(_, desk)| desk.unsaved || desk.save_requested)
     }
 
     /// Let each screen choose a fresh spot on its next frame, including after reconnecting.
@@ -2339,6 +2456,22 @@ impl Desks {
             }
         }
         tallest
+    }
+
+    pub fn snowball_state(&mut self, keys: Vec<String>) -> SnowballState {
+        let snowman = self.snowman_on(keys.iter().map(String::as_str));
+        SnowballState {
+            per_screen: keys
+                .into_iter()
+                .map(|key| {
+                    let counts = SnowballScope::Screen(&key).counts(self);
+                    (key, counts)
+                })
+                .collect(),
+            total: self.snowballs(),
+            undo: self.undo_counts(),
+            snowman: snowman.map(|radii| radii.into_iter().map(|r| r as f32).collect()),
+        }
     }
 
     /// Loose snowballs and snowmen across every known screen, live and offline.
@@ -2512,7 +2645,7 @@ mod tests {
             desk.add(700.0);
             desk.step_on_desktop(DT, dock, &[]);
             assert!(desk.grab([x, y], 0.0));
-            desk.drag([x + 60.0, y], 0.2);
+            desk.drag([x + 92.0, y], 0.2);
             desk.release(0.3);
             assert!(desk.step_on_desktop(DT, dock, &[]));
             assert_eq!(desk.foreground_balls(), 0b10);
@@ -2521,7 +2654,71 @@ mod tests {
             assert_eq!(desk.foreground_balls(), 0);
             desk.gain(100.0);
             assert!(desk.balls().last().unwrap().r > NEW_RADIUS);
+            desk.step_on_desktop(DT, dock, &[]);
+            let b = desk.balls().last().unwrap();
+            if y == 492.0 {
+                assert!(b.x + b.r <= 200., "{b:?}");
+            }
         }
+    }
+
+    #[test]
+    fn a_held_ball_cannot_shift_a_previous_roller_when_the_dock_moves() {
+        let mut desk = desk();
+        desk.add(100.);
+        desk.add(300.);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([180., 492.], 0.2);
+        desk.release(0.3);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.take_scoop().is_some());
+        assert!(desk.grab([300., 492.], 1.));
+        desk.drag([180., 480.], 1.1);
+        desk.step_on_desktop(DT, Some(Rect::new(500., 450., 200., 50.)), &[]);
+        assert_eq!(desk.objects[0].bottom().x, 180.);
+    }
+
+    #[test]
+    fn a_late_scoop_leaves_room_for_the_neighbour() {
+        let mut desk = desk();
+        desk.add(100.);
+        desk.add(208.);
+        desk.step_on_desktop(DT, None, &[]);
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([192., 492.], 0.2);
+        desk.release(0.3);
+        assert!(desk.step_on_desktop(DT, None, &[]));
+        assert!(desk.take_scoop().is_some());
+        desk.gain(100.);
+        desk.step_on_desktop(DT, None, &[]);
+        let a = desk.objects[0].bottom();
+        let b = desk.objects[1].bottom();
+        assert_eq!(a.x, 208.);
+        assert!(
+            (a.x - b.x).hypot(a.y - b.y) + 0.01 >= a.r + b.r,
+            "{a:?} {b:?}"
+        );
+    }
+
+    #[test]
+    fn a_late_scoop_grows_the_roller_even_after_it_joins_a_stack() {
+        let mut desk = Desk::new(
+            800.,
+            500.,
+            &[(100., 8.), (150., 16.)].map(|(x, r)| Saved { x, radii: vec![r] }),
+        );
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([130., 492.], 0.1);
+        assert!(desk.take_scoop().is_some());
+        desk.drag([150., 463.], 0.2);
+        desk.release(0.5);
+        assert!(desk.step(DT));
+        assert_eq!(desk.saved()[0].radii, [16., 8.]);
+        desk.gain(100.);
+        assert_eq!(desk.saved()[0].radii, [16., packed_radius(8., 100.)]);
+        desk.gain(1e6);
+        assert_eq!(desk.saved()[0].radii, [16., 16.]);
     }
 
     #[test]
@@ -2898,7 +3095,9 @@ mod tests {
         assert_eq!(ball.y, 500.0 - NEW_RADIUS);
         assert!((ball.spin - 200.0 / NEW_RADIUS).abs() < 1e-9);
         // 200 pt of 2 pt deep snow.
+        desk.step_on_desktop(DT, None, &[]);
         desk.gain(400.0);
+        assert!(!desk.check_support);
         let grown = desk.balls().next().unwrap();
         let r = (NEW_RADIUS.powi(2) + PACK * 400.0 / std::f64::consts::PI).sqrt();
         assert!((grown.r - r).abs() < 1e-9);
@@ -3188,6 +3387,34 @@ mod tests {
         assert_eq!(Objects::load(&path), objects);
         std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_click_without_movement_keeps_a_displaced_balls_place() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.add(700.);
+        desk.fit(400., 500.);
+        assert!(desk.grab([392., 492.], 0.));
+        desk.release(1.);
+        desk.step_on_desktop(1. / 30., None, &[]);
+        desk.fit(800., 500.);
+        assert_eq!(desk.balls().next().unwrap().x, 700.);
+    }
+
+    #[test]
+    fn a_narrower_floor_keeps_displaced_balls_separate() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.add(700.);
+        desk.add(750.);
+        let saved = desk.saved();
+        desk.fit(400., 500.);
+        for mut narrow in [desk, Desk::new(400., 500., &saved)] {
+            narrow.step_on_desktop(1. / 30., None, &[]);
+            let mut balls = narrow.balls();
+            let (a, b) = (balls.next().unwrap(), balls.next().unwrap());
+            assert!((a.x - b.x).abs() >= a.r + b.r);
+            assert_eq!(narrow.saved(), saved);
+        }
     }
 
     #[test]
@@ -4108,6 +4335,58 @@ mod tests {
     }
 
     #[test]
+    fn the_last_stretch_of_a_drag_counts_even_without_a_move_of_its_own() {
+        let mut desk = Desk::new(800.0, 500.0, &[]);
+        desk.set_tree(true, true);
+        desk.step_on_desktop(1.0, None, &[]);
+        let [x, y] = desk.tree_base().unwrap();
+        assert!(desk.grab([x, y - 10.0], 0.0));
+        desk.drag([230.0, y - 10.0], 0.1);
+        assert_eq!(
+            desk.release_at(Some([260.0, y - 10.0]), 0.2),
+            (false, false)
+        );
+        desk.step_on_desktop(1.0, None, &[]);
+        assert_eq!(desk.tree_base(), Some([260.0, y]));
+
+        desk.set_tree(false, true);
+        assert!(desk.add(600.0));
+        let ball = desk.balls().next().unwrap();
+        let at = |x: f64| [x, ball.y];
+        // A click, a flick that the release alone reports, and one that moved before.
+        for (drag, up, says) in [
+            (None, None, (false, false)),
+            (None, Some(at(610.0)), (true, true)),
+            (Some(at(620.0)), Some(at(630.0)), (true, false)),
+        ] {
+            let x = desk.balls().next().unwrap().x;
+            assert!(desk.grab(at(x), 1.0));
+            if let Some(drag) = drag {
+                desk.drag(drag, 1.5);
+            }
+            assert_eq!(desk.release_at(up, 3.0), says);
+            let x = up.map_or(x, |up| up[0]);
+            assert_eq!(desk.balls().next().unwrap().x, x);
+            desk.step(5.0);
+        }
+    }
+
+    #[test]
+    fn a_fast_flick_after_a_pause_uses_only_the_end_of_the_drag() {
+        let mut desk = Desk::new(800., 500., &[]);
+        assert!(desk.add(100.));
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([100., 304.], 0.2);
+        desk.drag([100., 305.], 1.2);
+        desk.drag([100., 360.], 1.24);
+        desk.release(1.24);
+        for _ in 0..30 {
+            desk.step_on_desktop(1. / 30., None, &[]);
+        }
+        assert_eq!(desk.take_shatters().len(), 1);
+    }
+
+    #[test]
     fn high_drop_and_hard_throw_shatter_while_non_user_falls_do_not() {
         // High vertical drop above ~200.7 pt threshold shatters.
         let (desk, events) = drop_snowman(
@@ -4213,6 +4492,12 @@ mod tests {
             assert_eq!(event.surface, ShatterSurface::Floor);
             assert_eq!(event.balls.len(), 1);
             assert!((event.impact_speed - (2.0 * GRAVITY * 285.0).sqrt()).abs() < 0.1);
+
+            // A single frame can cross both the Dock and the floor below it.
+            let dock = Some(Rect::new(150., 660., 500., 40.));
+            let (desk, events) = drop_ball(260., true, dock, fps);
+            assert!(events.is_empty(), "{fps} fps");
+            assert_eq!(desk.balls().next().unwrap().y, 660. - 26.);
 
             let dock = Some(Rect::new(150.0, 640.0, 500.0, 60.0));
             let (_, events) = drop_ball(330.0, true, dock, fps);

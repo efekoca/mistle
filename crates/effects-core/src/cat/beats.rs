@@ -22,11 +22,14 @@ pub(super) struct Beats {
     snow_watch_ready: Ms,
     clock: Clock,
     ready: Ms,
+    /// Nothing new begins before this while she stays in the pose.
+    pub quiet: Ms,
     flake_ready: Ms,
     seated_due: Ms,
     recent_seated: [Option<(Beat, Ms)>; 2],
     reduced: bool,
     pub glance: f32,
+    lift: f64,
 }
 
 impl Default for Beats {
@@ -35,12 +38,14 @@ impl Default for Beats {
             due: [Ms::MAX; BEAT_COUNT],
             intervals: [None; BEAT_COUNT],
             active: None,
+            lift: 0.,
             attention: false,
             snow_watch: false,
             snow_watch_due: Ms::MAX,
             snow_watch_ready: 0,
             clock: Clock::default(),
             ready: 0,
+            quiet: 0,
             flake_ready: 0,
             seated_due: Ms::MAX,
             recent_seated: [None; 2],
@@ -52,7 +57,13 @@ impl Default for Beats {
 
 impl Beats {
     pub fn current(&self) -> Option<(Beat, f64)> {
-        self.active.map(|beat| (beat, self.clock.elapsed))
+        let beat = self.active?;
+        if beat == Beat::Follow {
+            // Follow the lift as far as the first high look, then follow the fall back down.
+            let down = escape::smooth(self.clock.elapsed / self.clock.duration as f64);
+            return Some((Beat::Watch, self.lift * (1. - down)));
+        }
+        Some((beat, self.clock.elapsed))
     }
 
     pub fn advance(&mut self, dt: Ms) {
@@ -64,6 +75,7 @@ impl Beats {
             self.finish_seated(beat, now);
             self.ready = now + timing.beat_gap;
         }
+        self.quiet = 0;
         self.attention = false;
         self.snow_watch = false;
         self.snow_watch_due = Ms::MAX;
@@ -105,6 +117,10 @@ impl Beats {
     ) {
         self.reduced = reduced;
         if reduced {
+            if matches!(self.active, Some(Beat::Follow | Beat::LookBack)) {
+                self.active = None;
+                self.attention = false;
+            }
             self.stop_flake(now, timing);
         }
         // Falling snow and the longer seated actions have their own triggers.
@@ -154,6 +170,33 @@ impl Beats {
         if let Some(glance) = glance {
             self.glance = glance;
         }
+    }
+
+    pub fn follow(&mut self, slope: f64) {
+        const HIGH: f64 = 2050.;
+        match self.active {
+            None => self.lift = 0.,
+            Some(Beat::Follow) => {
+                let target = HIGH * (slope / 2.).min(1.);
+                let dt = self.clock.elapsed;
+                self.lift += (target - self.lift).clamp(-dt * HIGH / LOWER_GAZE as f64, dt);
+            }
+            _ => return,
+        }
+        self.active = Some(Beat::Follow);
+        self.clock.reset(LOWER_GAZE);
+    }
+
+    // A downward throw can land before a dropped snowman would.
+    pub fn lower_gaze(&mut self, left: Ms) {
+        if self.active == Some(Beat::Follow) && self.clock.until(self.clock.duration) > left {
+            self.lift = self.current().unwrap().1;
+            self.clock.reset(left.max(1));
+        }
+    }
+
+    pub fn blink_once(&mut self, at: Ms) {
+        self.due[Beat::SlowBlink as usize] = at;
     }
 
     pub fn request(&mut self, beat: Beat, now: Ms) {
@@ -220,7 +263,7 @@ impl Beats {
     }
 
     pub fn seated(&self) -> bool {
-        self.active.is_some() && self.active == self.last_seated()
+        self.active.is_some() && !self.snow_watch && self.active == self.last_seated()
     }
 
     pub fn finishing_sit_action(&self) -> bool {
@@ -247,9 +290,10 @@ impl Beats {
         if self.snow_watch_due != Ms::MAX {
             return self.snow_watch_due.max(self.ready).max(now);
         }
-        (*self.due.iter().min().unwrap())
+        (*self.due[..Beat::CatchFlake as usize].iter().min().unwrap())
             .min(self.seated_due)
             .max(self.ready)
+            .max(self.quiet)
             .max(now)
     }
 

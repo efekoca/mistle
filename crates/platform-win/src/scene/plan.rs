@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use effects_core::retry::{RetryBackoff, now_ns};
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
     WORKGROUP, has_heap,
@@ -456,14 +457,13 @@ pub fn stage_bindings<R: Copy + Eq + fmt::Debug>(
 
 /// Lazy state for an optional scene pass compiled and allocated on first use.
 ///
-/// Failed initialization is latched so a broken pass logs once and degrades without retrying
-/// shader compilation every frame.
+/// What the driver refuses is asked for again later, not every frame: it can compile shaders.
 #[derive(Debug, Default)]
 pub enum LazyPass<T> {
     #[default]
     Empty,
     Ready(T),
-    Failed,
+    Failed(RetryBackoff),
 }
 
 impl<T> LazyPass<T> {
@@ -474,7 +474,7 @@ impl<T> LazyPass<T> {
     pub const fn as_ref(&self) -> Option<&T> {
         match self {
             Self::Ready(pass) => Some(pass),
-            Self::Empty | Self::Failed => None,
+            Self::Empty | Self::Failed(_) => None,
         }
     }
 
@@ -483,19 +483,31 @@ impl<T> LazyPass<T> {
         name: &str,
         init: impl FnOnce() -> Result<T, String>,
     ) -> Option<&mut T> {
-        if matches!(self, Self::Empty) {
-            match init() {
-                Ok(pass) => *self = Self::Ready(pass),
-                Err(err) => {
-                    eprintln!("platform-win: {name} pass disabled: {err}");
-                    *self = Self::Failed;
-                }
-            }
+        if !self.is_ready() {
+            self.try_at(now_ns(), name, init);
         }
         match self {
             Self::Ready(pass) => Some(pass),
-            Self::Empty | Self::Failed => None,
+            Self::Empty | Self::Failed(_) => None,
         }
+    }
+
+    fn try_at(&mut self, now: u64, name: &str, init: impl FnOnce() -> Result<T, String>) {
+        let mut retry = match self {
+            Self::Failed(retry) => *retry,
+            _ => RetryBackoff::REFUSED,
+        };
+        if !retry.is_due(now) {
+            return;
+        }
+        *self = init().map_or_else(
+            |err| {
+                eprintln!("platform-win: no {name} for now: {err}");
+                retry.record_failure(now);
+                Self::Failed(retry)
+            },
+            Self::Ready,
+        );
     }
 }
 
@@ -699,14 +711,20 @@ impl ScoopRing {
         if !self.has_pending() {
             return Some(0);
         }
+        let mut lost = false;
         while let Some(slot) = self.oldest_pending() {
             match try_read(slot) {
-                PollRead::Ready(total) => self.latest_total = total,
+                PollRead::Ready(total) => {
+                    self.latest_total = total;
+                    lost = false;
+                }
                 PollRead::Busy => return None,
-                PollRead::Error => {}
+                PollRead::Error => lost = true,
             }
             self.slots[slot] = None;
         }
+        // Copy again, or the next cut would be credited with the snow of this one.
+        self.missed |= lost;
         if self.missed {
             return None;
         }
@@ -951,6 +969,7 @@ mod tests {
         PlowAtlas,
         VisitorSprites,
         VisitorAtlas,
+        VisitorLayer,
         TreeSprites,
         TreeAtlas,
         SnowmanOutfit,
@@ -1364,6 +1383,18 @@ mod tests {
                             frame: usize,
                             plow_active: bool,
                             draw_flakes: bool| {
+            // A fading visitor is drawn by itself before everything else.
+            assert!(!tracker.is_bound(Physical::VisitorLayer));
+            tracker.bind_graphics(
+                &visitor_plan.visitor_vs,
+                &visitor_plan.visitor_fs,
+                vs_srvs,
+                ps_srvs,
+                |r| visitor_physical(r, next),
+            );
+            assert!(tracker.conflicts().is_empty(), "lone visitor conflict");
+            tracker.unbind_graphics_srvs(vs_srvs, ps_srvs);
+
             tracker.bind_graphics(
                 &star_path_plan.path_vs,
                 &star_path_plan.path_fs,
@@ -1392,6 +1423,18 @@ mod tests {
                 |r| visitor_physical(r, next),
             );
             assert!(tracker.conflicts().is_empty(), "visitor conflict");
+            tracker.bind_graphics(
+                &visitor_plan.layer_vs,
+                &visitor_plan.layer_fs,
+                vs_srvs,
+                ps_srvs,
+                |r| match r {
+                    visitor::VisitorResource::Atlas => Physical::VisitorLayer,
+                    other => visitor_physical(other, next),
+                },
+            );
+            assert!(tracker.is_bound(Physical::VisitorLayer));
+            assert!(tracker.conflicts().is_empty(), "visitor layer conflict");
 
             tracker.bind_graphics(&plan.snow_vs, &plan.snow_fs, vs_srvs, ps_srvs, |r| {
                 physical(r, next)
@@ -1695,7 +1738,7 @@ mod tests {
     }
 
     #[test]
-    fn lazy_pass_initializes_once_and_latches_failures_without_retrying() {
+    fn lazy_pass_initializes_once_and_asks_again_later_after_a_failure() {
         let mut ok_pass = LazyPass::default();
         assert!(!ok_pass.is_ready());
         assert!(ok_pass.as_ref().is_none());
@@ -1735,6 +1778,11 @@ mod tests {
             None
         );
         assert_eq!(attempts, 1);
+        let LazyPass::Failed(retry) = &failed_pass else {
+            panic!("the refusal was forgotten");
+        };
+        failed_pass.try_at(retry.next_retry_ns().unwrap(), "broken", || Ok(1));
+        assert_eq!(failed_pass.as_ref(), Some(&1));
     }
 
     #[test]
@@ -1774,10 +1822,25 @@ mod tests {
             }
         });
         assert_eq!(partial, None);
-        assert_eq!(ring.poll(|_| PollRead::Error), Some(3));
+        // The newest copy is lost, so the total is not known until the next one.
+        assert_eq!(ring.poll(|_| PollRead::Error), None);
+        assert!(ring.has_pending());
         ring.acquire_copy_slot().unwrap();
-        assert_eq!(ring.poll(|_| PollRead::Error), Some(0));
+        assert_eq!(ring.poll(|_| PollRead::Ready(5)), Some(6));
         assert!(!ring.has_pending());
+    }
+
+    #[test]
+    fn a_failed_read_never_moves_its_snow_to_the_next_cut() {
+        let idle = *Snow::new(256.0, 128.0, DENSITIES[0].1, 30.0).step(&[], &[]);
+        let mut ring = ScoopRing::new();
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Error), None);
+        assert!(ring.should_copy(&idle));
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Ready(101)), Some(101));
+        ring.acquire_copy_slot().unwrap();
+        assert_eq!(ring.poll(|_| PollRead::Ready(122)), Some(21));
     }
 
     #[test]

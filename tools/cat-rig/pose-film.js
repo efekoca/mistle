@@ -15,6 +15,7 @@ const padY = 0.1173;
 //   fore        [side, lift, along, toes, tuck of the elbow], toes positive when they point down
 //   hind        [side, lift, along, toes, heel]
 //   head        [side, up, along] from the chest, look its turn, eyes how far the pupils have wandered
+//   sway        how far the hips are to one side
 //   tail        pitch at five points along the plume, then its sweep at three
 export const blend = (a, b, t) =>
   typeof a === 'number' ? mix(a, b, t)
@@ -47,7 +48,7 @@ export function dress(cat, pose) {
   const [chestY, chestZ, chestPitch] = pose.chest;
   const pitch = -Math.atan2(chestY - hipY, chestZ - hipZ);
   const up = v(0, 1, 0).applyQuaternion(q(pitch));
-  const at = (t, lift) => v(0, mix(hipY, chestY, t), mix(hipZ, chestZ, t)).addScaledVector(up, lift);
+  const at = (t, lift) => v((pose.sway ?? 0) * (1 - t), mix(hipY, chestY, t), mix(hipZ, chestZ, t)).addScaledVector(up, lift);
   place(hips, at(0, 0), q(hipPitch));
   place(lumbar, at(1 / 3, pose.arch), q(mix(pitch, hipPitch, 0.37)));
   place(ribs, at(2 / 3, pose.arch), q(mix(pitch, chestPitch, 0.4)));

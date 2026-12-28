@@ -238,6 +238,7 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
         }
       },
       onKeyDown: (e) => {
+        if (e.isComposing) return;
         if (e.key === "Enter") {
           e.preventDefault();
           submitCustom();
@@ -325,6 +326,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
         label: "Density",
         choices: state.densities || [],
         value: automatic ? null : state.density,
+        allowReselect: state.snowfall === false || state.previewing,
         kind: "density",
         focusPrefix: "snow-density",
         onChange: (name) => send({ type: "set_density", name }),
@@ -383,7 +385,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   // Wind 4-segment radio group + Keep Steady / Let It Rest
   const windHeaderRight = [];
   const resting = automatic ? null : state.wind_resting;
-  if (resting === true && !state.previewing) {
+  if (resting === true) {
     windHeaderRight.push(
       createButton("Keep Steady", {
         compact: true,
@@ -447,6 +449,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
       label: "Wind",
       choices: state.winds || [],
       value: automatic ? null : state.wind,
+      allowReselect: resting || state.wind_held || state.previewing,
       kind: "wind",
       focusPrefix: "snow-wind",
       ariaDescribedBy: windBadge ? "wind-mode-badge" : null,

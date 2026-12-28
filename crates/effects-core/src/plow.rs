@@ -4,6 +4,7 @@ use crate::Rect;
 use crate::lane::{Lane, Track};
 use crate::objects::shelf;
 use crate::star_path::{self, Stage};
+use std::cell::Cell;
 
 /// Rigid parts use point coordinates relative to the centre of the two ground contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,10 @@ const REAR: f64 = 60.0;
 const RADIUS: f64 = 17.0;
 const REAR_AXLE: f64 = 33.0;
 const INTERVAL: f64 = 12.0 * 60.0;
+/// The longest it holds off for a cat in its way, in seconds, and the points of it that hardly
+/// show as it comes in.
+const PATIENCE: f64 = 3.0;
+const UNSEEN: f64 = 12.0;
 
 /// Keep pushing until the curved face (9 pt behind the tip) and its load clear the edge.
 pub const BLADE_RUNOUT: f32 = 16.0;
@@ -51,6 +56,7 @@ fn lane([width, height]: [f64; 2], dock: Option<Rect>) -> Lane {
             right: (d.x + d.width).min(width),
             y: d.y,
             dock: true,
+            beside: false,
         }
     } else {
         Lane {
@@ -58,6 +64,7 @@ fn lane([width, height]: [f64; 2], dock: Option<Rect>) -> Lane {
             right: width,
             y: height,
             dock: false,
+            beside: false,
         }
     }
 }
@@ -71,6 +78,8 @@ struct Trip {
     automatic: bool,
     track: Track,
     travelled: f64,
+    /// Points it holds back by. The cat asks for that, and only borrows the plow.
+    held: Cell<f64>,
     elapsed: f64,
     staged: bool,
     exit_right: Option<f64>,
@@ -78,18 +87,43 @@ struct Trip {
 
 impl Trip {
     fn tip(&self) -> f64 {
-        self.track.began.left + self.travelled
+        self.track.began.left + self.travelled - self.held.get()
+    }
+
+    fn unseen(&self, tip: f64) -> bool {
+        tip <= self.track.lane.left + UNSEEN
     }
 }
 
 /// Per-display clock. Only active simulation frames advance it; sleep never builds up a queue.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Plow {
     idle: f64,
     trip: Option<Trip>,
+    scale: f64,
+}
+
+impl Default for Plow {
+    fn default() -> Self {
+        Self::with_scale(1.)
+    }
 }
 
 impl Plow {
+    /// The vehicle scales about the blade tip.
+    pub fn with_scale(scale: f32) -> Self {
+        Self {
+            idle: 0.,
+            trip: None,
+            scale: f64::from(scale),
+        }
+    }
+
+    /// From the tip of the blade to the tail.
+    pub fn length(&self) -> f64 {
+        (TIP + REAR) * self.scale
+    }
+
     pub fn running(&self) -> bool {
         self.trip.is_some()
     }
@@ -103,14 +137,14 @@ impl Plow {
         let trip = self.trip.as_ref()?;
         let lane = trip.track.lane;
         let tip = trip.tip();
-        let rear = tip - TIP - REAR;
+        let rear = tip - self.length();
         let right = trip.exit_right.unwrap_or(lane.right);
         if tip <= lane.left || rear >= right {
             return None;
         }
         let x0 = rear.max(lane.left);
         let x1 = (tip + f64::from(BLADE_RUNOUT)).min(lane.right);
-        let height = 90.0;
+        let height = 90.0 * self.scale;
         (x1 > x0).then(|| Rect::new(x0, lane.y - height, x1 - x0, height))
     }
 
@@ -120,14 +154,31 @@ impl Plow {
         Some([trip.tip(), speed(trip.track.began)])
     }
 
+    /// The seconds by which it can still hold off. None are left once it shows.
+    pub fn patience(&self) -> f64 {
+        let hidden = self.trip.as_ref().filter(|t| t.unseen(t.tip()));
+        // Rounding must not leave less than nothing.
+        hidden.map_or(0., |t| {
+            (PATIENCE - t.held.get() / speed(t.track.began)).max(0.)
+        })
+    }
+
+    /// Come in this many seconds later.
+    pub fn hold_off(&self, seconds: f64) {
+        if let Some(trip) = &self.trip {
+            let points = speed(trip.track.began) * seconds.min(self.patience());
+            trip.held.set(trip.held.get() + points);
+        }
+    }
+
     /// The middle of what shows of it, or the end of the lane where it is about to come in.
     /// `None` once it is out of sight.
     pub fn sight(&self) -> Option<f64> {
         let [tip, _] = self.approach()?;
         let trip = self.trip.as_ref()?;
         let Lane { left, right, .. } = trip.track.lane;
-        let rear = tip - TIP - REAR;
-        let shows = trip.exit_right.is_none() && rear < right - REMNANT;
+        let rear = tip - self.length();
+        let shows = trip.exit_right.is_none() && rear < right - self.remnant();
         shows.then(|| 0.5 * (tip.clamp(left, right) + rear.clamp(left, right)))
     }
 
@@ -135,8 +186,15 @@ impl Plow {
     pub fn leaves(&self) -> Option<[f64; 2]> {
         self.sight()?;
         let [tip, speed] = self.approach()?;
-        let end = self.trip.as_ref()?.track.lane.right - REMNANT;
-        Some([(end + TIP + REAR - tip) / speed, end + 0.5 * REMNANT])
+        let end = self.trip.as_ref()?.track.lane.right - self.remnant();
+        Some([
+            (end + self.length() - tip) / speed,
+            end + 0.5 * self.remnant(),
+        ])
+    }
+
+    fn remnant(&self) -> f64 {
+        REMNANT * self.scale
     }
 
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
@@ -152,6 +210,7 @@ impl Plow {
             automatic,
             track: Track::new(lane),
             travelled: 0.0,
+            held: Cell::new(0.0),
             elapsed: 0.0,
             staged: lane.dock && star_path::fits(lane.length(), lane.y),
             exit_right: None,
@@ -192,6 +251,7 @@ impl Plow {
                 self.begin(lane(size, dock), true);
             }
         }
+        let length = self.length();
         let trip = self.trip.as_mut()?;
         // A changing Dock length just moves the vehicle's clip edges.
         if !trip.track.follow(lane(size, dock), dt) {
@@ -211,7 +271,7 @@ impl Plow {
         trip.travelled += speed * dt;
         trip.elapsed += dt;
         let tip = trip.tip();
-        let rear = tip - TIP - REAR;
+        let rear = tip - length;
         // Only the closing fir follows the Dock once the vehicle has left.
         let right = trip.exit_right.unwrap_or(lane.right);
         if rear >= right {
@@ -222,6 +282,12 @@ impl Plow {
             trip.exit_right = Some(right);
         }
 
+        // It can still be held off until it shows, so the snow up to there waits for it.
+        let previous = if trip.unseen(previous) {
+            lane.left
+        } else {
+            previous
+        };
         // The bucket still holds snow when the tip crosses the edge. The tire,
         // however, can only leave a track on the lane itself.
         let blade_end = right + f64::from(BLADE_RUNOUT);
@@ -274,8 +340,8 @@ impl Plow {
                     },
                 reduced,
             },
-            sweep: contact(0.0, blade_end),
-            tire: contact(TIP + REAR_AXLE, right),
+            sweep: contact(0.0, blade_end).filter(|_| !trip.unseen(tip)),
+            tire: contact((TIP + REAR_AXLE) * self.scale, right),
             on_dock: lane.dock,
         })
     }
@@ -339,6 +405,30 @@ mod tests {
             assert!((samples as f64 - duration).abs() <= 1.001);
             assert_eq!(on_lane, 10 * fps as usize);
             assert!(!plow.running());
+        }
+    }
+
+    #[test]
+    fn the_scaled_rear_wheel_leaves_a_track_from_the_start_of_the_lane() {
+        const SCALE: f32 = 0.58;
+        for dock in [None, DOCK] {
+            let mut plow = Plow::with_scale(SCALE);
+            plow.start(SIZE, dock);
+            let lane = lane(SIZE, dock);
+            let mut end = lane.left as f32;
+            while let Some(f) = plow.step(1. / 30., SIZE, dock, false, false) {
+                let [left, right] = f.pose.clip;
+                if let Some([from, to]) = f.tire {
+                    assert_eq!(from, end);
+                    end = to;
+                }
+                let axle = f.pose.anchor[0] + 100. - 133. * SCALE;
+                assert!(
+                    (end - axle.clamp(left, right)).abs() < 0.001,
+                    "{end} vs {axle}"
+                );
+            }
+            assert_eq!(end, lane.right as f32);
         }
     }
 
@@ -414,13 +504,65 @@ mod tests {
     }
 
     #[test]
-    fn an_onlooker_never_sees_it_beyond_the_lane() {
-        for (dock, [left, right]) in [(DOCK, [126., 1386.]), (None, [0., SIZE[0]])] {
+    fn it_holds_off_for_a_while_but_only_out_of_sight() {
+        for dock in [DOCK, None] {
             let mut plow = Plow::default();
+            assert_eq!(plow.patience(), 0.);
+            plow.start(SIZE, dock);
+            let first = plow.step(0.01, SIZE, dock, false, false).unwrap();
+            assert_eq!((first.sweep, plow.patience()), (None, PATIENCE));
+            let [tip, speed] = plow.approach().unwrap();
+            plow.hold_off(1.2);
+            assert_eq!(plow.approach().unwrap()[0], tip - 1.2 * speed);
+            // Asked for more than it has left.
+            plow.hold_off(9.);
+            assert_eq!(plow.patience(), 0.);
+            assert!((plow.approach().unwrap()[0] - (tip - PATIENCE * speed)).abs() < 1e-9);
+            assert_eq!(plow.bounds(), None);
+
+            let mut waited = 0.01;
+            while plow.bounds().is_none() {
+                // The firs are up all the while.
+                let stage = plow.step(0.01, SIZE, dock, false, false).unwrap().stage;
+                waited += 0.01;
+                assert_eq!(stage.is_some(), dock.is_some());
+            }
+            let grow = if dock.is_some() { star_path::GROW } else { 0. };
+            assert!((waited - PATIENCE - grow).abs() < 0.02, "{waited}");
+            while plow.approach().unwrap()[0] < 200. {
+                plow.step(0.01, SIZE, dock, false, false);
+            }
+            let here = plow.approach();
+            assert_eq!(plow.patience(), 0.);
+            plow.hold_off(1.);
+            assert_eq!(plow.approach(), here);
+        }
+    }
+
+    #[test]
+    fn it_never_has_less_than_no_patience_left() {
+        for width in 800..2600 {
+            let size = [f64::from(width), 982.];
+            let mut plow = Plow::default();
+            plow.start(size, None);
+            plow.step(1. / 15., size, None, false, false);
+            plow.hold_off(PATIENCE);
+            assert!((0. ..1e-9).contains(&plow.patience()), "{width}");
+        }
+    }
+
+    #[test]
+    fn an_onlooker_never_sees_it_beyond_the_lane() {
+        let lanes = [(DOCK, [126., 1386.]), (None, [0., SIZE[0]])];
+        for (scale, (dock, [left, right])) in
+            [1., 0.58].into_iter().flat_map(|s| lanes.map(|l| (s, l)))
+        {
+            let mut plow = Plow::with_scale(scale);
+            let remnant = REMNANT * f64::from(scale);
             assert_eq!(plow.sight(), None);
             plow.start(SIZE, dock);
             let (mut seen, mut left_at) = (vec![], vec![]);
-            let mut gone = 0.;
+            let (mut gone, mut tail) = (0., 0.);
             while plow.step(0.01, SIZE, dock, false, false).is_some() {
                 let Some(x) = plow.sight() else {
                     assert_eq!(plow.leaves(), None);
@@ -438,9 +580,11 @@ mod tests {
                     assert!((x - middle).abs() < 1e-6);
                 }
                 seen.push(x);
+                tail = plow.approach().unwrap()[0] - 160. * f64::from(scale);
             }
             assert!(seen.is_sorted() && (seen[0] - left).abs() < 1.);
-            assert!((right - seen.last().unwrap() - 0.5 * REMNANT).abs() < 1.);
+            assert!((right - seen.last().unwrap() - 0.5 * remnant).abs() < 1.);
+            assert!((tail - right + remnant).abs() < 2.);
             // It knew all the time when and where that would be.
             for (at, end) in left_at {
                 assert!((at - 0.01 * seen.len() as f64).abs() < 0.011, "{at}");
@@ -448,6 +592,26 @@ mod tests {
             }
             // The fir takes a while to close behind it.
             assert_eq!(gone > star_path::GROW, dock.is_some());
+        }
+    }
+
+    #[test]
+    fn the_pass_is_over_when_the_drawn_tail_has_left() {
+        for scale in [1., 0.58] {
+            for (dock, right) in [(None, SIZE[0]), (DOCK, 1386.)] {
+                let mut plow = Plow::with_scale(scale);
+                plow.start(SIZE, dock);
+                let (mut rear, mut opacity) = (0., 0.);
+                while let Some(frame) = plow.step(0.01, SIZE, dock, false, false) {
+                    if opacity > 0. && frame.pose.opacity == 0. {
+                        break;
+                    }
+                    rear = f64::from(frame.pose.anchor[0]) + TIP - plow.length();
+                    opacity = frame.pose.opacity;
+                }
+                assert!((right - rear - 1.).abs() < 1.1, "{scale}: {rear}");
+                assert!(dock.is_some() || opacity < 0.01, "{scale}: {opacity}");
+            }
         }
     }
 
@@ -476,8 +640,8 @@ mod tests {
                 assert_eq!(entry.sweep, None);
                 assert_eq!(entry.pose.opacity, 0.);
             }
-            let first = plow.step(0.05, SIZE, WIDE_DOCK, false, reduced).unwrap();
-            assert_eq!(first.sweep, Some([46., 53.1]));
+            let mut sweep = || plow.step(0.05, SIZE, WIDE_DOCK, false, reduced)?.sweep;
+            assert_eq!([sweep(), sweep()], [None, Some([46., 60.2])]);
         }
     }
 
@@ -523,7 +687,7 @@ mod tests {
     fn a_dock_that_sinks_ends_the_pass_without_sweeping_below() {
         let mut plow = Plow::default();
         plow.start(SIZE, DOCK);
-        let first = plow.step(0.8, SIZE, DOCK, false, false).unwrap();
+        let first = plow.step(0.9, SIZE, DOCK, false, false).unwrap();
         assert!(first.sweep.is_some());
         let sunk = Some(Rect::new(126., 925., 1260., 57.));
         assert_eq!(plow.step(0.04, SIZE, sunk, false, false), None);

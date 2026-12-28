@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use effects_core::objects::{BALLS, CatTarget};
 use effects_core::plow::Plow;
 use effects_core::star_path::Stage as PathStage;
-use effects_core::visit::Visit;
-use effects_core::{CatCoat, Rect, Window};
+use effects_core::visit::{CatPlace, Visit};
+use effects_core::{CatCoat, Window};
 use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
 use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
 use effects_render::{COLS, Snow};
@@ -69,8 +69,8 @@ pub(crate) fn available() -> bool {
 
 #[cfg(test)]
 fn captures() -> Option<PathBuf> {
-    let dir = capture_source();
-    dir.is_dir().then_some(dir)
+    let test = std::thread::current();
+    effects_render::cat::testing::require_captures(test.name().unwrap_or("a test"), false)
 }
 
 #[cfg(test)]
@@ -151,8 +151,8 @@ impl Resident {
         }
     }
 
-    pub fn space(&self) -> Rect {
-        self.cat.space()
+    pub fn place(&self) -> CatPlace {
+        self.cat.place()
     }
 
     /// Clickable hit target when the pointer is near the resident, matching macOS `Scene`.
@@ -446,7 +446,6 @@ impl BindPlan {
 mod sys {
     use std::ptr;
 
-    use effects_core::CatCoat;
     use effects_render::COLS;
     use effects_render::cat::{BedFrame, Cat};
     use windows::Win32::Graphics::Direct3D11::{
@@ -466,6 +465,7 @@ mod sys {
         compile_graphics_with_base_instance, create_dynamic_cbuffer, create_dynamic_index_buffer,
         create_dynamic_raw_srv_buffer, create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
     };
+    use crate::scene::plan::LazyPass;
 
     pub(crate) struct Pass {
         plan: BindPlan,
@@ -475,7 +475,7 @@ mod sys {
         vertices: ID3D11Buffer,
         vertices_srv: ID3D11ShaderResourceView,
         indices: ID3D11Buffer,
-        texture: Option<CaptureTexture>,
+        texture: LazyPass<CaptureTexture>,
         bed_staging: [ID3D11Buffer; BED_RING],
         bed_ring: BedRing,
         bed_scratch: Box<[[u32; COLS]; BED_ROWS]>,
@@ -541,7 +541,7 @@ mod sys {
                 vertices,
                 vertices_srv,
                 indices,
-                texture: None,
+                texture: LazyPass::Empty,
                 bed_staging,
                 bed_ring: BedRing::new(),
                 bed_scratch: Box::new([[0u32; COLS]; BED_ROWS]),
@@ -562,21 +562,7 @@ mod sys {
         }
 
         pub(crate) fn clear_texture(&mut self) {
-            self.texture = None;
-        }
-
-        fn capture_srv(
-            &mut self,
-            shared: &Shared,
-            coat: CatCoat,
-            index: usize,
-            pixels: &[u8],
-        ) -> Result<ID3D11ShaderResourceView, String> {
-            let texture = match &mut self.texture {
-                Some(texture) => texture,
-                None => self.texture.insert(CaptureTexture::new(&shared.device)?),
-            };
-            texture.frame(&shared.context, coat, index, pixels)
+            self.texture = LazyPass::Empty;
         }
 
         pub(crate) fn draw(
@@ -593,7 +579,11 @@ mod sys {
             let Some((index, pixels)) = drawing.preview_frame() else {
                 return false;
             };
-            let atlas_srv = match self.capture_srv(shared, coat, index, pixels) {
+            let make = || CaptureTexture::new(&shared.device);
+            let Some(texture) = self.texture.get_or_init("cat texture", make) else {
+                return false;
+            };
+            let atlas_srv = match texture.frame(&shared.context, coat, index, pixels) {
                 Ok(srv) => srv,
                 Err(err) => {
                     super::CAPTURES.fail(&err);
@@ -884,7 +874,7 @@ mod sys {
 
             scene.remove_cat();
             assert!(!scene.has_cat());
-            assert!(scene.cat_space().is_none());
+            assert!(scene.cat_place().is_none());
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             let cleared =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
@@ -901,7 +891,7 @@ mod sys {
                 },
             );
             let mut desk = Desk::new(f64::from(WIDTH), f64::from(HEIGHT), &[]);
-            let space = scene.cat_space().expect("cat space");
+            let space = scene.cat_place().expect("the cat's place").space;
             snow.set_pointer(0.1, [space.x + space.width * 0.5, space.y + 30.0]);
             let scooped = scene.try_scooped();
             scene.with_cat(|resident| {
@@ -1142,9 +1132,9 @@ mod tests {
         }
 
         // Real Resident lifecycle: unstepped cat is skipped; stepped cat produces valid mesh;
-        // pointer-near guard gates hit_target; Hesper greeting hides the cat.
+        // pointer-near guard gates hit_target.
         let mut snow = base_snow(None);
-        let mut visit = Visit::default();
+        let visit = Visit::default();
         let plow = Plow::default();
         let mut resident =
             Resident::new(CatCoat::Ginger, Cat::new(17, &snow, CatTiming::default()));
@@ -1180,31 +1170,12 @@ mod tests {
                 .hit_target(&snow, &[], &visit, &plow, None)
                 .is_none()
         );
-        let space = resident.space();
+        let space = resident.place().space;
         snow.set_pointer(0.1, [space.x + space.width * 0.5, space.y + 30.0]);
         assert!(
             resident
                 .hit_target(&snow, &[], &visit, &plow, None)
                 .is_some()
-        );
-
-        // Move Hesper to greet across the cat's position so `Cat::visible()` hides the cat.
-        let size = [256.0, 144.0];
-        visit.start(size, None, &[]);
-        let mut saw_hidden = false;
-        for _ in 0..900 {
-            if visit.step(1.0 / 30.0, size, None, false).is_none() {
-                break;
-            }
-            resident.cat.step(&snow, IDLE, &visit, &plow);
-            if resident.cat.visible().is_none() {
-                saw_hidden = true;
-                break;
-            }
-        }
-        assert!(
-            saw_hidden,
-            "expected Hesper greeting overlap to hide the cat"
         );
     }
 

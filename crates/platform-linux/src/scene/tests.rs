@@ -511,7 +511,7 @@ fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
     // The floor has a column every two points.
     assert!(floor[..240].iter().filter(|&&h| h > 0).count() > 120);
     if captures_path().join("ginger.mcat").is_file() {
-        let space = cat.space();
+        let space = cat.place().space;
         let body = Rect::new(space.x + 24.0, space.y + 16.0, space.width - 48.0, 30.0);
         let fur = cover(&picture, body);
         println!("she covers {fur:.3} of {body:?}");

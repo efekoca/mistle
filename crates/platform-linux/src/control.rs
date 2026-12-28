@@ -317,6 +317,8 @@ impl Control {
             snowplow_running: Some(self.event == panel::Event::Plow),
             snowplow_available: Some(self.lively && self.event != panel::Event::Hesper),
             cat_enabled: self.cats.then(|| s.cat_enabled()),
+            cozy_box: self.cats.then(|| s.cozy_box()),
+            cat_purr: None,
             cat_coat: self.cats.then(|| s.cat_coat()),
             cat_name: self.cats.then(|| s.cat_name().to_owned()),
             cat_default_name: self.cats.then(|| DEFAULT_CAT_NAME.to_owned()),

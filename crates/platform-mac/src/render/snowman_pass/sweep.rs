@@ -206,6 +206,30 @@ fn reduced_motion_on_the_dock() {
 }
 
 #[test]
+fn a_ball_in_the_cats_paws_does_not_block_front_layer_gathering() {
+    let mut stage = Stage::new(1);
+    let mut desk = Desk::new(W as f64, H as f64, &[]);
+    let windows = [Window {
+        id: 1,
+        frame: Rect::new(80., 60., 180., 170.),
+        seen: 0.,
+    }];
+    stage.snow.set_dock(Some(SHELF));
+    stage.snow.step(&windows, &[]);
+    stage.snow.set_pointer(0., [120., SHELF.y - 1.]);
+    stage.paint(&windows, &[seed(&stage, DOCK, DEPTH)]);
+    stage.snow.set_pointer(0.1, [140., SHELF.y - 1.]);
+    stage
+        .snow
+        .step_objects(&mut desk, ObjectLayer::Front, &windows, 0.1, Some(0));
+    // The cat draws the first ball itself, clearing its bit in the front layer.
+    stage.snow.set_foreground(!1, true);
+    stage.paint(&windows, &[]);
+    assert_eq!(stage.snow.params().gather_slot, DOCK as u32);
+    assert!(stage.scene.scooped() > 1);
+}
+
+#[test]
 fn metered_sweep_to_the_left() {
     let mut stage = Stage::new(1);
     let mut desk = Desk::new(W as f64, H as f64, &[]);

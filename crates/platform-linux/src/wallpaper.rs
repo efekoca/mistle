@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use effects_core::Settings;
-use effects_core::wallpaper::change::{DIFFERENT, Display, Plan};
+use effects_core::wallpaper::change::{DIFFERENT, Display, Plan, Shown};
 use effects_core::wallpaper::library::Library;
 use effects_core::wallpaper::schedule::TimeOfDay;
 use serde::{Deserialize, Serialize};
@@ -270,6 +270,8 @@ impl<S: Shell> Wallpapers<S> {
                 key,
                 current: Some(desk.look.text()),
                 ours,
+                // Every desktop has its own key here.
+                mark: None,
                 target: match next.wallpaper {
                     true => Some(self.target(next.scene(), desk, now)?.text()),
                     false => None,
@@ -291,9 +293,10 @@ impl<S: Shell> Wallpapers<S> {
         let current = |index: usize| {
             let desks = self.shell.desks().ok()?;
             let desk = desks.into_iter().find(|desk| desk.id == ids[index])?;
-            Some(desk.look.text())
+            let (url, mark) = (desk.look.text(), None);
+            Some(Shown { url, mark })
         };
-        let set = |index: usize, text: &str, _| {
+        let set = |index: usize, text: &str, _: Option<&str>| {
             let look = serde_json::from_str(text).map_err(|e| e.to_string())?;
             self.shell.dress(ids[index], &look)
         };

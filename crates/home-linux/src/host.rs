@@ -1,8 +1,8 @@
 //! What the page asks for and what it is told, without the window itself.
 
 use std::cell::Cell;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use effects_core::ipc::Command;
 use home_win::bridge::{
@@ -10,12 +10,12 @@ use home_win::bridge::{
     validate_png_bytes,
 };
 use home_win::client::ClientState;
-use home_win::paths::{atomic_write, load_tour_completed, save_tour_completed};
+use home_win::paths::{load_tour_completed, save_tour_completed};
 use home_win::protocol::{
     HostToUi, LineError, PreviewMode, UiToHost, WallpaperPreviewInfo, format_command_line,
     format_set_wallpaper_time_line, parse_ui_message,
 };
-use home_win::video::Mp4ExportParams;
+use home_win::video::{Destination, Mp4ExportParams, NAME_TAKEN};
 use home_win::webview::{NavigationAction, classify_navigation};
 use serde::Deserialize;
 
@@ -392,7 +392,7 @@ impl<S: Shell> Host<S> {
         let Some(place) = place.filter(|_| !given_up) else {
             return self.clip_done(job_id, Err(None));
         };
-        match Movie::create(&place, job_id, params) {
+        match Movie::create(Destination::chosen(place), job_id, params) {
             Ok(movie) => {
                 self.clip = Some(Clip::Made(job_id, Box::new(movie)));
                 self.post(&[HostToUi::ExportProgress {
@@ -444,14 +444,11 @@ impl<S: Shell> Host<S> {
         let Some((request_id, png)) = self.saving.take() else {
             return;
         };
-        let saved = match &place {
-            Some(place) => atomic_write(place, &png)
-                .map_err(|e| Some(format!("Couldn’t save the picture: {e}"))),
+        let saved = match place.map(Destination::chosen) {
+            Some(place) => place.save_png(&png).map(|()| place.path).map_err(Some),
             None => Err(None),
         };
-        if saved.is_ok() {
-            self.saved = place;
-        }
+        let saved = saved.map(|place| self.saved = Some(place));
         self.post(&[HostToUi::ActionResult {
             request_id,
             ok: saved.is_ok(),
@@ -481,8 +478,11 @@ fn tour_file(folder: &Path) -> PathBuf {
     folder.join("home-tour.json")
 }
 
-fn unsaved(e: &std::io::Error) -> String {
-    format!("Couldn’t save the clip: {e}")
+fn unsaved(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::AlreadyExists => NAME_TAKEN.into(),
+        _ => format!("Couldn’t save the clip: {e}"),
+    }
 }
 
 fn picture(base64: &str) -> Result<Vec<u8>, String> {

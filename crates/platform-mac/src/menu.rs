@@ -11,18 +11,18 @@ use dispatch2::DispatchQueue;
 use effects_core::Settings;
 use effects_core::ipc::Snowballs;
 use effects_core::objects::SnowballScope;
-use effects_core::panel::{Action, Context, Event, Panel, Status};
+use effects_core::panel::{Action, Context, Panel, Status};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSEventMask,
-    NSImage, NSPanel, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem,
+    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSEvent,
+    NSEventMask, NSImage, NSPanel, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem,
     NSVariableStatusItemLength,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{NSObjectProtocol, NSPointInRect, NSString, ns_string};
 
 use crate::{control, hide, hit, overlay, pause, render};
 use window::OpenPanel;
@@ -76,26 +76,63 @@ thread_local! {
 /// as a click elsewhere would. When it then arrives here, it must not open the panel again.
 const SAME_CLICK: Duration = Duration::from_millis(300);
 
-/// Says how to bring back what is hidden.
-pub(crate) fn hint(mtm: MainThreadMarker) -> Retained<NSPanel> {
-    let hint = view::Hint::new(mtm);
-    let level = CGWindowLevelKey::DesktopIconWindowLevelKey;
-    let panel = overlay::bare(mtm, hint.frame(), level, 1);
-    panel.setContentView(Some(&hint));
-    panel
+/// What still works while everything else is hidden, and how to bring that back.
+pub(crate) struct Bar {
+    window: Retained<NSPanel>,
+    view: Retained<view::Bar>,
+    screen: RefCell<Option<String>>,
 }
 
-/// Puts the hint low on the screen the pointer is on.
-pub(crate) fn place_hint(hint: &NSPanel) {
-    let screen = hit::under_pointer(hint.mtm()).or_else(|| NSScreen::mainScreen(hint.mtm()));
-    let Some(screen) = screen.map(|s| s.frame()) else {
-        return;
-    };
-    let size = hint.frame().size;
-    hint.setFrameOrigin(CGPoint::new(
-        (screen.mid().x - size.width / 2.).round(),
-        (screen.min().y + 0.16 * screen.size.height).round(),
-    ));
+impl Bar {
+    pub(crate) fn new(mtm: MainThreadMarker, activate: fn(Action)) -> Self {
+        let view = view::Bar::new(mtm, model(None).stage(), activate);
+        let level = CGWindowLevelKey::OverlayWindowLevelKey;
+        let window = overlay::bare(mtm, view.frame(), level, 1);
+        window.setTitle(ns_string!("Mistle"));
+        window.setHasShadow(true);
+        window.setAlphaValue(0.0);
+        window.setContentView(Some(&view));
+        Self {
+            window,
+            view,
+            screen: RefCell::default(),
+        }
+    }
+
+    /// Low on the screen the pointer is on.
+    pub(crate) fn show(&self) {
+        let mtm = self.window.mtm();
+        let under = hit::under_pointer(mtm).or_else(|| NSScreen::mainScreen(mtm));
+        let Some(screen) = under else { return };
+        self.screen.replace(Some(crate::screen_key(&screen)));
+        self.update();
+        let (frame, size) = (screen.frame(), self.window.frame().size);
+        self.window.setFrameOrigin(CGPoint::new(
+            (frame.mid().x - size.width / 2.).round(),
+            (frame.min().y + 0.1 * frame.size.height).round(),
+        ));
+        self.window.orderFrontRegardless();
+        self.window.setIgnoresMouseEvents(false);
+        pause::set_alpha(&self.window, 1.0, 0.4, None);
+    }
+
+    pub(crate) fn fade(&self) {
+        self.window.setIgnoresMouseEvents(true);
+        pause::set_alpha(&self.window, 0.0, 0.6, None);
+    }
+
+    pub(crate) fn close(&self) {
+        self.window.orderOut(None);
+    }
+
+    pub(crate) fn update(&self) {
+        self.view
+            .update(model(self.screen.borrow().as_deref()).stage());
+    }
+
+    pub(crate) fn has_pointer(&self) -> bool {
+        NSPointInRect(NSEvent::mouseLocation(), self.window.frame())
+    }
 }
 
 fn update_button(items: &Items) {
@@ -165,7 +202,7 @@ fn model(screen: Option<&str>) -> Panel {
 }
 
 pub(crate) fn refresh_panel() {
-    if !OPEN.with_borrow(Option::is_some) || PENDING.replace(true) {
+    if !OPEN.with_borrow(Option::is_some) && !hide::active() || PENDING.replace(true) {
         return;
     }
     // Save callbacks can still hold the settings borrow. Read once after the whole change.
@@ -174,6 +211,7 @@ pub(crate) fn refresh_panel() {
         if let Some(panel) = OPEN.with_borrow(Clone::clone) {
             panel.update();
         }
+        hide::refresh();
     });
 }
 
@@ -205,24 +243,17 @@ fn perform(action: Action) {
                 confirm_removal(mtm, key);
             }
         }
-        _ => {
-            if let Some(command) = action.command(&control::settings())
-                && let Err(reason) = control::apply(command, None)
-            {
-                match action {
-                    Action::Make => hit::placement_failed(&reason),
-                    Action::UndoRemove => {
-                        let alert = NSAlert::new(mtm);
-                        alert.setMessageText(ns_string!("No Snowballs Were Restored"));
-                        alert.setInformativeText(&NSString::from_str(&reason));
-                        crate::run_alert(&alert);
-                    }
-                    Action::Plow => event_failed(Event::Plow, &reason),
-                    Action::Invite => event_failed(Event::Hesper, &reason),
-                    _ => {}
-                }
-            }
-        }
+        _ => run(action),
+    }
+}
+
+/// Sends the command of an action, or says why it can't be done.
+pub(crate) fn run(action: Action) {
+    let Some(command) = action.command(&control::settings()) else {
+        return;
+    };
+    if let Err(reason) = control::apply(command, None) {
+        refused(action, &reason);
     }
 }
 
@@ -251,13 +282,13 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     (status, target.into_super().into())
 }
 
-pub(crate) fn event_failed(request: crate::render::Event, reason: &str) {
-    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
-    alert.setMessageText(if request == crate::render::Event::Hesper {
-        ns_string!("Can’t Invite Hesper")
-    } else {
-        ns_string!("Can’t Run the Snowplow")
-    });
+/// Says why `action` did nothing.
+pub(crate) fn refused(action: Action, reason: &str) {
+    let Some(title) = action.refusal() else {
+        return;
+    };
+    let alert = NSAlert::new(MainThreadMarker::new().expect("main thread"));
+    alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(reason));
     crate::run_alert(&alert);
 }
@@ -315,10 +346,7 @@ fn confirm_removal(mtm: MainThreadMarker, key: &str) {
         return;
     };
     if let Err(reason) = hit::clear(scope, Some(expected)) {
-        let alert = NSAlert::new(mtm);
-        alert.setMessageText(ns_string!("No Snowballs Were Removed"));
-        alert.setInformativeText(&NSString::from_str(&reason));
-        crate::run_alert(&alert);
+        refused(Action::Remove, &reason);
     }
 }
 

@@ -6,10 +6,16 @@ mod watch;
 #[cfg(windows)]
 mod win;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use effects_core::Settings;
+use effects_core::wallpaper::change::DIFFERENT;
 
 use effects_core::wallpaper::schedule::{NextChange, Schedule, TimeOfDay, earliest_change};
 use effects_core::wallpaper::{self, Previous, Variant};
@@ -295,17 +301,53 @@ fn same_folder_of_other_version(a: &str, b: &str) -> bool {
     packaged(a).is_some_and(|package| packaged(b) == Some(package))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Here,
+    Away,
+    Lost,
+}
+
+#[cfg(any(windows, test))]
+fn file_state(path: &str, themes: Option<&Path>) -> FileState {
+    let file = Path::new(path);
+    if path.is_empty()
+        || (!themes.is_some_and(|dir| is_windows_copy(path, dir))
+            && file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    {
+        FileState::Here
+    } else if file.ancestors().last().is_some_and(Path::is_dir) {
+        FileState::Lost
+    } else {
+        FileState::Away
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_copy(path: &str, themes: &Path) -> bool {
+    let (path, themes) = (
+        norm_win_path(path),
+        norm_win_path(&themes.to_string_lossy()),
+    );
+    let file = path
+        .strip_prefix(&themes)
+        .and_then(|rest| rest.strip_prefix('\\'));
+    file.is_some_and(|file| file.starts_with(r"cachedfiles\") || file.starts_with("transcoded"))
+}
+
+/// Where Windows keeps its copies of the pictures.
+#[cfg(windows)]
+fn themes_folder() -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_RoamingAppData;
+
+    let roaming = (std::env::var_os("APPDATA").map(PathBuf::from))
+        .or_else(|| crate::known_folder(&FOLDERID_RoamingAppData))?;
+    Some(roaming.join(r"Microsoft\Windows\Themes"))
+}
+
 fn path_to_win_string(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     (!text.is_empty() && !text.contains('\0')).then(|| clean_win_path(text))
-}
-
-/// True when `path` can be passed back to `SetWallpaper`: empty (solid colour) or a non-empty file.
-pub fn is_restorable_file(path: &str) -> bool {
-    path.is_empty()
-        || Path::new(path)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 #[derive(Clone, Debug)]
@@ -434,6 +476,19 @@ impl Library {
         Some([entry.variant.width, entry.variant.height])
     }
 
+    /// Whether `path` names a frame of the picture that `scene` has for this size.
+    fn is_frame(&self, path: &str, scene: &str, width: u32, height: u32) -> bool {
+        let path = clean_win_path(path);
+        let name = path.rsplit('\\').next().unwrap_or_default();
+        self.pick_entry(scene, width, height)
+            .is_some_and(|entry| match &entry.schedule {
+                Some(schedule) => {
+                    (schedule.frames().iter()).any(|f| f.file.eq_ignore_ascii_case(name))
+                }
+                None => entry.variant.file.eq_ignore_ascii_case(name),
+            })
+    }
+
     fn pick(
         &self,
         scene: &str,
@@ -479,511 +534,662 @@ impl MonitorTarget {
 pub struct DesktopMonitor {
     pub id: String,
     pub rect: Option<PixelRect>,
+    /// None where Windows did not say. An empty name is the solid colour, which it has for the whole
+    /// desktop or not at all.
     pub wallpaper: Option<String>,
 }
 
-/// Pairs caller monitors with active `IDesktopWallpaper` monitors by exact rect, unambiguous
-/// largest overlap, then 1-to-1 single-monitor fallback. Excludes duplicate caller keys so two
-/// monitors can never alias the same `Previous` record.
-pub(crate) fn match_monitors(
-    targets: &[MonitorTarget],
-    desktop: &[DesktopMonitor],
-) -> (Vec<(usize, usize)>, bool) {
-    let is_dup = |key: &str| targets.iter().filter(|t| t.key == key).count() > 1;
-    let has_duplicates = targets.iter().any(|t| is_dup(&t.key));
-
-    let active: Vec<(usize, PixelRect)> = desktop
-        .iter()
-        .enumerate()
-        .filter_map(|(i, m)| {
-            let rect = m.rect?;
-            (!m.id.is_empty() && !rect.is_empty()).then_some((i, rect))
-        })
-        .collect();
-
-    let mut used = vec![false; desktop.len()];
-    let mut assigned = vec![None; targets.len()];
-
-    // Pass 1: exact virtual-screen PixelRect match.
-    for (ti, target) in targets.iter().enumerate() {
-        if is_dup(&target.key) || target.frame.is_empty() {
-            continue;
-        }
-        if let Some(&(di, _)) = active
-            .iter()
-            .find(|&&(di, rect)| !used[di] && rect == target.frame)
-        {
-            used[di] = true;
-            assigned[ti] = Some(di);
-        }
+impl DesktopMonitor {
+    /// Windows also lists monitors that are no longer connected, often without a picture.
+    fn is_unnamed(&self) -> bool {
+        self.rect.is_some() && self.wallpaper.as_deref() == Some("")
     }
-
-    // Pass 2: unambiguous largest positive overlap.
-    for (ti, target) in targets.iter().enumerate() {
-        if assigned[ti].is_some() || is_dup(&target.key) || target.frame.is_empty() {
-            continue;
-        }
-        let mut best: Option<(usize, u64)> = None;
-        let mut tied = false;
-        for &(di, rect) in &active {
-            if used[di] {
-                continue;
-            }
-            let Some(overlap) = target.frame.intersect(rect) else {
-                continue;
-            };
-            let area = (overlap.width() as u64) * (overlap.height() as u64);
-            match best {
-                Some((_, b)) if area == b => tied = true,
-                Some((_, b)) if area < b => {}
-                _ => {
-                    best = Some((di, area));
-                    tied = false;
-                }
-            }
-        }
-        if let Some((di, _)) = best
-            && !tied
-        {
-            used[di] = true;
-            assigned[ti] = Some(di);
-        }
-    }
-
-    // Pass 3: single-monitor fallback (e.g. if `GetMonitorRECT` differs by DPI scaling).
-    if targets.len() == 1 && assigned[0].is_none() && active.len() == 1 {
-        assigned[0] = Some(active[0].0);
-    }
-
-    let matched = assigned
-        .into_iter()
-        .enumerate()
-        .filter_map(|(ti, di)| Some((ti, di?)))
-        .collect();
-    (matched, has_duplicates)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RestoreOutcome {
-    pub restored_keys: Vec<String>,
-    pub deferred_keys: Vec<String>,
-    pub untouched_keys: Vec<String>,
-    pub missing_originals: Vec<String>,
-    pub failed_keys: Vec<String>,
+// Reserve exact matches first. DPI scaling can leave only an overlap, or none at all.
+fn match_monitors(targets: &[MonitorTarget], here: &[(String, PixelRect)]) -> Vec<(usize, usize)> {
+    if targets.len() == 1 && here.len() == 1 {
+        return vec![(0, 0)];
+    }
+    let mut available: Vec<_> = (0..here.len()).collect();
+    let mut matches = BTreeMap::new();
+    for exact in [true, false] {
+        for (i, t) in targets.iter().enumerate() {
+            if matches.contains_key(&i)
+                || targets.iter().filter(|other| other.key == t.key).count() > 1
+            {
+                continue;
+            }
+            let mut candidates: Vec<_> = available
+                .iter()
+                .filter_map(|&j| {
+                    let rect = here[j].1;
+                    if exact && rect != t.frame {
+                        return None;
+                    }
+                    let overlap = t.frame.intersect(rect)?;
+                    Some((overlap.width() as u64 * overlap.height() as u64, j))
+                })
+                .collect();
+            candidates.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+            if let Some(&(area, j)) = candidates.first()
+                && (exact || candidates.get(1).is_none_or(|other| other.0 != area))
+            {
+                matches.insert(i, j);
+                available.retain(|&k| k != j);
+            }
+        }
+    }
+    matches.into_iter().collect()
+}
+
+pub const RETRY: Duration = Duration::from_secs(60);
+const CONFIRM: Duration = Duration::from_millis(500);
+const SETTLE: Duration = Duration::from_secs(1);
+const LATE: Duration = Duration::from_secs(10);
+const LOOKS_FAILED: u32 = 5;
+const CHANGED: &str = "The desktop changed. Please try again.";
+const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.";
+const NOT_RESTORED: &str =
+    "Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
+    On,
+    Off,
+    Quit,
+    Look,
 }
 
 pub trait Backend {
-    fn monitors(&self) -> Result<Vec<DesktopMonitor>, String>;
-    fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String>;
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn desktops(&self) -> Result<(String, Vec<String>), String>;
+    fn monitors(&self, pictures: bool) -> Result<Vec<DesktopMonitor>, String>;
+    /// Bit 0 is off over a solid colour, bit 1 stands for a slideshow.
+    fn status(&self) -> Result<u32, String>;
+    fn whole_desktop(&self) -> Result<String, String>;
+    /// The name Windows keeps on record, also for a picture that it doesn't name.
+    fn recorded(&self) -> String;
+    /// The same for displays that have a picture of their own.
+    fn own_recorded(&self) -> Vec<String>;
+    /// Whether every display shows the picture on record.
+    fn shows_recorded(&self) -> bool;
+    fn windows_picture(&self) -> String;
     fn position(&self) -> Result<u32, String>;
+    fn file(&self, path: &str) -> FileState;
+    fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String>;
+    fn set_whole_desktop(&self, path: &str) -> Result<(), String>;
+    fn show_no_picture(&self) -> Result<(), String>;
     fn set_position(&self, position: u32) -> Result<(), String>;
-}
-
-struct Matches {
-    folder: String,
-    desktop: Vec<DesktopMonitor>,
-    pairs: Vec<(usize, usize)>,
-    has_duplicates: bool,
-}
-
-impl Matches {
-    /// The records still to restore, and the keys already showing their latest one: Mistle put it
-    /// back when it quit, or before its settings write failed.
-    fn pending(&self, monitors: &[MonitorTarget], previous: &Previous) -> (Previous, Vec<String>) {
-        let mut pending = previous.clone();
-        let mut put_back = Vec::new();
-        for &(ti, di) in &self.pairs {
-            let key = &monitors[ti].key;
-            if let Some(original) = previous.get(key)
-                && let Some(current) = &self.desktop[di].wallpaper
-                && !is_our_wallpaper(current, &self.folder)
-                && norm_win_path(current) == norm_win_path(original)
-            {
-                pending.take(key);
-                put_back.push(key.clone());
-            }
-        }
-        (pending, put_back)
+    fn wait(&self, time: Duration) {
+        thread::sleep(time);
     }
 }
 
-struct Write {
-    key: String,
-    monitor_id: String,
-    target: String,
-    previous: String,
-    remember: Option<String>,
+/// How often to ask again for the name of a picture.
+#[cfg(any(windows, test))]
+const LOOKS_ANEW: usize = 3;
+
+/// What `look` finds, over a new connection while it is `unnamed`. Once the file of a picture is
+/// gone, Windows tells its name to every second connection only. It also names nothing for a moment
+/// while it changes a picture.
+#[cfg(any(windows, test))]
+fn named<T>(
+    mut look: impl FnMut(bool) -> Result<T, String>,
+    unnamed: impl Fn(&T) -> bool,
+) -> Result<T, String> {
+    let mut found = look(false)?;
+    for _ in 0..LOOKS_ANEW {
+        if !unnamed(&found) {
+            break;
+        }
+        found = look(true)?;
+    }
+    Ok(found)
+}
+
+/// The monitors as `look` reads them. An empty name is the solid colour only without `pictures`.
+#[cfg(any(windows, test))]
+fn named_monitors(
+    look: impl FnMut(bool) -> Result<Vec<DesktopMonitor>, String>,
+    pictures: bool,
+) -> Result<Vec<DesktopMonitor>, String> {
+    let unnamed = |m: &DesktopMonitor| pictures && m.is_unnamed();
+    let mut desktop = named(look, |desktop| desktop.iter().any(unnamed))?;
+    for m in desktop.iter_mut().filter(|m| unnamed(m)) {
+        m.wallpaper = None;
+    }
+    Ok(desktop)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a == b || norm_win_path(a) == norm_win_path(b)
+}
+
+mod plan;
+use plan::{Desk, History, Plan, Records, Write, plan};
+
+pub(crate) fn restore_keys(previous: &Previous, first: Option<&str>) -> Vec<String> {
+    first
+        .filter(|_| Records::read(previous).kept.values().any(|k| !k.hidden))
+        .map(str::to_owned)
+        .into_iter()
+        .collect()
 }
 
 pub struct Manager<B> {
     library: Library,
     backend: B,
+    started: Instant,
+    last: Option<Desk>,
+    wrote: Option<(Instant, Desk)>,
+    left: Option<(Instant, Desk)>,
+    seen: Option<(Instant, Desk)>,
+    /// The last writes and the desk they were for, or those that still wait.
+    attempted: Option<(Instant, Desk, Vec<Write>)>,
+    /// Looks in a row that failed, as without any monitor.
+    failed: u32,
+    pub(crate) retry: Option<Duration>,
 }
 
 impl<B: Backend> Manager<B> {
     pub fn new(library: Library, backend: B) -> Self {
-        Self { library, backend }
+        Self {
+            library,
+            started: backend.now(),
+            backend,
+            last: None,
+            wrote: None,
+            left: None,
+            seen: None,
+            attempted: None,
+            failed: 0,
+            retry: None,
+        }
     }
 
     pub fn library(&self) -> &Library {
         &self.library
     }
-
     pub fn backend(&self) -> &B {
         &self.backend
     }
 
-    /// Queries the desktop backend for each target monitor and returns `true` only where that
-    /// monitor currently displays a wallpaper file inside this manager's library folder.
-    ///
-    /// Unmatched monitors, duplicate keys, missing wallpaper readings, and backend errors return
-    /// `false` rather than panicking.
     pub fn active_ownership(&self, targets: &[MonitorTarget]) -> Vec<bool> {
+        self.ownership(targets, None).0
+    }
+
+    pub fn shows_scene(&self, targets: &[MonitorTarget], scene: &str) -> (Vec<bool>, bool) {
+        self.ownership(targets, Some(scene))
+    }
+
+    fn ownership(&self, targets: &[MonitorTarget], scene: Option<&str>) -> (Vec<bool>, bool) {
         let mut owned = vec![false; targets.len()];
-        if targets.is_empty() {
-            return owned;
+        let Some(d) = &self.last else {
+            return (owned, false);
+        };
+        let folder = self.library.folder.to_string_lossy();
+        let pairs = match_monitors(targets, &d.here);
+        for &(i, j) in &pairs {
+            let path = d.shows(&d.here[j].0);
+            let rect = targets[i].frame;
+            owned[i] = is_our_wallpaper(path, &folder)
+                && scene.is_none_or(|name| {
+                    d.fit == DWPOS_FILL_VAL
+                        && self.library.is_frame(
+                            path,
+                            name,
+                            rect.width() as u32,
+                            rect.height() as u32,
+                        )
+                });
         }
-        let m = match self.query_matches(targets) {
-            Ok(matches) => matches,
+        (owned, pairs.len() == targets.len())
+    }
+
+    fn look(&self) -> Result<Desk, String> {
+        let b = &self.backend;
+        for _ in 0..2 {
+            let (desktop, all) = b.desktops()?;
+            let last = self.settling(&desktop);
+            let status = b.status()?;
+            let colour = status & 1 == 0;
+            // For about 0.3 s Windows still speaks of the colour that our picture covered.
+            let covered = last.filter(|last| colour && !last.plain);
+            let plain = colour && covered.is_none();
+            let mut whole = if let Some(last) = covered {
+                last.whole.clone()
+            } else if colour {
+                String::new()
+            } else {
+                b.whole_desktop()?
+            };
+            let settling = last.is_some_and(|last| same(&whole, &last.whole));
+            let monitors = b.monitors(!settling && !whole.is_empty())?;
+            if whole.is_empty() {
+                // Once Explorer starts again, Windows 11 names no picture whose file is gone. When
+                // the file is back, it takes a moment.
+                let path = b.recorded();
+                let unnamed = monitors.iter().any(DesktopMonitor::is_unnamed);
+                if plain || unnamed || b.file(&path) != FileState::Here {
+                    whole = path;
+                }
+            }
+            let fit = b.position()?;
+            if b.desktops()? != (desktop.clone(), all.clone()) {
+                continue;
+            }
+            let mut d = Desk {
+                desktop,
+                all,
+                plain,
+                slides: status & 2 != 0,
+                whole,
+                fit,
+                ..Desk::default()
+            };
+            for m in monitors {
+                if let Some(rect) = m.rect {
+                    if m.wallpaper.is_none() {
+                        return Err(CHANGED.into());
+                    }
+                    d.here.push((m.id.clone(), rect));
+                }
+                if !plain
+                    && let Some(p) = m.wallpaper
+                    && !p.is_empty()
+                    && !same(&p, &d.whole)
+                {
+                    d.own.insert(m.id, p);
+                }
+            }
+            if d.here.is_empty() {
+                return Err(CHANGED.into());
+            }
+            d.here
+                .sort_by_key(|(_, r)| (r.left != 0 || r.top != 0, r.left, r.top));
+            self.late_names(&mut d);
+            return Ok(d);
+        }
+        Err(CHANGED.into())
+    }
+
+    /// The desk as our writes left it, until Windows has caught up with them.
+    fn settling(&self, desktop: &str) -> Option<&Desk> {
+        let (at, _) = self.wrote.as_ref()?;
+        self.last
+            .as_ref()
+            .filter(|last| last.desktop == desktop && self.backend.now() - *at < SETTLE)
+    }
+
+    fn late_names(&self, d: &mut Desk) {
+        let (Some((at, before)), Some(last)) = (&self.wrote, &self.last) else {
+            return;
+        };
+        let age = self.backend.now() - *at;
+        if age >= LATE
+            || d.plain
+            || last.plain
+            || d.desktop != last.desktop
+            || d.desktop != before.desktop
+            || !same(&d.whole, &last.whole)
+        {
+            return;
+        }
+        if age < SETTLE {
+            d.own.clone_from(&last.own);
+        } else {
+            for id in before
+                .own
+                .keys()
+                .chain(last.own.keys())
+                .chain(d.own.keys())
+                .cloned()
+                .collect::<BTreeSet<_>>()
+            {
+                if same(d.shows(&id), before.shows(&id)) {
+                    d.apply(&Write::Own(id.clone(), last.shows(&id).into()));
+                }
+            }
+        }
+    }
+
+    fn later(&mut self, wait: Duration) {
+        self.retry = Some(self.retry.map_or(wait, |old| old.min(wait)));
+    }
+
+    fn follow_up(&mut self) {
+        self.retry = None;
+        if let Some((when, _)) = &self.wrote {
+            let elapsed = self.backend.now() - *when;
+            if let Some(next) = [SETTLE, LATE].into_iter().find(|&t| t > elapsed) {
+                self.later(next - elapsed);
+            }
+        }
+    }
+
+    fn observed(&mut self, command: bool, idle: bool) -> Result<Option<Desk>, String> {
+        let d = match self.look() {
+            Ok(d) => d,
             Err(err) => {
-                eprintln!("Wallpaper ownership query failed: {err}");
-                return owned;
+                self.seen = None;
+                // With nothing on record the next change is soon enough.
+                if !idle || self.failed < LOOKS_FAILED {
+                    self.later((CONFIRM * 2u32.pow(self.failed)).min(LATE));
+                }
+                self.failed = (self.failed + 1).min(LOOKS_FAILED);
+                return if command { Err(err) } else { Ok(None) };
             }
         };
-        for &(ti, di) in &m.pairs {
-            if let Some(current) = m.desktop[di].wallpaper.as_deref() {
-                owned[ti] = is_our_wallpaper(current, &m.folder);
-            }
+        self.failed = 0;
+        let at = self.backend.now();
+        if !command && !self.confirm(&d, at) {
+            return Ok(None);
         }
-        owned
+        self.seen = None;
+        Ok(Some(d))
     }
 
-    fn query_matches(&self, monitors: &[MonitorTarget]) -> Result<Matches, String> {
-        let folder = path_to_win_string(&self.library.folder)
-            .ok_or_else(|| "Wallpaper library folder path is invalid.".to_owned())?;
-        let desktop = self.backend.monitors()?;
-        let (pairs, has_duplicates) = match_monitors(monitors, &desktop);
-        Ok(Matches {
-            folder,
-            desktop,
-            pairs,
-            has_duplicates,
-        })
+    fn confirm(&mut self, d: &Desk, now: Instant) -> bool {
+        if self.last.as_ref() == Some(d) {
+            return true;
+        }
+        let since = match &self.seen {
+            Some((at, old)) if old == d => *at,
+            _ => {
+                self.seen = Some((now, d.clone()));
+                now
+            }
+        };
+        if now - since >= CONFIRM {
+            return true;
+        }
+        self.later(CONFIRM - (now - since));
+        false
     }
 
-    fn plan_writes(
+    fn frames(
         &self,
-        m: &Matches,
-        monitors: &[MonitorTarget],
+        d: &Desk,
         scene: &str,
         now: TimeOfDay,
         mode: WallpaperTime,
-        enable_previous: Option<&Previous>,
-    ) -> (Vec<Write>, Option<NextChange>) {
-        let mut writes = Vec::new();
-        let mut changes = Vec::new();
-        let effective_now = mode.effective_time(now);
-
-        for &(ti, di) in &m.pairs {
-            let (target, desk) = (&monitors[ti], &m.desktop[di]);
-            let (Ok(w), Ok(h)) = (
-                u32::try_from(target.frame.width()),
-                u32::try_from(target.frame.height()),
-            ) else {
-                continue;
-            };
-            if w == 0 || h == 0 {
-                continue;
-            }
-            let Some(current) = desk.wallpaper.as_deref() else {
-                continue;
-            };
-            let ours = is_our_wallpaper(current, &m.folder);
-            let remember = match (ours, enable_previous) {
-                (true, _) => None,
-                (false, None) => continue,
-                // Pending backup on a non-Mistle picture belongs to a manual change or other desktop.
-                (false, Some(prev)) if prev.get(&target.key).is_some() => continue,
-                (false, Some(_)) => Some(current.to_owned()),
-            };
-
-            let Some((path, next)) = self
+    ) -> Result<(Vec<String>, Option<NextChange>), String> {
+        let mut frames = Vec::new();
+        let mut next = Vec::new();
+        for (_, r) in &d.here {
+            let (path, due) = self
                 .library
-                .pick(scene, w, h, effective_now)
-                .and_then(|(p, n)| Some((path_to_win_string(&p)?, n)))
-            else {
-                continue;
-            };
-            if mode.schedules_next()
-                && let Some(change) = next
-            {
-                changes.push(change);
-            }
-            if norm_win_path(current) != norm_win_path(&path) {
-                writes.push(Write {
-                    key: target.key.clone(),
-                    monitor_id: desk.id.clone(),
-                    target: path,
-                    previous: current.to_owned(),
-                    remember,
-                });
+                .pick(
+                    scene,
+                    r.width() as u32,
+                    r.height() as u32,
+                    mode.effective_time(now),
+                )
+                .ok_or(CHANGED)?;
+            frames.push(path_to_win_string(&path).ok_or(CHANGED)?);
+            if mode.schedules_next() {
+                next.extend(due);
             }
         }
-
-        (writes, earliest_change(changes))
+        Ok((frames, earliest_change(next)))
     }
 
-    fn fill(&self, previous: &Previous) {
-        if previous.1.is_some()
-            && let Err(err) = self.backend.set_position(DWPOS_FILL_VAL)
-        {
-            eprintln!("IDesktopWallpaper::SetPosition(DWPOS_FILL) failed: {err}");
-        }
-    }
-
-    fn current_position(&self) -> Option<u32> {
-        self.backend
-            .position()
-            .inspect_err(|err| eprintln!("IDesktopWallpaper::GetPosition failed: {err}"))
-            .ok()
-    }
-
-    fn save_previous(
+    fn check_files(
         &self,
-        previous: &mut Previous,
-        mut next: Previous,
-        mut persist: impl FnMut(&Previous) -> Result<(), String>,
+        d: &Desk,
+        h: &History,
+        p: &mut Plan,
+        cause: Cause,
+        files: &mut BTreeMap<String, FileState>,
+    ) {
+        let mut check = |path: &str| {
+            if !path.is_empty() && !h.ours(path) {
+                files
+                    .entry(norm_win_path(path))
+                    .or_insert_with(|| self.backend.file(path));
+            }
+        };
+        for w in &p.writes {
+            match w {
+                Write::All(path) if h.ours(path) => {
+                    d.here.iter().for_each(|(id, _)| check(d.shows(id)));
+                }
+                Write::Own(id, path) if h.ours(path) => check(d.shows(id)),
+                Write::All(path) | Write::Own(_, path) => check(path),
+                _ => {}
+            }
+        }
+        p.check(d, h, cause, files);
+    }
+
+    fn settle(&mut self, p: &mut Plan, cause: Cause) {
+        let Some((when, _)) = &self.wrote else { return };
+        let elapsed = self.backend.now() - *when;
+        if elapsed >= SETTLE || p.writes.first() != Some(&Write::Plain) {
+            return;
+        }
+        if cause == Cause::Quit {
+            self.backend.wait(SETTLE - elapsed);
+        } else if let Some(before) = p.before.take() {
+            p.records = before;
+            p.writes.clear();
+            self.later(SETTLE - elapsed);
+        }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        settings: &Settings,
+        cause: Cause,
+        scene: bool,
+        now: TimeOfDay,
+        mode: WallpaperTime,
+        mut save: impl FnMut(Option<Previous>) -> Result<(), String>,
+    ) -> Result<Option<NextChange>, String> {
+        self.follow_up();
+        let mut files = BTreeMap::new();
+        let folder = path_to_win_string(&self.library.folder).ok_or(CHANGED)?;
+        let ours = |path: &str| is_our_wallpaper(path, &folder);
+        let old = Records::read(&settings.wallpaper_before);
+        let windows = self.backend.windows_picture();
+        let command = cause != Cause::Look || scene;
+        let idle = !settings.wallpaper && old == Records::default();
+        // Windows 11 can drop a picture whose file is gone just for being asked its name.
+        let unasked = match cause {
+            Cause::On => old == Records::default() && self.backend.shows_recorded(),
+            // One display can still show winter without any record of ours.
+            Cause::Off => idle && !self.backend.own_recorded().iter().any(|path| ours(path)),
+            Cause::Look | Cause::Quit => idle,
+        };
+        if unasked {
+            let path = self.backend.recorded();
+            let look = || self.backend.file(&path);
+            if !ours(&path)
+                && *files.entry(norm_win_path(&path)).or_insert_with(look) != FileState::Here
+            {
+                return match cause {
+                    Cause::On => Err(NO_ORIGINAL.into()),
+                    Cause::Off => save(Some(old.save())).map(|()| None),
+                    _ => Ok(None),
+                };
+            }
+        }
+        for _ in 0..3 {
+            let Some(mut d) = self.observed(command, idle)? else {
+                return Ok(None);
+            };
+            let at = self.backend.now();
+            if scene && !d.here.iter().any(|(id, _)| ours(d.shows(id))) {
+                return Err(DIFFERENT.into());
+            }
+            let (frames, due) = if settings.wallpaper && cause != Cause::Quit {
+                self.frames(&d, settings.scene(), now, mode)?
+            } else {
+                Default::default()
+            };
+            let h = History {
+                last: self.last.as_ref(),
+                left: self
+                    .left
+                    .as_ref()
+                    .filter(|(when, _)| at - *when < LATE)
+                    .map(|(_, old)| old),
+                starting: at - self.started < LATE,
+                folder: &folder,
+                windows: &windows,
+            };
+            let mut p = plan(
+                &d,
+                &h,
+                old.clone(),
+                settings.wallpaper.then_some(&frames),
+                cause,
+            );
+            self.attempted.take_if(|(_, desk, _)| *desk != d);
+            if !command
+                && let Some((when, _, writes)) = &self.attempted
+                && p.writes == *writes
+                && at - *when < RETRY
+            {
+                self.later(RETRY - (at - *when));
+                return Ok(due);
+            }
+            self.check_files(&d, &h, &mut p, cause, &mut files);
+            if (scene || cause == Cause::On) && p.missing {
+                return Err(NO_ORIGINAL.into());
+            }
+            self.settle(&mut p, cause);
+            let checkpoint = p.before.as_ref().unwrap_or(&p.records);
+            let saved = command || *checkpoint != old;
+            if saved {
+                save(Some(checkpoint.save()))?;
+            }
+            if !p.writes.is_empty() && self.look().ok().as_ref() != Some(&d) {
+                if saved {
+                    save(None)?;
+                }
+                if command {
+                    continue;
+                }
+                self.later(CONFIRM);
+                return Ok(None);
+            }
+            if !cfg!(test) && (!p.writes.is_empty() || p.records != old) {
+                log(cause, &d, &p);
+            }
+            // A command can catch old frame names while the user's new default is already up.
+            if command
+                && p.writes.is_empty()
+                && !ours(&d.whole)
+                && !p.records.kept.contains_key(&d.desktop)
+            {
+                let count = d.own.len();
+                d.own.retain(|_, path| !ours(path));
+                if d.own.len() != count {
+                    self.later(CONFIRM);
+                }
+            }
+            self.commit(d, p, command, &mut save)?;
+            return Ok(due);
+        }
+        self.later(CONFIRM);
+        Err(CHANGED.into())
+    }
+
+    fn commit(
+        &mut self,
+        d: Desk,
+        mut p: Plan,
+        command: bool,
+        save: &mut impl FnMut(Option<Previous>) -> Result<(), String>,
     ) -> Result<(), String> {
-        if next == *previous {
-            return Ok(());
-        }
-        // Once any monitor is pending, GetPosition may already report our Fill.
-        if previous.0.is_empty() {
-            next.1 = self.current_position();
-        } else if next.0.is_empty()
-            && let Some(pos) = next.1.take()
-            && self.current_position() != Some(pos)
+        let at = self.backend.now();
+        if let Some(last) = &self.last
+            && d.moved(last)
         {
-            self.backend.set_position(pos)?;
+            self.left = Some((at, last.clone()));
         }
-        persist(&next)?;
-        *previous = next;
+        self.last = Some(d.clone());
+        if !p.writes.is_empty() {
+            self.attempted = Some((at, d.clone(), p.writes.clone()));
+            if let Err(err) = self.write(&d, &mut p) {
+                self.later(RETRY);
+                save(None)?;
+                return Err(err);
+            }
+            self.wrote = Some((self.backend.now(), d));
+            self.follow_up();
+        }
+        if !p.pending.is_empty() {
+            self.attempted = Some((self.backend.now(), self.last.clone().unwrap(), p.pending));
+            self.later(RETRY);
+        }
+        if p.before.as_ref().is_some_and(|r| r != &p.records) {
+            save(Some(p.records.save()))?;
+        }
+        if command && p.missing {
+            return Err(NOT_RESTORED.into());
+        }
         Ok(())
     }
 
-    /// Applies `scene` for `now` in `Auto` mode across `monitors`, persisting any newly captured
-    /// originals in `previous` before calling `SetWallpaper` and rolling back on partial failure.
-    pub fn apply(
-        &mut self,
-        scene: &str,
-        monitors: &[MonitorTarget],
-        now: TimeOfDay,
-        previous: &mut Previous,
-        persist: impl FnMut(&Previous) -> Result<(), String>,
-    ) -> Result<Option<NextChange>, String> {
-        let mode = WallpaperTime::Auto;
-        self.apply_for_mode(scene, monitors, now, mode, false, previous, persist)
-    }
-
-    /// Applies `scene` for `now` under `mode` across `monitors`, persisting any newly captured
-    /// originals in `previous` before calling `SetWallpaper` and rolling back on partial failure.
-    ///
-    /// `turning_on` replaces a picture chosen by hand too; otherwise such a monitor is left alone.
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_for_mode(
-        &mut self,
-        scene: &str,
-        monitors: &[MonitorTarget],
-        now: TimeOfDay,
-        mode: WallpaperTime,
-        turning_on: bool,
-        previous: &mut Previous,
-        mut persist: impl FnMut(&Previous) -> Result<(), String>,
-    ) -> Result<Option<NextChange>, String> {
-        if !self.library.scenes().iter().any(|id| id == scene) {
-            return Err("The selected scene is missing from this build.".into());
-        }
-        if monitors.is_empty() {
-            return Err("No connected monitor.".into());
-        }
-        let m = self.query_matches(monitors)?;
-        if m.has_duplicates {
-            return Err(
-                "Cannot distinguish two monitors with the same key to restore their wallpapers."
-                    .into(),
-            );
-        }
-        if m.pairs.is_empty() {
-            return Err("No active monitor matched IDesktopWallpaper.".into());
-        }
-        let (mut checkpoint, put_back) = m.pending(monitors, previous);
-        let cleared_all = !previous.0.is_empty() && checkpoint.0.is_empty();
-        let mut by_hand = checkpoint.clone();
-        by_hand
-            .0
-            .retain(|(key, _)| !turning_on && !put_back.contains(key));
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand));
-        for w in &writes {
-            if let Some(orig) = &w.remember {
-                checkpoint.push(&w.key, orig);
-            }
-        }
-        // Any fit but our Fill was chosen by the user since the last record.
-        if (turning_on || !put_back.is_empty())
-            && let Some(fit) = self.current_position().filter(|&p| p != DWPOS_FILL_VAL)
-        {
-            checkpoint.1 = Some(fit);
-        }
-        // If every prior entry was already restored on the desktop, re-capturing a legacy
-        // position-less record can safely record the user's current desktop position.
-        if cleared_all && !checkpoint.0.is_empty() && checkpoint.1.is_none() {
-            checkpoint.1 = self.current_position();
-        }
-        self.save_previous(previous, checkpoint, &mut persist)?;
-
-        if !writes.is_empty() {
-            self.fill(previous);
-        }
-
-        let mut applied = 0;
-        let mut first_err = None;
-        for w in &writes {
-            if let Err(err) = self.backend.set_wallpaper(&w.monitor_id, &w.target) {
-                eprintln!(
-                    "IDesktopWallpaper::SetWallpaper failed for {}: {err}",
-                    w.key
-                );
-                first_err = Some(err);
-                break;
-            }
-            applied += 1;
-        }
-
-        if let Some(err) = first_err {
-            let mut failed_rollback = Vec::new();
-            for w in writes[..applied].iter().rev() {
-                if let Err(rb_err) = self.backend.set_wallpaper(&w.monitor_id, &w.previous) {
-                    eprintln!("IDesktopWallpaper rollback failed for {}: {rb_err}", w.key);
-                    failed_rollback.push(w.key.as_str());
+    fn write(&mut self, d: &Desk, p: &mut Plan) -> Result<(), String> {
+        for w in std::mem::take(&mut p.writes) {
+            match &w {
+                Write::All(path) => self.backend.set_whole_desktop(path)?,
+                Write::Plain => self.backend.show_no_picture()?,
+                Write::Fit(n) => {
+                    if let Err(err) = self.backend.set_position(*n) {
+                        eprintln!("{err}");
+                        p.pending.push(w);
+                        p.records.fit = p.before.as_ref().and_then(|r| r.fit).or(p.records.fit);
+                        continue;
+                    }
+                }
+                Write::Own(id, path) => {
+                    if let Err(err) = self.backend.set_wallpaper(id, path) {
+                        eprintln!("{err}");
+                        if d.has(id) {
+                            p.owe(d, id, path);
+                            p.pending.push(w);
+                            p.missing |= p.before.is_some();
+                        }
+                        continue;
+                    }
                 }
             }
-            let mut rollback = previous.clone();
-            for w in &writes {
-                if w.remember.is_some() && !failed_rollback.contains(&w.key.as_str()) {
-                    rollback.take(&w.key);
-                }
-            }
-            if let Err(save_err) = self.save_previous(previous, rollback, persist) {
-                eprintln!("Failed to persist wallpaper rollback cleanup: {save_err}");
-            }
-            return Err(err);
+            self.last.as_mut().unwrap().apply(&w);
         }
-
-        Ok(next_due)
+        Ok(())
     }
+}
 
-    /// Updates only monitors currently showing our wallpaper when a scheduled frame switch is due.
-    pub fn advance_due(
-        &mut self,
-        scene: &str,
-        monitors: &[MonitorTarget],
-        now: TimeOfDay,
-        previous: &Previous,
-    ) -> Result<Option<NextChange>, String> {
-        self.advance_due_for_mode(scene, monitors, now, WallpaperTime::Auto, previous)
+fn log(cause: Cause, d: &Desk, p: &Plan) {
+    let file = |path: &str| {
+        path.rsplit(['\\', '/'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut desk = d.clone();
+    desk.whole = file(&d.whole);
+    for path in desk.own.values_mut() {
+        *path = file(path);
     }
-
-    /// Updates only monitors currently showing our wallpaper under `mode`.
-    pub fn advance_due_for_mode(
-        &mut self,
-        scene: &str,
-        monitors: &[MonitorTarget],
-        now: TimeOfDay,
-        mode: WallpaperTime,
-        previous: &Previous,
-    ) -> Result<Option<NextChange>, String> {
-        if monitors.is_empty() {
-            return Ok(None);
-        }
-        let m = self.query_matches(monitors)?;
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, None);
-
-        if !writes.is_empty() {
-            self.fill(previous);
-        }
-        for w in &writes {
-            if let Err(err) = self.backend.set_wallpaper(&w.monitor_id, &w.target) {
-                eprintln!(
-                    "IDesktopWallpaper::SetWallpaper scheduled update failed for {}: {err}",
-                    w.key
-                );
-            }
-        }
-        Ok(next_due)
+    let mut records = p.records.save();
+    for (_, path) in &mut records.0 {
+        *path = file(path);
     }
-
-    /// Restores recorded originals for connected monitors still showing our wallpaper.
-    pub fn restore_with_check(
-        &mut self,
-        monitors: &[MonitorTarget],
-        previous: &mut Previous,
-        is_restorable: impl Fn(&str) -> bool,
-        persist: impl FnMut(&Previous) -> Result<(), String>,
-    ) -> Result<RestoreOutcome, String> {
-        if previous.0.is_empty() {
-            return Ok(RestoreOutcome::default());
+    let mut writes = p.writes.clone();
+    for w in &mut writes {
+        if let Write::All(path) | Write::Own(_, path) = w {
+            *path = file(path);
         }
-        let m = self.query_matches(monitors)?;
-
-        let mut outcome = RestoreOutcome::default();
-        let (mut pending, _) = m.pending(monitors, previous);
-        for key in previous.keys() {
-            let Some(original) = previous.get(&key) else {
-                continue;
-            };
-            let Some(&(_, di)) = m.pairs.iter().find(|&&(ti, _)| monitors[ti].key == key) else {
-                outcome.deferred_keys.push(key);
-                continue;
-            };
-            let Some(current) = m.desktop[di].wallpaper.as_deref() else {
-                outcome.deferred_keys.push(key);
-                continue;
-            };
-            if !is_our_wallpaper(current, &m.folder) {
-                outcome.untouched_keys.push(key);
-                continue;
-            }
-            if !is_restorable(original) {
-                outcome.missing_originals.push(key);
-                continue;
-            }
-            match self.backend.set_wallpaper(&m.desktop[di].id, original) {
-                Ok(()) => {
-                    pending.take(&key);
-                    outcome.restored_keys.push(key);
-                }
-                Err(err) => {
-                    eprintln!("IDesktopWallpaper::SetWallpaper restore failed for {key}: {err}");
-                    outcome.failed_keys.push(key);
-                }
-            }
-        }
-        // An unplugged monitor or another virtual desktop may keep a record for long. The pictures
-        // that are back need their own fit now.
-        if !outcome.restored_keys.is_empty()
-            && outcome.missing_originals.is_empty()
-            && outcome.failed_keys.is_empty()
-            && !pending.0.is_empty()
-            && let Some(fit) = pending.1
-            && self.current_position() == Some(DWPOS_FILL_VAL)
-            && let Err(err) = self.backend.set_position(fit)
-        {
-            eprintln!("IDesktopWallpaper::SetPosition restore failed: {err}");
-        }
-
-        self.save_previous(previous, pending, persist)?;
-        Ok(outcome)
     }
+    eprintln!("Wallpaper {cause:?} {desk:?} {records:?} {writes:?}");
 }
 
 #[cfg(windows)]
@@ -994,1321 +1200,6 @@ pub(crate) use win::ComApartment;
 pub use win::{DesktopWallpaperBackend, WinManager, local_time_now};
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::time::Duration;
-
-    use effects_core::Settings;
-
-    use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("mistle-win-wp-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    struct MockBackend {
-        desktop: RefCell<Vec<DesktopMonitor>>,
-        position: RefCell<u32>,
-        fail_rules: RefCell<Vec<(String, Option<String>)>>,
-        writes: RefCell<Vec<(String, String)>>,
-        positions_set: RefCell<Vec<u32>>,
-    }
-
-    impl MockBackend {
-        fn new(monitors: Vec<DesktopMonitor>, position: u32) -> Self {
-            Self {
-                desktop: RefCell::new(monitors),
-                position: RefCell::new(position),
-                fail_rules: RefCell::new(Vec::new()),
-                writes: RefCell::new(Vec::new()),
-                positions_set: RefCell::new(Vec::new()),
-            }
-        }
-
-        fn wp(&self, id: &str) -> Option<String> {
-            self.desktop
-                .borrow()
-                .iter()
-                .find(|m| m.id == id)
-                .and_then(|m| m.wallpaper.clone())
-        }
-
-        fn fail(&self, id: &str, path: Option<&str>) {
-            self.fail_rules
-                .borrow_mut()
-                .push((id.to_owned(), path.map(str::to_owned)));
-        }
-    }
-
-    impl Backend for MockBackend {
-        fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-            Ok(self.desktop.borrow().clone())
-        }
-
-        fn set_wallpaper(&self, monitor_id: &str, path: &str) -> Result<(), String> {
-            self.writes
-                .borrow_mut()
-                .push((monitor_id.to_owned(), path.to_owned()));
-            if self
-                .fail_rules
-                .borrow()
-                .iter()
-                .any(|(id, p)| id == monitor_id && p.as_deref().is_none_or(|want| want == path))
-            {
-                return Err(format!("mock failure on {monitor_id}"));
-            }
-            if let Some(m) = self
-                .desktop
-                .borrow_mut()
-                .iter_mut()
-                .find(|m| m.id == monitor_id)
-            {
-                m.wallpaper = Some(path.to_owned());
-            }
-            Ok(())
-        }
-
-        fn position(&self) -> Result<u32, String> {
-            Ok(*self.position.borrow())
-        }
-
-        fn set_position(&self, position: u32) -> Result<(), String> {
-            *self.position.borrow_mut() = position;
-            self.positions_set.borrow_mut().push(position);
-            Ok(())
-        }
-    }
-
-    fn rect(x: i32, w: i32, h: i32) -> PixelRect {
-        PixelRect::from_xywh(x, 0, w, h)
-    }
-
-    fn desk(id: &str, r: Option<PixelRect>, wp: Option<&str>) -> DesktopMonitor {
-        DesktopMonitor {
-            id: id.into(),
-            rect: r,
-            wallpaper: wp.map(str::to_owned),
-        }
-    }
-
-    fn hm(h: u8, m: u8) -> TimeOfDay {
-        TimeOfDay::from_hm(h, m).unwrap()
-    }
-
-    fn due(h: u8, m: u8, secs: u64) -> Option<NextChange> {
-        Some(NextChange {
-            at: hm(h, m),
-            after: Duration::from_secs(secs),
-        })
-    }
-
-    fn write_scheduled(dir: &Path, scene: &str, w: u32, h: u32, times: &[&str]) {
-        let stem = format!("{scene}-{w}x{h}");
-        let frames: Vec<String> = times
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let file = format!("{stem}-{i}.jpg");
-                std::fs::write(dir.join(&file), b"jpeg").unwrap();
-                format!(r#"{{"file":"{file}","from":"{t}"}}"#)
-            })
-            .collect();
-        let json = format!(
-            r#"{{"scene":"{scene}","width":{w},"height":{h},"frames":[{}]}}"#,
-            frames.join(",")
-        );
-        std::fs::write(dir.join(format!("{stem}.json")), json).unwrap();
-    }
-
-    #[test]
-    fn windows_path_cleaning_and_ownership_handle_case_slashes_and_verbatim_prefix() {
-        assert_eq!(
-            clean_win_path(r"\\?\C:\Program Files/Mistle//Wallpapers\"),
-            r"C:\Program Files\Mistle\Wallpapers"
-        );
-        assert_eq!(clean_win_path(r"C:\"), r"C:\");
-        assert_eq!(
-            clean_win_path(r"\\server\share\dir\"),
-            r"\\server\share\dir"
-        );
-        assert_eq!(
-            norm_win_path(r"\\?\c:/App/Wallpapers/aurora-fjord-3840x2160-0.jpg"),
-            norm_win_path(r"C:\App\Wallpapers\aurora-fjord-3840x2160-0.jpg")
-        );
-
-        let lib = r"C:\Program Files\Mistle\Wallpapers";
-        assert!(is_our_wallpaper(
-            r"c:\program files\mistle\wallpapers\aurora-fjord-3840x2160-1.jpg",
-            lib
-        ));
-        assert!(is_our_wallpaper(
-            r"\\?\C:/Program Files/Mistle/Wallpapers/aurora-fjord-3840x2160-1.jpg",
-            r"C:\Program Files\Mistle\Wallpapers\"
-        ));
-        assert!(is_our_wallpaper(r"C:\frame.jpg", r"C:\"));
-        for other in [
-            r"C:\Program Files\Mistle\Wallpapers\nested\a.jpg",
-            r"C:\Program Files\Mistle\Wallpapers2\a.jpg",
-            "",
-        ] {
-            assert!(!is_our_wallpaper(other, lib), "{other}");
-        }
-    }
-
-    #[test]
-    fn verbatim_unc_paths_match_the_share_and_preserve_ownership_boundaries() {
-        let folder = r"\\Server\Share\Wallpapers";
-        let verbatim = r"\\?\uNc\Server\Share/Wallpapers\\";
-        assert_eq!(clean_win_path(verbatim), folder);
-        assert_eq!(
-            norm_win_path(r"\\?\UNC\SERVER\Share\Wallpapers\Photo.JPG"),
-            norm_win_path(r"\\server\share\wallpapers\photo.jpg\")
-        );
-        assert!(is_our_wallpaper(
-            r"\\server\share\wallpapers\a.jpg",
-            verbatim
-        ));
-        assert!(is_our_wallpaper(
-            r"\\?\UNC\server\share\Wallpapers\a.jpg",
-            folder
-        ));
-        assert!(!is_our_wallpaper(
-            r"\\server\other\Wallpapers\a.jpg",
-            verbatim
-        ));
-        assert!(!is_our_wallpaper(
-            r"\\server\share\Wallpapers\sub\a.jpg",
-            verbatim
-        ));
-    }
-
-    #[test]
-    fn only_another_version_of_the_same_package_counts_as_our_folder() {
-        let package = |folder: &str| format!(r"C:\Program Files\WindowsApps\{folder}\Wallpapers");
-        let lib = package("EfeKoca.Mistle_1.0.1.0_x64__a1b2c3");
-        for (folder, ours) in [
-            ("EfeKoca.Mistle_1.0.0.0_x64__a1b2c3", true),
-            ("EfeKoca.Mistle_1.0.0.0_arm64__a1b2c3", true),
-            ("EfeKoca.Mistle_1.0.0.0_x64__other", false),
-            ("Someone.Mistle_1.0.0.0_x64__a1b2c3", false),
-            ("EfeKoca.Mistle", false),
-        ] {
-            let picture = format!(r"{}\aurora-fjord-3840x2160-0.jpg", package(folder));
-            assert_eq!(is_our_wallpaper(&picture, &lib), ours, "{folder}");
-        }
-        let nested = package(r"EfeKoca.Mistle_1.0.0.0_x64__a1b2c3\Assets");
-        assert!(!is_our_wallpaper(&format!(r"{nested}\a.jpg"), &lib));
-    }
-
-    #[test]
-    fn a_store_update_keeps_the_wallpaper_and_the_way_back() {
-        let dir = TempDir::new("store-update");
-        let version = |v: &str| {
-            let package = format!("EfeKoca.Mistle_{v}_x64__a1b2c3");
-            let folder = dir.0.join("WindowsApps").join(package).join("Wallpapers");
-            std::fs::create_dir_all(&folder).unwrap();
-            let times = ["06:30", "12:00", "17:30", "22:00"];
-            write_scheduled(&folder, "aurora-fjord", 3840, 2160, &times);
-            folder
-        };
-        let main_r = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("main", main_r)];
-        let desktop = vec![desk("mon-main", Some(main_r), Some(r"C:\lake.jpg"))];
-        let mut prev = Previous::default();
-
-        let old = version("1.0.0.0");
-        let mut mgr = Manager::new(Library::load(old.clone()), MockBackend::new(desktop, 3));
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        std::fs::remove_dir_all(old).unwrap();
-
-        let new = version("1.0.1.0");
-        let mut mgr = Manager::new(Library::load(new.clone()), mgr.backend);
-        assert_eq!(mgr.active_ownership(&targets), [true]);
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        let shown = mgr.backend().wp("mon-main").unwrap();
-        assert!(is_our_wallpaper(&shown, new.to_str().unwrap()));
-        assert!(shown.contains("1.0.1.0"));
-
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(mgr.backend().wp("mon-main").unwrap(), r"C:\lake.jpg");
-        assert!(prev.0.is_empty());
-    }
-
-    #[test]
-    fn match_monitors_handles_exact_overlap_ties_clones_duplicates_and_single_fallback() {
-        let primary = rect(0, 2560, 1440);
-        let left = rect(-3440, 3440, 1440);
-        let targets = [
-            MonitorTarget::new("primary", primary),
-            MonitorTarget::new("left", left),
-            MonitorTarget::new("missing", rect(2560, 1920, 1080)),
-        ];
-        let desktop = [
-            desk("old", None, Some(r"C:\old.jpg")),
-            desk("wide", Some(left), Some(r"C:\wide.jpg")),
-            desk("main", Some(primary), Some(r"C:\main.jpg")),
-            // Clone-mode second output sharing `primary` must not steal another target.
-            desk("clone", Some(primary), Some(r"C:\clone.jpg")),
-        ];
-        assert_eq!(
-            match_monitors(&targets, &desktop),
-            (vec![(0, 2), (1, 1)], false)
-        );
-
-        // Duplicate caller keys are excluded rather than aliased.
-        let dup_targets = [
-            MonitorTarget::new("same", primary),
-            MonitorTarget::new("same", left),
-        ];
-        assert_eq!(match_monitors(&dup_targets, &desktop), (vec![], true));
-
-        // Single-monitor fallback handles a DPI-scaled rect difference.
-        let only = [MonitorTarget::new("only", rect(0, 3840, 2160))];
-        assert_eq!(
-            match_monitors(&only, &[desk("id", Some(rect(0, 1920, 1080)), None)]).0,
-            [(0, 0)]
-        );
-
-        // Unambiguous largest overlap wins; equal-overlap ties stay unmatched.
-        let shifted = [MonitorTarget::new("shifted", rect(10, 1920, 1080))];
-        let overlap_desk = [
-            desk("far", Some(rect(1900, 1920, 1080)), None),
-            desk("near", Some(rect(0, 1920, 1080)), None),
-        ];
-        assert_eq!(match_monitors(&shifted, &overlap_desk).0, [(0, 1)]);
-
-        let split = [MonitorTarget::new("split", rect(500, 1000, 1000))];
-        let tie_desk = [
-            desk("left", Some(rect(0, 1000, 1000)), None),
-            desk("right", Some(rect(1000, 1000, 1000)), None),
-        ];
-        assert!(match_monitors(&split, &tie_desk).0.is_empty());
-    }
-
-    #[test]
-    fn library_loads_scheduled_and_static_jpgs_and_picks_via_shared_rules() {
-        let dir = TempDir::new("load");
-        let times = ["06:30", "12:00", "17:30", "22:00"];
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &times);
-        write_scheduled(&dir.0, "aurora-fjord", 5120, 2160, &times);
-        std::fs::write(dir.0.join("pine-valley-3840x2400.jpg"), b"jpeg").unwrap();
-        // Same-size static .jpg must not shadow the scheduled variant.
-        std::fs::write(dir.0.join("aurora-fjord-3840x2160.jpg"), b"shadowed").unwrap();
-        // Broken schedule with missing frame is skipped.
-        std::fs::write(
-            dir.0.join("lantern-bridge-3840x2160.json"),
-            r#"{"frames":[{"file":"missing.jpg","from":"06:30"}]}"#,
-        )
-        .unwrap();
-
-        let library = Library::load(dir.0.clone());
-        assert_eq!(library.scenes(), &["pine-valley", "aurora-fjord"]);
-
-        for (scene, w, h, at, want_file, want_next) in [
-            (
-                "aurora-fjord",
-                1920,
-                1080,
-                hm(9, 0),
-                "aurora-fjord-3840x2160-0.jpg",
-                due(12, 0, 3 * 3600),
-            ),
-            (
-                "aurora-fjord",
-                3440,
-                1440,
-                hm(23, 0),
-                "aurora-fjord-5120x2160-3.jpg",
-                due(6, 30, 7 * 3600 + 30 * 60),
-            ),
-            (
-                "pine-valley",
-                2880,
-                1800,
-                hm(12, 0),
-                "pine-valley-3840x2400.jpg",
-                None,
-            ),
-        ] {
-            let (path, next) = library.pick(scene, w, h, at).unwrap();
-            assert_eq!(path.file_name().unwrap(), want_file);
-            assert_eq!(next, want_next);
-        }
-    }
-
-    #[test]
-    fn manager_restores_position_after_restart_and_deferred_restore() {
-        let dir = TempDir::new("lifecycle");
-        let path = dir.0.join("settings.json");
-        let save = |p: &Previous| {
-            let mut settings = Settings::load(&path);
-            settings.wallpaper_before.clone_from(p);
-            settings.save(&path).map_err(|e| e.to_string())
-        };
-        let times = ["06:30", "12:00", "17:30", "22:00"];
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &times);
-        write_scheduled(&dir.0, "aurora-fjord", 5120, 2160, &times);
-        let (main_r, wide_r) = (rect(0, 1920, 1080), rect(1920, 3440, 1440));
-        let targets = [
-            MonitorTarget::new("main", main_r),
-            MonitorTarget::new("wide", wide_r),
-        ];
-        let backend = MockBackend::new(
-            vec![
-                desk("mon-main", Some(main_r), Some(r"C:\lake.jpg")),
-                desk("mon-wide", Some(wide_r), Some(r"C:\forest.jpg")),
-            ],
-            3, // DWPOS_FIT
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        let mut saves = 0usize;
-
-        // 1. Enable at 09:00: dawn frames, Previous persisted before SetWallpaper, DWPOS_FILL set.
-        let next = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |p| {
-                saves += 1;
-                save(p)
-            })
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert_eq!(saves, 1);
-        assert_eq!(prev.get("main"), Some(r"C:\lake.jpg"));
-        assert_eq!(prev.get("wide"), Some(r"C:\forest.jpg"));
-        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
-        assert!(
-            mgr.backend()
-                .wp("mon-main")
-                .unwrap()
-                .ends_with("3840x2160-0.jpg")
-        );
-        assert!(
-            mgr.backend()
-                .wp("mon-wide")
-                .unwrap()
-                .ends_with("5120x2160-0.jpg")
-        );
-
-        // Restart with only the desktop and saved settings surviving the crash.
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), mgr.backend);
-        let mut prev = Settings::try_load(&path).unwrap().wallpaper_before;
-        assert_eq!(prev.1, Some(3));
-
-        // 2. Scheduled tick at 12:00 switches both monitors to day frames.
-        let next = mgr
-            .advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
-            .unwrap();
-        assert_eq!(next, due(17, 30, 5 * 3600 + 30 * 60));
-        assert!(
-            mgr.backend()
-                .wp("mon-main")
-                .unwrap()
-                .ends_with("3840x2160-1.jpg")
-        );
-        assert!(
-            mgr.backend()
-                .wp("mon-wide")
-                .unwrap()
-                .ends_with("5120x2160-1.jpg")
-        );
-
-        // 3. Ultrawide disconnects before quit -> restore main, defer wide in Previous.
-        let wide_pic = mgr.backend().wp("mon-wide").unwrap();
-        let main_pic = mgr.backend().wp("mon-main").unwrap();
-        *mgr.backend().desktop.borrow_mut() = vec![desk("mon-main", Some(main_r), Some(&main_pic))];
-        let out = mgr
-            .restore_with_check(&targets[..1], &mut prev, |_| true, save)
-            .unwrap();
-        assert_eq!(*mgr.backend().position.borrow(), 3);
-        assert_eq!(out.restored_keys, ["main"]);
-        assert_eq!(out.deferred_keys, ["wide"]);
-        assert_eq!(
-            mgr.backend().wp("mon-main").as_deref(),
-            Some(r"C:\lake.jpg")
-        );
-        assert_eq!(
-            (prev.get("main"), prev.get("wide")),
-            (None, Some(r"C:\forest.jpg"))
-        );
-
-        // 4. Ultrawide reconnects after another restart.
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), mgr.backend);
-        let mut prev = Settings::try_load(&path).unwrap().wallpaper_before;
-        *mgr.backend().desktop.borrow_mut() = vec![
-            desk("mon-main", Some(main_r), Some(r"C:\lake.jpg")),
-            desk("mon-wide", Some(wide_r), Some(&wide_pic)),
-        ];
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, save)
-            .unwrap();
-        assert_eq!(out.restored_keys, ["wide"]);
-        assert_eq!(
-            Settings::try_load(&path).unwrap().wallpaper_before,
-            Previous::default()
-        );
-        assert_eq!(
-            mgr.backend().wp("mon-wide").as_deref(),
-            Some(r"C:\forest.jpg")
-        );
-        assert_eq!(*mgr.backend().position.borrow(), 3);
-    }
-
-    #[test]
-    fn legacy_settings_restore_the_picture_without_changing_position() {
-        let dir = TempDir::new("legacy");
-        write_scheduled(&dir.0, "aurora-fjord", 1920, 1080, &["06:30", "12:00"]);
-        let path = dir.0.join("settings.json");
-        std::fs::write(&path, r#"{"wallpaper_before":[["a","C:\\orig.jpg"]]}"#).unwrap();
-        let settings = Settings::try_load(&path).unwrap();
-        settings.save(&path).unwrap();
-        let mut prev = Settings::try_load(&path).unwrap().wallpaper_before;
-        let frame = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("a", frame)];
-        let ours = path_to_win_string(&dir.0.join("old.jpg")).unwrap();
-        let backend = MockBackend::new(vec![desk("a", Some(frame), Some(&ours))], 2);
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        mgr.apply(
-            "aurora-fjord",
-            &targets,
-            hm(9, 0),
-            &mut prev,
-            |_| unreachable!(),
-        )
-        .unwrap();
-        mgr.advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
-            .unwrap();
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\orig.jpg"));
-        assert!(mgr.backend().positions_set.borrow().is_empty());
-        assert_eq!(prev, Previous::default());
-    }
-
-    #[test]
-    fn manager_rolls_back_wallpapers_previous_and_position_on_apply_failure() {
-        let dir = TempDir::new("rollback");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
-        let (r1, r2) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
-        let targets = [MonitorTarget::new("a", r1), MonitorTarget::new("b", r2)];
-        let backend = MockBackend::new(
-            vec![
-                desk("id-a", Some(r1), Some(r"C:\a.jpg")),
-                desk("id-b", Some(r2), Some(r"C:\b.jpg")),
-            ],
-            3, // DWPOS_FIT before Mistle ran
-        );
-        backend.fail("id-b", None);
-
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let (mut prev, mut disk) = (Previous::default(), Previous::default());
-        let err = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |p| {
-                disk = p.clone();
-                Ok(())
-            })
-            .unwrap_err();
-        assert!(err.contains("id-b"));
-        assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\a.jpg"));
-        assert_eq!(*mgr.backend().position.borrow(), 3);
-        assert!(prev.0.is_empty() && disk.0.is_empty());
-
-        // If rollback on monitor A also fails, keep A's backup and restore position later.
-        mgr.backend().fail("id-a", Some(r"C:\a.jpg"));
-        let err = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |p| {
-                disk = p.clone();
-                Ok(())
-            })
-            .unwrap_err();
-        assert!(err.contains("id-b"));
-        assert_eq!((prev.get("a"), prev.get("b")), (Some(r"C:\a.jpg"), None));
-        assert_eq!(disk, prev);
-        assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
-
-        mgr.backend().fail_rules.borrow_mut().clear();
-        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert!(prev.0.is_empty() && *mgr.backend().position.borrow() == 3);
-
-        // Persist failure before touching any monitor leaves the desktop untouched.
-        mgr.backend().writes.borrow_mut().clear();
-        mgr.backend().positions_set.borrow_mut().clear();
-        prev.remember("offline", r"C:\offline.jpg", false);
-        prev.1 = Some(0);
-        let before = prev.clone();
-        let err = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |p| {
-                assert_eq!(p.1, Some(0));
-                assert_eq!(p.get("a"), Some(r"C:\a.jpg"));
-                assert_eq!(p.get("b"), Some(r"C:\b.jpg"));
-                Err("disk full".into())
-            })
-            .unwrap_err();
-        assert_eq!(err, "disk full");
-        assert_eq!(prev, before);
-        assert!(mgr.backend().writes.borrow().is_empty());
-        assert!(mgr.backend().positions_set.borrow().is_empty());
-
-        // Empty library returns a clear error without touching the desktop.
-        let empty_dir = TempDir::new("empty");
-        let mut empty_mgr = Manager::new(
-            Library::load(empty_dir.0.clone()),
-            MockBackend::new(
-                vec![desk("id-a", Some(r1), Some(r"C:\a.jpg"))],
-                DWPOS_FILL_VAL,
-            ),
-        );
-        let err = empty_mgr
-            .apply(
-                "aurora-fjord",
-                &[targets[0].clone()],
-                hm(9, 0),
-                &mut prev,
-                |_| Ok(()),
-            )
-            .unwrap_err();
-        assert!(err.contains("missing") && empty_mgr.backend().writes.borrow().is_empty());
-    }
-
-    #[test]
-    fn apply_rejects_a_missing_scene_even_when_all_monitors_are_skipped() {
-        let dir = TempDir::new("missing-scene");
-        std::fs::write(dir.0.join("pine-valley-1920x1080.jpg"), b"jpeg").unwrap();
-        let (a, b) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
-        let targets = [MonitorTarget::new("a", a), MonitorTarget::new("b", b)];
-        let backend = MockBackend::new(
-            vec![
-                desk("a", Some(a), None),
-                desk("b", Some(b), Some(r"C:\custom.jpg")),
-            ],
-            3,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        prev.remember("b", r"C:\original.jpg", false);
-        let mut apply = |scene: &str, monitors: &[MonitorTarget]| {
-            mgr.apply(scene, monitors, hm(9, 0), &mut prev, |_| unreachable!())
-        };
-        assert_eq!(apply("pine-valley", &targets), Ok(None));
-        for monitors in [&targets[..], &[]] {
-            assert_eq!(
-                apply("aurora-fjord", monitors),
-                Err("The selected scene is missing from this build.".into())
-            );
-        }
-        assert!(mgr.backend().writes.borrow().is_empty());
-        assert!(mgr.backend().positions_set.borrow().is_empty());
-    }
-
-    #[test]
-    fn manager_protects_manual_overrides_unreadable_monitors_missing_originals_and_solid_colour() {
-        let dir = TempDir::new("manual-solid");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
-        let rects = [0, 1920, 3840, 5760].map(|x| rect(x, 1920, 1080));
-        let targets = [
-            MonitorTarget::new("solid", rects[0]),
-            MonitorTarget::new("manual", rects[1]),
-            MonitorTarget::new("unreadable", rects[2]),
-            MonitorTarget::new("deleted", rects[3]),
-        ];
-        let backend = MockBackend::new(
-            vec![
-                desk("id-solid", Some(rects[0]), Some("")),
-                desk("id-manual", Some(rects[1]), Some(r"C:\orig-manual.jpg")),
-                desk("id-unreadable", Some(rects[2]), None),
-                desk("id-deleted", Some(rects[3]), Some(r"C:\deleted.jpg")),
-            ],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        assert_eq!(prev.get("solid"), Some(""));
-        assert_eq!(prev.get("manual"), Some(r"C:\orig-manual.jpg"));
-        assert_eq!(prev.get("unreadable"), None);
-        assert_eq!(prev.get("deleted"), Some(r"C:\deleted.jpg"));
-
-        // User switches "manual" to their own photo; both scheduled tick and explicit apply skip it.
-        mgr.backend().desktop.borrow_mut()[1].wallpaper = Some(r"C:\custom.jpg".into());
-        let next = mgr
-            .advance_due("aurora-fjord", &targets, hm(12, 0), &prev)
-            .unwrap();
-        assert_eq!(next, due(6, 30, 18 * 3600 + 30 * 60));
-        assert!(
-            mgr.backend()
-                .wp("id-solid")
-                .unwrap()
-                .ends_with("3840x2160-1.jpg")
-        );
-        assert_eq!(
-            mgr.backend().wp("id-manual").as_deref(),
-            Some(r"C:\custom.jpg")
-        );
-
-        mgr.apply("aurora-fjord", &targets, hm(12, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        assert_eq!(
-            mgr.backend().wp("id-manual").as_deref(),
-            Some(r"C:\custom.jpg")
-        );
-        assert_eq!(prev.get("manual"), Some(r"C:\orig-manual.jpg"));
-
-        // Unreadable and disconnected monitors stay deferred; missing originals stay recorded.
-        prev.remember("unreadable", r"C:\unread.jpg", false);
-        prev.remember("gone", r"C:\gone.jpg", false);
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, is_restorable_file, |_| Ok(()))
-            .unwrap();
-        assert_eq!(out.restored_keys, ["solid"]);
-        assert_eq!(out.untouched_keys, ["manual"]);
-        assert_eq!(out.missing_originals, ["deleted"]);
-        assert_eq!(out.deferred_keys, ["unreadable", "gone"]);
-        assert_eq!(mgr.backend().wp("id-solid").as_deref(), Some(""));
-        assert_eq!(
-            mgr.backend().wp("id-manual").as_deref(),
-            Some(r"C:\custom.jpg")
-        );
-        assert_eq!(
-            (prev.get("solid"), prev.get("manual")),
-            (None, Some(r"C:\orig-manual.jpg"))
-        );
-    }
-
-    #[test]
-    fn turning_on_again_replaces_a_picture_chosen_by_hand_and_brings_it_back() {
-        let dir = TempDir::new("turn-on-again");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
-        let frame = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("a", frame)];
-        let backend = MockBackend::new(vec![desk("a", Some(frame), Some(r"C:\old.jpg"))], 3);
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        let turn_on = |mgr: &mut Manager<MockBackend>, prev: &mut Previous| {
-            let auto = WallpaperTime::Auto;
-            mgr.apply_for_mode("aurora-fjord", &targets, hm(9, 0), auto, true, prev, |_| {
-                Ok(())
-            })
-        };
-        turn_on(&mut mgr, &mut prev).unwrap();
-
-        // The user picks a picture and a fit in Windows Settings, then turns the wallpaper off.
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\new.jpg".into());
-        *mgr.backend().position.borrow_mut() = 2;
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(out.untouched_keys, ["a"]);
-        assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
-
-        // A failed attempt leaves only the older record, for the desktop that may still need it.
-        let fail = [("a".to_owned(), None)];
-        mgr.backend().fail_rules.borrow_mut().extend(fail);
-        assert!(turn_on(&mut mgr, &mut prev).is_err());
-        assert_eq!(prev.0, [("a".to_owned(), r"C:\old.jpg".to_owned())]);
-        mgr.backend().fail_rules.borrow_mut().clear();
-        *mgr.backend().position.borrow_mut() = 2;
-
-        turn_on(&mut mgr, &mut prev).unwrap();
-        assert_eq!(mgr.active_ownership(&targets), [true]);
-        assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
-        assert_eq!(prev.get("a"), Some(r"C:\new.jpg"));
-
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(out.restored_keys, ["a"]);
-        assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
-        assert_eq!(*mgr.backend().position.borrow(), 2);
-        assert_eq!(prev.get("a"), Some(r"C:\old.jpg"));
-    }
-
-    #[test]
-    fn failed_restore_save_retries_without_rewriting_the_picture() {
-        let dir = TempDir::new("restore-save");
-        let frame = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("a", frame)];
-        let ours = path_to_win_string(&dir.0.join("scene.jpg")).unwrap();
-        let backend = MockBackend::new(vec![desk("a", Some(frame), Some(&ours))], DWPOS_FILL_VAL);
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        prev.remember("a", r"\\?\UNC\Server\Share\Photo.jpg", false);
-        prev.1 = Some(3);
-        let mut disk = prev.clone();
-        let err =
-            mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Err("disk full".into()));
-        assert_eq!(err, Err("disk full".into()));
-        assert_eq!(mgr.backend().wp("a").as_deref(), disk.get("a"));
-        assert_eq!(*mgr.backend().position.borrow(), 3);
-        assert_eq!(prev, disk);
-
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"\\server\share\photo.jpg".into());
-        mgr.restore_with_check(
-            &targets,
-            &mut prev,
-            |_| false,
-            |p| {
-                disk = p.clone();
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(disk, Previous::default());
-        assert_eq!(prev, disk);
-        assert_eq!(mgr.backend().writes.borrow().len(), 1);
-        assert_eq!(*mgr.backend().positions_set.borrow(), [3]);
-    }
-
-    #[test]
-    fn startup_apply_reapplies_confirmed_originals_and_keeps_manual_overrides() {
-        let dir = TempDir::new("startup-reapply");
-        write_scheduled(&dir.0, "pine-valley", 1920, 1080, &["06:30", "12:00"]);
-        let (a, b) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
-        let targets = [MonitorTarget::new("a", a), MonitorTarget::new("b", b)];
-        let backend = MockBackend::new(
-            vec![
-                desk("a", Some(a), Some("")),
-                desk("b", Some(b), Some(r"C:\manual.jpg")),
-            ],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        prev.remember("a", "", false);
-        prev.remember("b", r"C:\before.jpg", false);
-        prev.remember("offline", r"C:\other.jpg", false);
-        prev.1 = Some(3);
-        let mut disk = prev.clone();
-        let next = mgr
-            .apply("pine-valley", &targets, hm(9, 0), &mut prev, |p| {
-                disk = p.clone();
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert!(
-            mgr.backend()
-                .wp("a")
-                .unwrap()
-                .ends_with("pine-valley-1920x1080-0.jpg")
-        );
-        assert_eq!(mgr.backend().wp("b").as_deref(), Some(r"C:\manual.jpg"));
-        assert_eq!(mgr.backend().writes.borrow().len(), 1);
-        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
-        assert_eq!(disk.keys(), ["b", "offline", "a"]);
-        assert_eq!(disk.get("a"), Some(""));
-        assert_eq!(disk.get("b"), Some(r"C:\before.jpg"));
-        assert_eq!(disk.get("offline"), Some(r"C:\other.jpg"));
-        assert_eq!(disk.1, Some(3));
-        assert_eq!(prev, disk);
-    }
-
-    #[test]
-    fn failed_quit_restore_save_then_startup_apply_reapplies_and_preserves_position() {
-        let dir = TempDir::new("quit-restore-startup-apply");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
-        let frame = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("a", frame)];
-        let backend = MockBackend::new(vec![desk("id-a", Some(frame), Some(r"C:\orig.jpg"))], 3);
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-
-        // Enable wallpaper, then simulate a quit-restore whose desktop writes succeed but persist fails.
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        let err = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Err("disk full".into()))
-            .unwrap_err();
-        assert_eq!(err, "disk full");
-        assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\orig.jpg"));
-        assert_eq!(*mgr.backend().position.borrow(), 3);
-        assert_eq!(prev.get("a"), Some(r"C:\orig.jpg"));
-        assert_eq!(prev.1, Some(3));
-
-        // Startup apply with settings.wallpaper still true re-applies Mistle, returns next_due,
-        // keeps original position 3, and sets DWPOS_FILL without a redundant set_position(3).
-        mgr.backend().writes.borrow_mut().clear();
-        mgr.backend().positions_set.borrow_mut().clear();
-        let mut saves = 0usize;
-        let next = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| {
-                saves += 1;
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert_eq!(saves, 0);
-        assert!(
-            mgr.backend()
-                .wp("id-a")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-0.jpg")
-        );
-        assert_eq!(prev.get("a"), Some(r"C:\orig.jpg"));
-        assert_eq!(prev.1, Some(3));
-        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
-
-        // Even if position was still DWPOS_FILL and path casing differed on disk, keep previous.1.
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\orig.jpg".into());
-        *mgr.backend().position.borrow_mut() = DWPOS_FILL_VAL;
-        mgr.backend().positions_set.borrow_mut().clear();
-        let mut verbatim_prev = Previous(vec![("a".into(), r"\\?\C:\Orig.jpg".into())], Some(3));
-        let mut disk = verbatim_prev.clone();
-        let next = mgr
-            .apply(
-                "aurora-fjord",
-                &targets,
-                hm(9, 0),
-                &mut verbatim_prev,
-                |p| {
-                    disk = p.clone();
-                    Ok(())
-                },
-            )
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert_eq!(disk.get("a"), Some(r"C:\orig.jpg"));
-        assert_eq!(disk.1, Some(3));
-        assert_eq!(verbatim_prev, disk);
-        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
-
-        // Legacy record with no saved position captures current_position() when all entries were restored.
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\orig.jpg".into());
-        *mgr.backend().position.borrow_mut() = 2; // DWPOS_STRETCH
-        mgr.backend().positions_set.borrow_mut().clear();
-        let mut legacy_prev = Previous(vec![("a".into(), r"C:\orig.jpg".into())], None);
-        let mut legacy_disk = legacy_prev.clone();
-        let next = mgr
-            .apply("aurora-fjord", &targets, hm(9, 0), &mut legacy_prev, |p| {
-                legacy_disk = p.clone();
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert_eq!(legacy_disk.get("a"), Some(r"C:\orig.jpg"));
-        assert_eq!(legacy_disk.1, Some(2));
-        assert_eq!(legacy_prev, legacy_disk);
-        assert_eq!(*mgr.backend().positions_set.borrow(), [DWPOS_FILL_VAL]);
-
-        // Subsequent restore recovers both picture and captured position.
-        mgr.restore_with_check(&targets, &mut legacy_prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\orig.jpg"));
-        assert_eq!(*mgr.backend().position.borrow(), 2);
-        assert_eq!(legacy_prev, Previous::default());
-    }
-
-    #[test]
-    fn scene_switch_preserves_previous_and_partial_restore_failure_keeps_failed_record() {
-        let dir = TempDir::new("scene-and-partial-restore");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30"]);
-        write_scheduled(&dir.0, "pine-valley", 3840, 2160, &["06:30", "12:00"]);
-        let (r1, r2) = (rect(0, 1920, 1080), rect(1920, 1920, 1080));
-        let targets = [MonitorTarget::new("a", r1), MonitorTarget::new("b", r2)];
-        let backend = MockBackend::new(
-            vec![
-                desk("id-a", Some(r1), Some(r"C:\orig-a.jpg")),
-                desk("id-b", Some(r2), Some(r"C:\orig-b.jpg")),
-            ],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-
-        // Single-frame schedule returns `None` for next_due.
-        assert_eq!(
-            mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-                .unwrap(),
-            None
-        );
-        let before_switch = prev.clone();
-
-        // Switching scene keeps Previous intact without re-persisting.
-        let mut persist_calls = 0usize;
-        let next = mgr
-            .apply("pine-valley", &targets, hm(9, 0), &mut prev, |_| {
-                persist_calls += 1;
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(persist_calls, 0);
-        assert_eq!(prev, before_switch);
-        assert_eq!(next, due(12, 0, 3 * 3600));
-
-        // Partial restore failure on id-b restores id-a and keeps id-b in Previous.
-        mgr.backend().fail("id-b", None);
-        let out = mgr
-            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(out.restored_keys, ["a"]);
-        assert_eq!(out.failed_keys, ["b"]);
-        assert_eq!(
-            (prev.get("a"), prev.get("b")),
-            (None, Some(r"C:\orig-b.jpg"))
-        );
-        assert_eq!(mgr.backend().wp("id-a").as_deref(), Some(r"C:\orig-a.jpg"));
-    }
-
-    #[test]
-    fn monitor_targets_from_resolved_displays_preserve_twin_wallpaper_backups_across_unplug() {
-        use effects_core::screens::{Display, DisplayKeys};
-
-        use crate::displays::resolve_monitor_keys;
-        use crate::geometry::Monitor;
-
-        let dir = TempDir::new("resolved-twins");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
-        let (r_left, r_right) = (rect(0, 2560, 1440), rect(2560, 2560, 1440));
-        let twin = |handle, frame, unit, id| Monitor {
-            handle,
-            frame,
-            work_area: frame,
-            scale: 1.0,
-            dpi_confirmed: true,
-            primary: handle == 1,
-            display: Display {
-                vendor: 0x10ac,
-                model: 0xd0e4,
-                serial: 0,
-                unit,
-                id,
-            },
-        };
-        let twin_left = twin(1, r_left, 0x40100, 0x1111_2222);
-        let twin_right = twin(2, r_right, 0x40200, 0x3333_4444);
-
-        let resolved = resolve_monitor_keys(&DisplayKeys::default(), &[], &[twin_left, twin_right]);
-        let targets = MonitorTarget::from_resolved(&resolved);
-        assert_eq!(
-            targets,
-            [
-                MonitorTarget::new("10ac-d0e4-0", r_left),
-                MonitorTarget::new("10ac-d0e4-0-u40200", r_right),
-            ]
-        );
-
-        let backend = MockBackend::new(
-            vec![
-                desk("mon-left", Some(r_left), Some(r"C:\left.jpg")),
-                desk("mon-right", Some(r_right), Some(r"C:\right.jpg")),
-            ],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        assert_eq!(prev.get("10ac-d0e4-0"), Some(r"C:\left.jpg"));
-        assert_eq!(prev.get("10ac-d0e4-0-u40200"), Some(r"C:\right.jpg"));
-
-        // Unplug primary twin: surviving twin keeps `-u40200`, restores cleanly, defers primary.
-        let after =
-            resolve_monitor_keys(&resolved.display_keys, &resolved.displays(), &[twin_right]);
-        let remaining = MonitorTarget::from_resolved(&after);
-        let right_pic = mgr.backend().wp("mon-right").unwrap();
-        *mgr.backend().desktop.borrow_mut() =
-            vec![desk("mon-right", Some(r_right), Some(&right_pic))];
-        let out = mgr
-            .restore_with_check(&remaining, &mut prev, |_| true, |_| Ok(()))
-            .unwrap();
-        assert_eq!(out.restored_keys, ["10ac-d0e4-0-u40200"]);
-        assert_eq!(out.deferred_keys, ["10ac-d0e4-0"]);
-        assert_eq!(
-            mgr.backend().wp("mon-right").as_deref(),
-            Some(r"C:\right.jpg")
-        );
-        assert_eq!(prev.get("10ac-d0e4-0"), Some(r"C:\left.jpg"));
-        assert_eq!(prev.get("10ac-d0e4-0-u40200"), None);
-    }
-
-    #[test]
-    fn library_variant_size_matches_pick_across_aspect_ratios_and_missing_scenes() {
-        let dir = TempDir::new("variant-size");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "17:30"]);
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2400, &["06:30", "17:30"]);
-        write_scheduled(&dir.0, "aurora-fjord", 5120, 2160, &["06:30", "17:30"]);
-        std::fs::write(dir.0.join("pine-valley-2560x1440.jpg"), b"jpeg").unwrap();
-        let lib = Library::load(dir.0.clone());
-
-        // 16:9 picks 3840x2160, 16:10 picks 3840x2400, 21:9 ultrawide picks 5120x2160.
-        assert_eq!(
-            lib.variant_size("aurora-fjord", 1920, 1080),
-            Some([3840, 2160])
-        );
-        assert_eq!(
-            lib.variant_size("aurora-fjord", 2880, 1800),
-            Some([3840, 2400])
-        );
-        assert_eq!(
-            lib.variant_size("aurora-fjord", 3440, 1440),
-            Some([5120, 2160])
-        );
-        // Standalone JPEG variants work identically to scheduled JSON entries.
-        assert_eq!(
-            lib.variant_size("pine-valley", 1920, 1080),
-            Some([2560, 1440])
-        );
-        // Unknown scenes and zero dimensions return None cleanly.
-        assert_eq!(lib.variant_size("alpine-village", 1920, 1080), None);
-        assert_eq!(lib.variant_size("aurora-fjord", 0, 1080), None);
-        assert_eq!(lib.variant_size("aurora-fjord", 1920, 0), None);
-    }
-
-    #[test]
-    fn active_ownership_tracks_mixed_external_replacements_unmatched_and_errors() {
-        struct FailingBackend;
-        impl Backend for FailingBackend {
-            fn monitors(&self) -> Result<Vec<DesktopMonitor>, String> {
-                Err("COM unavailable".into())
-            }
-            fn set_wallpaper(&self, _: &str, _: &str) -> Result<(), String> {
-                Err("COM unavailable".into())
-            }
-            fn position(&self) -> Result<u32, String> {
-                Err("COM unavailable".into())
-            }
-            fn set_position(&self, _: u32) -> Result<(), String> {
-                Err("COM unavailable".into())
-            }
-        }
-
-        let dir = TempDir::new("active-ownership");
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "17:30"]);
-        let r1 = rect(0, 1920, 1080);
-        let r2 = rect(1920, 2560, 1440);
-        let r3 = rect(4480, 1920, 1080);
-        let targets = [
-            MonitorTarget::new("a", r1),
-            MonitorTarget::new("b", r2),
-            MonitorTarget::new("c", r3),
-        ];
-
-        let backend = MockBackend::new(
-            vec![
-                desk("id-a", Some(r1), Some(r"C:\orig-a.jpg")),
-                desk("id-b", Some(r2), Some(r"C:\orig-b.jpg")),
-                // Monitor "c" is missing from desktop enumeration (disconnected).
-            ],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        assert_eq!(mgr.active_ownership(&[]), Vec::<bool>::new());
-        assert_eq!(mgr.active_ownership(&targets), vec![false, false, false]);
-
-        // After apply, matched monitors display Mistle's wallpaper; unmatched stays false.
-        let mut prev = Previous::default();
-        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
-            .unwrap();
-        assert_eq!(mgr.active_ownership(&targets), vec![true, true, false]);
-
-        // User externally replaces monitor "b" with their own photo while "a" keeps Mistle's.
-        mgr.backend().desktop.borrow_mut()[1].wallpaper = Some(r"C:\Users\me\custom.jpg".into());
-        assert_eq!(mgr.active_ownership(&targets), vec![true, false, false]);
-
-        // Solid colour (empty path) and missing wallpaper reading both report false.
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(String::new());
-        mgr.backend().desktop.borrow_mut()[1].wallpaper = None;
-        assert_eq!(mgr.active_ownership(&targets), vec![false, false, false]);
-
-        // Duplicate caller keys are rejected safely rather than aliasing another monitor.
-        let our_file = path_to_win_string(&dir.0.join("aurora-fjord-3840x2160-0.jpg")).unwrap();
-        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(our_file.clone());
-        mgr.backend().desktop.borrow_mut()[1].wallpaper = Some(our_file);
-        let dup_targets = [MonitorTarget::new("dup", r1), MonitorTarget::new("dup", r2)];
-        assert_eq!(mgr.active_ownership(&dup_targets), vec![false, false]);
-
-        // Backend query errors degrade cleanly to all-false without panicking.
-        let failing = Manager::new(Library::load(dir.0.clone()), FailingBackend);
-        assert_eq!(
-            failing.active_ownership(&targets),
-            vec![false, false, false]
-        );
-    }
-
-    #[test]
-    fn wallpaper_time_modes_select_expected_frames_and_schedule_only_in_auto() {
-        let dir = TempDir::new("wallpaper-time-modes");
-        let times = ["06:30", "12:00", "17:30", "22:00"];
-        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &times);
-        let frame = rect(0, 1920, 1080);
-        let targets = [MonitorTarget::new("main", frame)];
-        let backend = MockBackend::new(
-            vec![desk("id-main", Some(frame), Some(r"C:\orig.jpg"))],
-            DWPOS_FILL_VAL,
-        );
-        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
-        let mut prev = Previous::default();
-
-        // Day mode picks `-1.jpg` even at 23:30 and schedules no timer (`None`).
-        let next = mgr
-            .apply_for_mode(
-                "aurora-fjord",
-                &targets,
-                hm(23, 30),
-                WallpaperTime::Day,
-                false,
-                &mut prev,
-                |_| Ok(()),
-            )
-            .unwrap();
-        assert_eq!(next, None);
-        assert!(
-            mgr.backend()
-                .wp("id-main")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-1.jpg")
-        );
-
-        // Night mode picks `-3.jpg` even at 12:30 and schedules no timer (`None`).
-        let next = mgr
-            .apply_for_mode(
-                "aurora-fjord",
-                &targets,
-                hm(12, 30),
-                WallpaperTime::Night,
-                false,
-                &mut prev,
-                |_| Ok(()),
-            )
-            .unwrap();
-        assert_eq!(next, None);
-        assert!(
-            mgr.backend()
-                .wp("id-main")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-3.jpg")
-        );
-
-        // `advance_due_for_mode` also respects Day/Night without scheduling a timer.
-        let next = mgr
-            .advance_due_for_mode(
-                "aurora-fjord",
-                &targets,
-                hm(23, 30),
-                WallpaperTime::Day,
-                &prev,
-            )
-            .unwrap();
-        assert_eq!(next, None);
-        assert!(
-            mgr.backend()
-                .wp("id-main")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-1.jpg")
-        );
-
-        // Auto mode picks live time (09:00 -> `-0.jpg`) and schedules `Some(NextChange)`.
-        let next = mgr
-            .apply_for_mode(
-                "aurora-fjord",
-                &targets,
-                hm(9, 0),
-                WallpaperTime::Auto,
-                false,
-                &mut prev,
-                |_| Ok(()),
-            )
-            .unwrap();
-        assert_eq!(next, due(12, 0, 3 * 3600));
-        assert!(
-            mgr.backend()
-                .wp("id-main")
-                .unwrap()
-                .ends_with("aurora-fjord-3840x2160-0.jpg")
-        );
-
-        // Conversions and motion minutes stay consistent.
-        for (mode, token, raw) in [
-            (WallpaperTime::Auto, "auto", 0),
-            (WallpaperTime::Day, "day", 1),
-            (WallpaperTime::Night, "night", 2),
-        ] {
-            assert_eq!(mode.as_str(), token);
-            assert_eq!(WallpaperTime::parse(token), Some(mode));
-            assert_eq!(mode.as_u8(), raw);
-            assert_eq!(WallpaperTime::from_u8(raw), mode);
-        }
-        assert_eq!(WallpaperTime::parse("dusk"), None);
-        assert_eq!(WallpaperTime::from_u8(99), WallpaperTime::Auto);
-        assert_eq!(WallpaperTime::Auto.effective_motion_minute(515), 515);
-        assert_eq!(WallpaperTime::Day.effective_motion_minute(1380), 720);
-        assert_eq!(WallpaperTime::Night.effective_motion_minute(720), 1320);
-        assert!(WallpaperTime::Auto.schedules_next());
-        assert!(!WallpaperTime::Day.schedules_next());
-        assert!(!WallpaperTime::Night.schedules_next());
-    }
-
-    #[test]
-    fn wallpaper_time_persistence_round_trips_and_falls_back_to_auto() {
-        let dir = TempDir::new("wallpaper-time-persist");
-        let settings_path = dir.0.join("nested").join("settings.json");
-        let path = wallpaper_time_path(&settings_path);
-        assert_eq!(path, dir.0.join("nested").join("wallpaper-time.json"));
-
-        // Missing file defaults cleanly to Auto.
-        assert_eq!(load_wallpaper_time(&path), WallpaperTime::Auto);
-
-        // Round-trip all three modes (also creating missing parent directories).
-        for mode in [
-            WallpaperTime::Day,
-            WallpaperTime::Night,
-            WallpaperTime::Auto,
-        ] {
-            save_wallpaper_time(&path, mode).unwrap();
-            assert_eq!(
-                std::fs::read_to_string(&path).unwrap(),
-                format!("{{\"mode\":\"{}\"}}\n", mode.as_str())
-            );
-            assert_eq!(load_wallpaper_time(&path), mode);
-        }
-
-        // Arbitrary JSON whitespace is accepted.
-        std::fs::write(&path, "  {\n\t\"mode\" : \r\n \"night\" \n }  ").unwrap();
-        assert_eq!(load_wallpaper_time(&path), WallpaperTime::Night);
-        std::fs::write(&path, "{ \"mode\" : \"day\" }").unwrap();
-        assert_eq!(load_wallpaper_time(&path), WallpaperTime::Day);
-
-        // Corrupt, extra-key, oversized, or invalid-UTF8 payloads fall back safely to Auto.
-        for bad in [
-            b"".as_slice(),
-            b"not json",
-            b"{}",
-            b"{\"mode\":\"dusk\"}",
-            b"{\"mode\":1}",
-            b"{\"mode\":\"day\",\"extra\":\"x\"}",
-            b"{\"mode\":\"day\",}",
-            b"{\"mode\":\"day\"} trailing",
-            b"\xff\xfe",
-        ] {
-            std::fs::write(&path, bad).unwrap();
-            assert_eq!(load_wallpaper_time(&path), WallpaperTime::Auto);
-        }
-        let oversized = format!("{{\"mode\":\"day\"}} {}", " ".repeat(5000));
-        std::fs::write(&path, oversized).unwrap();
-        assert_eq!(load_wallpaper_time(&path), WallpaperTime::Auto);
-
-        // Non-regular target (directory) defaults to Auto on load and fails cleanly on save.
-        let dir_target = dir.0.join("as-dir");
-        std::fs::create_dir_all(&dir_target).unwrap();
-        assert_eq!(load_wallpaper_time(&dir_target), WallpaperTime::Auto);
-        assert!(save_wallpaper_time(&dir_target, WallpaperTime::Night).is_err());
-    }
-}
+pub(crate) mod mock;
+#[cfg(test)]
+mod tests;

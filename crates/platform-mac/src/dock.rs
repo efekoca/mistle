@@ -27,8 +27,8 @@ use objc2_core_graphics::{
     kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{
-    NSArray, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
-    NSObjectNSKeyValueCoding, NSObjectProtocol, NSString, NSUserDefaults, ns_string,
+    NSArray, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+    NSObjectProtocol, NSString, NSUserDefaults, ns_string,
 };
 
 /// The screen edge the Dock stands on.
@@ -133,6 +133,17 @@ fn span(width: i32, hit: impl Fn(i32) -> bool) -> Option<(f64, f64)> {
         .then_some((left as f64, (right - left) as f64))
 }
 
+fn tile_strings(list: &NSArray, path: &[&NSString]) -> Vec<String> {
+    list.iter()
+        .filter_map(|tile| {
+            let value = path.iter().try_fold(tile, |value, key| {
+                value.downcast_ref::<NSDictionary>()?.objectForKey(key)
+            })?;
+            value.downcast_ref::<NSString>().map(ToString::to_string)
+        })
+        .collect()
+}
+
 /// Reads the Dock's settings and counts Finder, the kept apps that aren't spacers, other running
 /// apps, kept folders and the Trash.
 pub(crate) fn tiles() -> Tiles {
@@ -141,27 +152,20 @@ pub(crate) fn tiles() -> Tiles {
         Some(ns_string!("com.apple.dock")),
     )
     .expect("Dock settings");
-    let strings = |key: &str, path: &NSString| -> Vec<String> {
-        let Some(list) = prefs.arrayForKey(&NSString::from_str(key)) else {
-            return Vec::new();
-        };
-        let values = list.valueForKeyPath(path);
-        values
-            .and_then(|v| v.downcast::<NSArray>().ok())
-            .map(|v| {
-                v.iter()
-                    .map(|s| {
-                        s.downcast::<NSString>()
-                            .map_or_else(|_| String::new(), |s| s.to_string())
-                    })
-                    .collect()
-            })
+    let strings = |key: &NSString, path: &[&NSString]| {
+        prefs
+            .arrayForKey(key)
+            .map(|list| tile_strings(&list, path))
             .unwrap_or_default()
     };
-    let types = strings("persistent-apps", ns_string!("tile-type"));
-    let kept = strings("persistent-apps", ns_string!("tile-data.bundle-identifier"));
+    let pinned = ns_string!("persistent-apps");
+    let types = strings(pinned, &[ns_string!("tile-type")]);
+    let kept = strings(
+        pinned,
+        &[ns_string!("tile-data"), ns_string!("bundle-identifier")],
+    );
     let apps = types.iter().filter(|t| !t.contains("spacer")).count();
-    let others = strings("persistent-others", ns_string!("tile-type")).len();
+    let others = strings(ns_string!("persistent-others"), &[ns_string!("tile-type")]).len();
     let running = NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
@@ -279,23 +283,33 @@ fn returning() -> bool {
 
 /// The Dock starts to hide, as if set to, or comes back to where it was.
 pub(crate) fn hide(mtm: MainThreadMarker, on: bool) {
-    thread_local! { static WAS: RefCell<Vec<Option<Rect>>> = const { RefCell::new(Vec::new()) } }
     HIDDEN.store(on, Relaxed);
     *LET_IN.lock().unwrap() = (!on).then(Instant::now);
-    let docks = DOCKS.lock().unwrap();
-    if on {
-        WAS.set(docks.iter().map(|dock| *dock.lock().unwrap()).collect());
-    } else {
-        for (dock, was) in docks.iter().zip(WAS.take()) {
-            *dock.lock().unwrap() = was;
-        }
+    remember_strips(&DOCKS.lock().unwrap(), on);
+    if !on {
         let when = DispatchTime::try_from(RETURN).expect("short delay");
         let _ = DispatchQueue::main().after(when, || {
             update(MainThreadMarker::new().expect("main queue"));
         });
     }
-    drop(docks);
     update(mtm);
+}
+
+fn remember_strips(docks: &[Dock], on: bool) {
+    // A screen may leave or change position in the list before the Dock comes back.
+    thread_local! { static WAS: RefCell<Vec<(Dock, Option<Rect>)>> = const { RefCell::new(Vec::new()) } }
+    if on {
+        WAS.set(
+            docks
+                .iter()
+                .map(|dock| (dock.clone(), *dock.lock().unwrap()))
+                .collect(),
+        );
+    } else {
+        for (dock, was) in WAS.take() {
+            *dock.lock().unwrap() = was;
+        }
+    }
 }
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
@@ -569,6 +583,7 @@ impl Exact {
         areas: &[Area],
         pointer: Option<(f64, f64)>,
         windows_changed: bool,
+        current: impl FnOnce() -> bool,
     ) -> Pace {
         let now = Instant::now();
         let edge = match EDGE.load(Relaxed) {
@@ -593,16 +608,25 @@ impl Exact {
         if away(AUTOHIDE.load(Relaxed), placed.iter().map(Option::is_some)) {
             placed.clear();
         }
-        for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
+        // The display list, support or the hidden Dock can change while AX is answering.
+        let docks = DOCKS.lock().unwrap();
+        Self::publish(&docks, placed, crate::ax::on() && current() && !returning());
+        match self.settle.pace(now) {
+            Pace::Moving => Pace::Moving,
+            _ => Pace::Settling,
+        }
+    }
+
+    fn publish(docks: &[Dock], placed: Vec<Option<Rect>>, current: bool) {
+        if !current {
+            return;
+        }
+        for (dock, at) in docks.iter().zip(placed) {
             let mut previous = dock.lock().unwrap();
             if *previous != at {
                 *previous = at;
                 crate::render::check_visit_path();
             }
-        }
-        match self.settle.pace(now) {
-            Pace::Moving => Pace::Moving,
-            _ => Pace::Settling,
         }
     }
 
@@ -663,6 +687,27 @@ pub(crate) fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_dock_tiles_do_not_count_as_apps() {
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::NSNumber;
+        let key = ns_string!("tile-type");
+        let data = ns_string!("tile-data");
+        let id = ns_string!("bundle-identifier");
+        let info = NSDictionary::from_slices(&[id], &[ns_string!("com.example.app")]);
+        let app = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[key, data],
+            &[ns_string!("file-tile"), &info],
+        );
+        let bad = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[key, data],
+            &[&*NSNumber::new_i32(7), ns_string!("bad")],
+        );
+        let tiles = NSArray::<AnyObject>::from_slice(&[ns_string!("bad"), &app, &bad]);
+        assert_eq!(tile_strings(&tiles, &[key]), ["file-tile"]);
+        assert_eq!(tile_strings(&tiles, &[data, id]), ["com.example.app"]);
+    }
 
     #[test]
     fn the_glass_is_as_round_as_on_screen() {
@@ -849,6 +894,42 @@ mod tests {
         let lower = place(&stacked, Some(Rect::new(254.0, 1976.0, 1004.0, 76.0)));
         assert_eq!(lower, [None, Some(Rect::new(254.0, 999.0, 1004.0, 81.0))]);
         assert_eq!(place(&screens, None), [None, None]);
+    }
+
+    #[test]
+    fn a_dock_hidden_when_a_display_leaves_returns_to_its_own_screen() {
+        let strip = Some(Rect::new(300., 900., 800., 82.));
+        let kept = Arc::new(Mutex::new(strip));
+        let other = Arc::new(Mutex::new(None));
+        remember_strips(&[other, kept.clone()], true);
+        *kept.lock().unwrap() = None;
+        let new = Arc::new(Mutex::new(None));
+        remember_strips(&[kept.clone(), new.clone()], false);
+        assert_eq!(*kept.lock().unwrap(), strip);
+        assert_eq!(*new.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn a_late_ax_reply_cannot_restore_a_side_dock_after_support_is_off() {
+        let docks = [Arc::new(Mutex::new(None))];
+        let screens = [area(0., 0., 1512., 982.)];
+        let side = place(&screens, Some(Rect::new(4., 200., 76., 600.)));
+        Exact::publish(&docks, side.clone(), true);
+        assert!(docks[0].lock().unwrap().is_some());
+
+        // Disabling support clears a side Dock while the next AX read is in flight.
+        *docks[0].lock().unwrap() = None;
+        Exact::publish(&docks, side, false);
+        assert_eq!(*docks[0].lock().unwrap(), None);
+    }
+
+    #[test]
+    fn a_late_ax_reply_cannot_move_the_dock_to_a_replacement_screen() {
+        let new = [Arc::new(Mutex::new(None))];
+        let old = [area(0., 0., 1512., 982.)];
+        let placed = place(&old, Some(Rect::new(254., 896., 1004., 76.)));
+        Exact::publish(&new, placed, false);
+        assert_eq!(*new[0].lock().unwrap(), None);
     }
 
     #[test]

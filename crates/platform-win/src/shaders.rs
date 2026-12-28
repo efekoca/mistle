@@ -181,6 +181,8 @@ mod tests {
         // Characters, objects and star path
         ("visitor_vs", Stage::Vertex),
         ("visitor_fs", Stage::Fragment),
+        ("visitor_layer_vs", Stage::Vertex),
+        ("visitor_layer_fs", Stage::Fragment),
         ("cat_vs", Stage::Vertex),
         ("cat_fs", Stage::Fragment),
         ("cat_ball_fs", Stage::Fragment),
@@ -188,6 +190,7 @@ mod tests {
         ("path_fs", Stage::Fragment),
         ("tree_vs", Stage::Vertex),
         ("tree_fs", Stage::Fragment),
+        ("cozy_box_fs", Stage::Fragment),
         ("snowman_vs", Stage::Vertex),
         ("snowman_fs", Stage::Fragment),
         // Wallpaper motion
@@ -401,6 +404,11 @@ mod tests {
                     "float3(0.02, 0.03, 0.06)",
                     "float3(0.55, 0.67, 0.84)",
                 ],
+            ),
+            (
+                "shatter_clump_fs",
+                &["float3(0.28300717, 0.43504682, 0.5861148)"],
+                &["float3(0.31, 0.43, 0.57)"],
             ),
             (
                 "flake_fs",

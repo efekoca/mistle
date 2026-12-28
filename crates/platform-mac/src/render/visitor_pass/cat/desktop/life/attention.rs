@@ -301,7 +301,7 @@ fn merak_pointer_attention_film() {
                     .hit_target(&stage.snow, &[], &stage.visit, &Plow::default(), None)
                     .expect("frame 0: missing seated cat hit target");
                 anchor = target.anchor;
-                head = target.parts()[0].center;
+                [head, ..] = testing::parts(cat, &target);
             }
             sample
         });

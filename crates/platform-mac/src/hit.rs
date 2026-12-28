@@ -4,23 +4,24 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
 use effects_core::ipc::Snowballs;
 pub(crate) use effects_core::objects::HitKind;
-use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
+use effects_core::objects::{Desk, Desks, Objects, SnowballScope, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityImageRole, NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView,
+    NSAccessibility, NSAccessibilityImageRole, NSColor, NSEvent, NSPanel, NSScreen, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::{NSString, ns_string};
+use objc2_core_graphics::{CGEvent, CGWindowLevelForKey, CGWindowLevelKey};
+use objc2_foundation::NSString;
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
@@ -86,30 +87,20 @@ pub(crate) fn holding() -> bool {
     DESKTOP.lock().unwrap().desks.holding()
 }
 
-pub(crate) fn snowballs(keys: Vec<String>) -> (Vec<(String, Snowballs)>, Snowballs) {
-    let desktop = DESKTOP.lock().unwrap();
-    let per_screen = keys
-        .into_iter()
-        .map(|key| {
-            let counts = SnowballScope::Screen(&key).counts(&desktop.desks);
-            (key, counts)
-        })
-        .collect();
-    (per_screen, SnowballScope::All.counts(&desktop.desks))
+pub(crate) fn snowballs(keys: Vec<String>) -> SnowballState {
+    DESKTOP.lock().unwrap().desks.snowball_state(keys)
 }
 
 pub(crate) fn undo_counts() -> BTreeMap<String, Snowballs> {
     DESKTOP.lock().unwrap().desks.undo_counts()
 }
 
-pub(crate) fn forget_removal() {
-    DESKTOP.lock().unwrap().desks.forget_removal();
+pub(crate) fn finish_plow() {
+    DESKTOP.lock().unwrap().desks.finish_plow();
 }
 
-pub(crate) fn snowman(keys: &[String]) -> Option<Vec<f32>> {
-    let desktop = DESKTOP.lock().unwrap();
-    let radii = desktop.desks.snowman_on(keys.iter().map(String::as_str))?;
-    Some(radii.into_iter().map(|r| r as f32).collect())
+pub(crate) fn forget_removal() {
+    DESKTOP.lock().unwrap().desks.forget_removal();
 }
 
 pub(crate) fn desk<T>(
@@ -154,24 +145,32 @@ fn report_error() {
 
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    WRITES.exec_async(|| {
-        let pending = DESKTOP.lock().unwrap().desks.to_save();
-        let Some(snapshot) = pending else { return };
-        let result = write_objects(snapshot);
-        let mut desktop = DESKTOP.lock().unwrap();
-        if desktop.error.as_ref() != result.as_ref().err() {
-            desktop.error = result.as_ref().err().cloned();
-            DispatchQueue::main().exec_async(report_error);
-        }
-        if let Err(message) = result {
-            eprintln!("{message}");
-        }
-    });
+    WRITES.exec_async(write);
 }
 
-/// Waits for every queued write.
+fn write() {
+    let pending = DESKTOP.lock().unwrap().desks.take_write();
+    let Some(snapshot) = pending else { return };
+    let result = write_objects(snapshot);
+    let mut desktop = DESKTOP.lock().unwrap();
+    if desktop.error.as_ref() != result.as_ref().err() {
+        desktop.error = result.as_ref().err().cloned();
+        DispatchQueue::main().exec_async(report_error);
+    }
+    if let Err(message) = result {
+        desktop.desks.write_failed();
+        eprintln!("{message}");
+    }
+}
+
+/// Waits for the queued writes, then saves what they left: the last release, or an edit whose
+/// write failed.
 pub(crate) fn flush() {
-    WRITES.exec_sync(|| {});
+    WRITES.exec_sync(|| {
+        if DESKTOP.lock().unwrap().desks.has_unsaved_changes() {
+            write();
+        }
+    });
 }
 
 // Prepare and commit under DESKTOP, but release it during disk I/O so the render thread never
@@ -272,13 +271,6 @@ pub(crate) fn snowball_screen(
     effects_core::objects::snowball_screen(screen, off, [at.x, -at.y], frames)
 }
 
-pub(crate) fn placement_failed(reason: &str) {
-    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
-    alert.setMessageText(ns_string!("Can’t Make a Snowball"));
-    alert.setInformativeText(&NSString::from_str(reason));
-    crate::run_alert(&alert);
-}
-
 /// `frame` with y turned down. A pointer at the top edge of a screen has the y where AppKit's frame
 /// ends, and is still on that screen.
 fn screen_frame(frame: CGRect) -> Rect {
@@ -361,18 +353,18 @@ define_class!(
         }
 
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
-            pointer(Phase::Down);
+        fn mouse_down(&self, event: &NSEvent) {
+            pointer(Phase::Down, Some(event));
         }
 
         #[unsafe(method(mouseDragged:))]
-        fn mouse_dragged(&self, _event: &NSEvent) {
-            pointer(Phase::Drag);
+        fn mouse_dragged(&self, event: &NSEvent) {
+            pointer(Phase::Drag, Some(event));
         }
 
         #[unsafe(method(mouseUp:))]
-        fn mouse_up(&self, _event: &NSEvent) {
-            pointer(Phase::Up);
+        fn mouse_up(&self, event: &NSEvent) {
+            pointer(Phase::Up, Some(event));
         }
     }
 );
@@ -386,12 +378,26 @@ struct Target {
     front: bool,
 }
 
+impl Target {
+    fn press(&self, desk: &mut Desk, at: [f64; 2], layer: ObjectLayer, now: f64) -> bool {
+        // A new press may beat the check for a lost mouse-up.
+        desk.cancel_drag(now);
+        self.front == (layer == ObjectLayer::Front)
+            && desk
+                .hit_area(at, &[], None, layer, false)
+                .is_some_and(|area| area.kind == self.kind)
+            && desk.grab(at, now)
+    }
+}
+
 struct Hit {
     panel: Retained<NSPanel>,
     view: Retained<HitView>,
     target: Option<Target>,
-    /// Set from a press on an object until the button comes up.
-    pressed: bool,
+    /// Start of the press, so a delayed button check belongs to just that press.
+    pressed: Option<f64>,
+    /// Where the pointer was at the last event of the press.
+    last: [f64; 2],
 }
 
 thread_local! {
@@ -413,7 +419,8 @@ pub(crate) fn install(mtm: MainThreadMarker) {
             panel,
             view,
             target: None,
-            pressed: false,
+            pressed: None,
+            last: [0.; 2],
         })
     });
 }
@@ -435,7 +442,7 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
-        if hit.pressed {
+        if hit.pressed.is_some() {
             return;
         }
         match area {
@@ -454,14 +461,7 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
                     CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey) + 2
                 };
                 hit.panel.setLevel(level as isize);
-                let main_height = main_height(hit.panel.mtm());
-                let frame = CGRect::new(
-                    CGPoint::new(
-                        screen.x + area.x,
-                        main_height - (screen.y + area.y + area.height),
-                    ),
-                    CGSize::new(area.width, area.height),
-                );
+                let frame = cover(screen, area, main_height(hit.panel.mtm()));
                 hit.panel.setFrame_display(frame, false);
                 if hit.target.as_ref().map(|t| t.kind) != Some(kind) {
                     let cat = kind == HitKind::Cat;
@@ -487,6 +487,17 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
     });
 }
 
+pub(crate) fn hide_cozy_box() {
+    if DESKTOP.lock().unwrap().desks.hide_cozy_box() {
+        HIT.with_borrow_mut(|slot| {
+            if let Some(hit) = slot {
+                hit.pressed = None;
+                hide(hit);
+            }
+        });
+    }
+}
+
 /// Cancels any active cat hold or hover on `key` (or every display when `None`).
 pub(crate) fn cancel_cat(key: Option<&str>) {
     DESKTOP.lock().unwrap().desks.cancel_cat(key);
@@ -498,7 +509,7 @@ pub(crate) fn cancel_cat(key: Option<&str>) {
             .as_ref()
             .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k))
         {
-            hit.pressed = false;
+            hit.pressed = None;
             hide(hit);
         }
     });
@@ -513,7 +524,7 @@ pub(crate) fn stopped(key: &str) {
         let Some(target) = hit.target.as_ref().filter(|t| t.key.as_ref() == key) else {
             return;
         };
-        if hit.pressed {
+        if hit.pressed.is_some() {
             desk(
                 key,
                 [target.screen.width, target.screen.height],
@@ -521,10 +532,16 @@ pub(crate) fn stopped(key: &str) {
                     d.cancel_drag(CACurrentMediaTime());
                 },
             );
-            hit.pressed = false;
+            hit.pressed = None;
         }
         hide(hit);
     });
+}
+
+static HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn hidden_at() -> f64 {
+    f64::from_bits(HIDDEN_AT.load(Relaxed))
 }
 
 fn hide(hit: &mut Hit) {
@@ -533,6 +550,19 @@ fn hide(hit: &mut Hit) {
     hit.view.setAccessibilityLabel(None);
     hit.panel.setIgnoresMouseEvents(true);
     hit.panel.orderOut(None);
+    HIDDEN_AT.store(CACurrentMediaTime().to_bits(), Relaxed);
+}
+
+/// The panel's frame over `area` of `screen`. The window server lets a click through a row that is
+/// only partly covered, so it ends on whole points.
+fn cover(screen: Rect, area: Rect, main_height: f64) -> CGRect {
+    let [left, top] = [screen.x + area.x, screen.y + area.y];
+    let [right, bottom] = [left + area.width, top + area.height].map(f64::ceil);
+    let [left, top] = [left, top].map(f64::floor);
+    CGRect::new(
+        CGPoint::new(left, main_height - bottom),
+        CGSize::new(right - left, bottom - top),
+    )
 }
 
 fn main_height(mtm: MainThreadMarker) -> f64 {
@@ -551,34 +581,65 @@ enum Phase {
 
 /// Only a release ends a drag, and the system can lose one. Then nothing could be picked up again
 /// on any screen, so look at the button itself: twice, as a release may just be late.
-fn watch_button(was_up: bool) {
+fn watch_button(start: f64, was_up: bool) {
     let when = DispatchTime::try_from(Duration::from_millis(500)).expect("short delay");
     let _ = DispatchQueue::main().after(when, move || {
-        if !HIT.with(|h| h.borrow().as_ref().is_some_and(|hit| hit.pressed)) {
+        if !HIT.with(|h| {
+            h.borrow()
+                .as_ref()
+                .is_some_and(|hit| hit.pressed == Some(start))
+        }) {
             return;
         }
         let up = NSEvent::pressedMouseButtons() & 1 == 0;
         if up && was_up {
-            pointer(Phase::Lost);
+            pointer(Phase::Lost, None);
         } else {
-            watch_button(up);
+            watch_button(start, up);
         }
     });
 }
 
+/// Where the pointer was at the event, in window list coordinates, and when. A busy main thread
+/// handles events late, when the pointer has gone on.
+fn moment(event: &NSEvent, mtm: MainThreadMarker) -> ([f64; 2], f64) {
+    let at = match event.CGEvent() {
+        Some(event) => CGEvent::location(Some(&event)),
+        None => {
+            let at = NSEvent::mouseLocation();
+            CGPoint::new(at.x, main_height(mtm) - at.y)
+        }
+    };
+    let seen = happened(event.timestamp(), CACurrentMediaTime());
+    ([at.x, at.y], seen)
+}
+
+/// The time of an event by the clock of the drags, however late it is handled. Events made by
+/// programs may lack it.
+fn happened(event: f64, now: f64) -> f64 {
+    if event > 0. && event <= now {
+        event
+    } else {
+        now
+    }
+}
+
 /// Hands the pointer to the desk of the object the panel is over.
-fn pointer(phase: Phase) {
+fn pointer(phase: Phase, event: Option<&NSEvent>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
         let Some(target) = hit.target.clone() else {
             return;
         };
-        let at = NSEvent::mouseLocation();
         let s = target.screen;
-        // AppKit's y is up from the main screen's bottom; the window list's is down from its top.
-        let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
-        let now = CACurrentMediaTime();
+        let mtm = hit.panel.mtm();
+        // After a lost release the pointer may be anywhere.
+        let (local, now) = event.map_or((hit.last, CACurrentMediaTime()), |event| {
+            let ([x, y], now) = moment(event, mtm);
+            ([x - s.x, y - s.y], now)
+        });
+        let moved = local != std::mem::replace(&mut hit.last, local);
         let mut toy = false;
         let mut check_undo = false;
         desk(
@@ -586,24 +647,16 @@ fn pointer(phase: Phase) {
             [s.width, s.height],
             |d, _, layer, _| match phase {
                 Phase::Down => {
-                    hit.pressed = target.front == (layer == ObjectLayer::Front)
-                        && d.hit_area(local, &[], None, layer, false)
-                            .is_some_and(|area| area.kind == target.kind)
-                        && d.grab(local, now);
-                    check_undo = hit.pressed && d.holding_ball();
+                    hit.pressed = target.press(d, local, layer, now).then_some(now);
+                    check_undo = hit.pressed.is_some() && d.holding_ball();
                 }
-                Phase::Drag if hit.pressed => {
+                Phase::Drag if hit.pressed.is_some() => {
                     check_undo = d.holding_ball() && !d.moved_balls();
                     d.drag(local, now);
                 }
-                Phase::Up | Phase::Lost if hit.pressed => {
-                    toy = d.moved_balls();
-                    // After a lost release the pointer may be anywhere.
-                    if d.holding_cat() && matches!(phase, Phase::Up) {
-                        d.drag(local, now);
-                    }
-                    d.release(now);
-                    hit.pressed = false;
+                Phase::Up | Phase::Lost if hit.pressed.is_some() => {
+                    (toy, check_undo) = d.release_at(moved.then_some(local), now);
+                    hit.pressed = None;
                 }
                 _ => {}
             },
@@ -614,10 +667,10 @@ fn pointer(phase: Phase) {
         if toy {
             crate::render::hesper::toy(&target.key);
         }
-        if !hit.pressed {
+        if hit.pressed.is_none() {
             hide(hit);
         } else if matches!(phase, Phase::Down) {
-            watch_button(false);
+            watch_button(now, false);
         }
     });
 }
@@ -634,6 +687,53 @@ mod tests {
     fn saved() {
         save();
         flush();
+    }
+
+    #[test]
+    fn the_panel_covers_every_point_of_its_area_whole() {
+        let area = Rect::new(290.57, 690.14, 7., 6.);
+        let frame = cover(Rect::new(0., 0., 1024., 768.), area, 768.);
+        assert_eq!(frame, rect(290., 71., 8., 7.));
+        let left = Rect::new(-1440., 100., 1440., 900.);
+        let frame = cover(left, Rect::new(10., 20., 12., 12.), 768.);
+        assert_eq!(frame, rect(-1430., 636., 12., 12.));
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+        CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
+    }
+
+    #[test]
+    fn an_event_counts_from_when_it_happened_if_it_says_so() {
+        for (event, seen) in [
+            (98., 98.),
+            (99.7, 99.7),
+            (100., 100.),
+            (0., 100.),
+            (100.2, 100.),
+        ] {
+            assert_eq!(happened(event, 100.), seen);
+        }
+    }
+
+    #[test]
+    fn a_second_press_before_the_lost_release_check_can_let_go() {
+        let mut desk = Desk::new(800., 500., &[]);
+        assert!(desk.add(100.));
+        let at = [100., 492.];
+        let layer = ObjectLayer::Behind;
+        let target = Target {
+            key: "A".into(),
+            screen: Rect::new(0., 0., 800., 500.),
+            kind: HitKind::Object { front: false },
+            front: false,
+        };
+        assert!(target.press(&mut desk, at, layer, 0.));
+        if target.press(&mut desk, at, layer, 0.2) {
+            desk.release(0.3);
+        }
+        assert!(!desk.holding());
+        assert!(desk.hit_area(at, &[], None, layer, false).is_some());
     }
 
     #[test]
@@ -693,6 +793,30 @@ mod tests {
     }
 
     #[test]
+    fn quitting_retries_a_write_that_fails_while_it_waits() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-retry-{}", std::process::id()));
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |desk, _, _, _| {
+            desk.add(300.);
+            assert!(desk.step_on_desktop(1. / 30., None, &[]));
+        });
+        let (writing, started) = std::sync::mpsc::channel();
+        WRITES.exec_async(move || {
+            DESKTOP.lock().unwrap().desks.take_write().unwrap();
+            writing.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            DESKTOP.lock().unwrap().desks.write_failed();
+        });
+        started.recv().unwrap();
+        flush();
+        let saved = Objects::load(&dir.join("objects.json"));
+        assert_eq!(saved.screens["A"][0].x, 300.);
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_desktop_loaded_without_its_objects_cannot_overwrite_a_recovered_file() {
         let _profile = PROFILE.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mistle-recovered-{}", std::process::id()));
@@ -725,6 +849,21 @@ mod tests {
     }
 
     #[test]
+    fn the_postcard_snowman_can_change_without_a_change_in_counts() {
+        let _profile = PROFILE.lock().unwrap();
+        load(None);
+        let snapshot = |radii| {
+            desk("A", [800., 500.], |desk, _, _, _| {
+                let saved = effects_core::objects::Saved { x: 100., radii };
+                *desk = Desk::new(800., 500., &[saved]);
+            });
+            snowballs(vec!["A".into()])
+        };
+        assert_ne!(snapshot(vec![24., 16.]), snapshot(vec![24., 16., 8.]));
+        load(None);
+    }
+
+    #[test]
     fn removal_waits_for_a_successful_save_and_never_retries_a_rejected_edit() {
         let _profile = PROFILE.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mistle-remove-{}", std::process::id()));
@@ -744,10 +883,13 @@ mod tests {
         let (local, total) = removal_counts("A").unwrap();
         assert_ne!(local, total);
         assert!(removal_counts("empty").is_none());
+        let snapshot = snowballs(vec!["empty".into()]);
         assert_eq!(
-            snowballs(vec!["empty".into()]),
-            (vec![("empty".into(), Snowballs::default())], total)
+            snapshot.per_screen,
+            [("empty".into(), Snowballs::default())]
         );
+        assert_eq!(snapshot.total, total);
+        assert!(snapshot.snowman.is_none());
         let partial = path.with_extension("partial");
         std::fs::create_dir(&partial).unwrap();
         assert!(clear(SnowballScope::Screen("empty"), None).is_err());

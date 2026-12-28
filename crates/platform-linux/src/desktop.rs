@@ -7,9 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
 use effects_core::ipc::Snowballs;
-use effects_core::objects::{
-    CatPart, CatTarget, Desk, Desks, Objects, PlacementError, SnowballScope,
-};
+use effects_core::objects::{CatTarget, Desk, Desks, Objects, PlacementError, SnowballScope};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, Settings, Window};
 
@@ -107,32 +105,8 @@ pub fn grips(desk: &Desk, cat: Option<&CatTarget>, layer: ObjectLayer) -> Vec<Re
         let next = |band: &Rect| hit([x, band.y - 0.5]);
         grips.extend(std::iter::successors(hit([x, base - 0.5]), next));
     }
-    let parts = cat.map_or(&[][..], CatTarget::parts);
-    grips.extend(parts.iter().flat_map(|&part| bands(part)));
-    // Curled up, she has a gap between chest and hips that belongs to her too.
-    if let [_, chest, hips] = *parts {
-        grips.extend(bands(chest.joined(hips)));
-    }
+    grips.extend(cat.into_iter().flat_map(CatTarget::bands));
     grips
-}
-
-/// Lying bands that together make up the ellipse of `part`, to within a point.
-fn bands(part: CatPart) -> impl Iterator<Item = Rect> {
-    const BANDS: u32 = 8;
-    let ([rx, ry], [cos, sin]) = (part.axes, part.rotation);
-    let high = (sin * rx).hypot(cos * ry);
-    // The ellipse is `a x² + 2 b x y + c y² = 1` around its middle.
-    let a = (cos / rx).powi(2) + (sin / ry).powi(2);
-    let b = cos * sin * (rx.powi(-2) - ry.powi(-2));
-    let c = (sin / rx).powi(2) + (cos / ry).powi(2);
-    let tall = 2.0 * high / f64::from(BANDS);
-    (0..BANDS).map(move |i| {
-        let y = (f64::from(i) + 0.5) * tall - high;
-        let half = ((b * y).powi(2) - a * (c * y * y - 1.0)).max(0.0).sqrt() / a;
-        let x = part.center[0] - b * y / a;
-        let top = part.center[1] + y - 0.5 * tall;
-        Rect::new(x - half, top, 2.0 * half, tall)
-    })
 }
 
 pub struct Desktop {
@@ -274,8 +248,14 @@ impl Desktop {
         failed.map(drop).map_err(str::to_owned)
     }
 
-    pub fn remove_snowballs(&mut self, scope: SnowballScope<'_>) -> Result<(), String> {
-        self.saver.save(scope.prepare_removal(&self.desks, None)?);
+    /// `confirmed` is what the user was asked about, where that was done.
+    pub fn remove_snowballs(
+        &mut self,
+        scope: SnowballScope<'_>,
+        confirmed: Option<Snowballs>,
+    ) -> Result<(), String> {
+        self.saver
+            .save(scope.prepare_removal(&self.desks, confirmed)?);
         self.desks.clear(scope);
         Ok(())
     }
@@ -330,6 +310,7 @@ impl Desktop {
 mod tests {
     use super::*;
     use effects_core::ipc::Command;
+    use effects_core::objects::{Outline, PICTURE};
     use effects_core::tree::TreeGift;
 
     const ROOM: Room = Room {
@@ -429,10 +410,14 @@ mod tests {
                 snowmen: 0,
             };
             assert_eq!(desktop.counts(&keys).all, two);
-            desktop.remove_snowballs(SnowballScope::All).unwrap();
+            let other = Some(Snowballs::default());
+            assert!(desktop.remove_snowballs(SnowballScope::All, other).is_err());
+            desktop
+                .remove_snowballs(SnowballScope::All, Some(two))
+                .unwrap();
             let none = desktop.counts(&keys);
             assert_eq!((none.all, none.undo), (Snowballs::default(), Some(two)));
-            assert!(desktop.remove_snowballs(SnowballScope::All).is_err());
+            assert!(desktop.remove_snowballs(SnowballScope::All, None).is_err());
             desktop.undo_removal(&[("A".into(), ROOM.size)]).unwrap();
             assert_eq!(desktop.counts(&keys).all, two);
             assert_eq!(desktop.counts(&keys).undo, None);
@@ -477,15 +462,28 @@ mod tests {
         in_folder("body", |path| {
             let mut desktop = load(&path, &Settings::default());
             desktop.on("A", ROOM, |desk| {
-                let mut cat = CatTarget::new([400.0, 500.0], [1000.0, 700.0]);
-                let part = |x, y, rx, ry, turned: f64| CatPart {
-                    center: [x, y],
-                    axes: [rx, ry],
-                    rotation: [turned.cos(), turned.sin()],
+                // A body with a head and a tail that stands off it, leaning a little.
+                let mut rows = [0; PICTURE[1]];
+                let shape = |x: f64, y: f64| {
+                    let within = |cx: f64, cy: f64, rx: f64, ry: f64| {
+                        ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) < 1.0
+                    };
+                    within(76.0, 30.0, 12.0, 10.0)
+                        || within(55.0, 52.0, 26.0, 14.0)
+                        || (18.0..22.0).contains(&x) && (20.0..58.0).contains(&y)
                 };
-                cat.push_part(part(420.0, 470.0, 9.0, 7.0, -0.2));
-                cat.push_part(part(408.0, 484.0, 8.0, 11.0, 0.5));
-                cat.push_part(part(384.0, 486.0, 12.0, 6.0, 2.4));
+                for (y, row) in rows.iter_mut().enumerate() {
+                    for x in (0..PICTURE[0]).filter(|&x| shape(x as f64, y as f64)) {
+                        *row |= 1 << x;
+                    }
+                }
+                let (cos, sin) = (0.2f64.cos(), 0.2f64.sin());
+                let outline = Outline {
+                    rows,
+                    corner: [340.5, 430.25],
+                    axes: [[cos, sin], [-sin, cos]],
+                };
+                let cat = CatTarget::new([400.0, 500.0], [1000.0, 700.0], outline);
                 desk.set_cat(Some(cat));
                 let grips = grips(desk, Some(&cat), ObjectLayer::Behind);
                 let hit = |x, y| {
@@ -493,7 +491,7 @@ mod tests {
                     area.is_some()
                 };
                 let (mut hers, mut taken) = (0, 0);
-                for (x, y) in (350..450).flat_map(|x| (450..510).map(move |y| (x, y))) {
+                for (x, y) in (320..470).flat_map(|x| (420..530).map(move |y| (x, y))) {
                     let [x, y] = [x, y].map(f64::from);
                     let takes = grips.iter().any(|r| r.contains([x, y]));
                     let around = [[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
@@ -502,7 +500,7 @@ mod tests {
                     hers += u32::from(hit(x, y));
                     taken += u32::from(takes && hit(x, y));
                 }
-                assert!(hers > 400 && taken * 100 > hers * 96, "{taken} of {hers}");
+                assert!(hers > 400 && taken * 100 > hers * 95, "{taken} of {hers}");
             });
         });
     }

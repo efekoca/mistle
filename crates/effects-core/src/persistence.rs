@@ -11,26 +11,26 @@ const LIMIT: u64 = 1024 * 1024;
 const SCHEMA: u32 = 1;
 
 pub(super) trait Profile: Serialize + DeserializeOwned + Default {
-    const REQUIRED: &'static str;
+    const REQUIRED: &'static [&'static str];
     /// Restoring an older backup must never undo a deliberate removal.
     const MIRRORED: bool = false;
 }
 
 impl Profile for crate::memory::Memories {
-    const REQUIRED: &'static str = "offered";
+    const REQUIRED: &'static [&'static str] = &["offered", "kept"];
     const MIRRORED: bool = true;
 }
 
 impl Profile for crate::Settings {
-    const REQUIRED: &'static str = "wallpaper_before";
+    const REQUIRED: &'static [&'static str] = &["wallpaper_before"];
 }
 
 impl Profile for crate::objects::Objects {
-    const REQUIRED: &'static str = "screens";
+    const REQUIRED: &'static [&'static str] = &["screens"];
 }
 
 impl Profile for crate::hesper_schedule::Visits {
-    const REQUIRED: &'static str = "day";
+    const REQUIRED: &'static [&'static str] = &["day"];
 }
 
 fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
@@ -44,16 +44,17 @@ fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
             "Expected a JSON object.",
         ));
     };
-    if let Some(schema) = fields.remove("schema") {
-        if schema != SCHEMA {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "Unknown profile version.",
-            ));
-        }
-        if !fields.contains_key(T::REQUIRED) {
-            return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
-        }
+    let schema = fields.remove("schema");
+    if schema.as_ref().is_some_and(|schema| *schema != SCHEMA) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Unknown profile version.",
+        ));
+    }
+    // The next save replaces both copies of a mirrored profile, so half of one must not load.
+    if (schema.is_some() || T::MIRRORED) && !T::REQUIRED.iter().all(|&key| fields.contains_key(key))
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
     }
     if fields.is_empty() {
         return Err(Error::new(ErrorKind::InvalidData, "Empty profile."));
@@ -174,8 +175,17 @@ pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
     replace(path, &bytes)
 }
 
-/// Puts `bytes` in place of the file at `path`, all or nothing.
-pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Write and sync a sibling file before replacing the single writer's last good copy.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_beside(path, bytes, |temp| fs::rename(temp, path))
+}
+
+/// Writes and syncs a sibling of `path`, which `put` then moves there.
+pub fn write_beside(
+    path: &Path,
+    bytes: &[u8],
+    put: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = path.with_extension("partial");
     let mut n = 0;
     let mut file = loop {
@@ -196,7 +206,7 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)
+        put(&temp)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);

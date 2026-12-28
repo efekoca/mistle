@@ -165,7 +165,7 @@ struct SettingsTabs: View {
                 Heading("Tour")
                 Spacer()
                 Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
-                    .accessibilityHint("Shows the three-step introduction at the top of Settings.")
+                    .accessibilityHint("Shows the introduction at the top of Settings.")
             }
             .padding(8).padding(.trailing, 8)
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
@@ -185,9 +185,11 @@ struct SnowballRemoval: Equatable {
     let empty: Bool
     let offerHere: Bool
     let offerAll: Bool
+    let total: Snowballs?
 
     init?(_ state: AgentState, screen: Screen? = nil) {
         self.screen = screen
+        total = state.snowballs
         let none = Snowballs(loose: 0, snowmen: 0)
         if state.hasScreenCounts {
             // Screens turned off in Snow and disconnected displays can't be chosen, so only
@@ -249,11 +251,14 @@ private struct RemoveSnowballsSection: View {
         ) {
             if removal.offerHere {
                 Button("Remove from This Screen", role: .destructive) {
-                    send(.removeSnowballs(all: false, screen: removal.screen?.key))
+                    send(.removeSnowballs(all: false, screen: removal.screen?.key,
+                                          confirmed: removal.screen?.snowballs))
                 }
             }
             if removal.offerAll {
-                Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
+                Button("Remove from All Screens", role: .destructive) {
+                    send(.removeSnowballs(all: true, confirmed: removal.total))
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -288,20 +293,10 @@ struct SnowballControls: Equatable {
         }
     }
 
-    private static func choices(_ screens: [Screen]) -> [Screen] {
-        screens.filter(\.on).map { display in
-            // Number twins by key so changing the main display doesn't swap their names.
-            let earlier = screens.count { $0.name == display.name && $0.key < display.key }
-            var named = display
-            if earlier > 0 { named.name += " (\(earlier + 1))" }
-            return named
-        }
-    }
-
     init?(_ state: AgentState, selected: String? = nil) {
         let scoped = state.hasScreenCounts
         guard scoped || state.snowballs != nil else { return nil }
-        screens = scoped ? Self.choices(state.screens) : []
+        screens = scoped ? state.namedScreens.filter(\.on) : []
         screen = screens.first { $0.key == selected } ?? screens.first
         let counts = scoped ? screen?.snowballs : state.snowballs
         let reason: String?

@@ -129,6 +129,12 @@ function Format-Manifest {
     return $rendered
 }
 
+# Mistle reads the exact name, while PowerShell takes any case for the same.
+function Test-JsonProperty {
+    param($Object, [string]$Name)
+    return @($Object.PSObject.Properties | Where-Object { $_.Name -ceq $Name }).Count -eq 1
+}
+
 function Get-ValidatedWallpapers {
     param([AllowEmptyString()][string]$Dir)
 
@@ -146,7 +152,7 @@ function Get-ValidatedWallpapers {
     $scheduleCount = 0
 
     foreach ($jsonFile in $jsonFiles) {
-        if ($jsonFile.Name -cnotmatch '^(.+)-(\d+)x(\d+)\.json$') {
+        if ($jsonFile.Name -cnotmatch '^(.+)-([0-9]+)x([0-9]+)\.json\z') {
             continue
         }
         $scene = $Matches[1]
@@ -160,35 +166,42 @@ function Get-ValidatedWallpapers {
         }
 
         try {
-            $schedule = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json
+            # Mistle takes plain UTF-8 only. Get-Content would read other encodings too.
+            $bytes = [System.IO.File]::ReadAllBytes($jsonFile.FullName)
+            if ($bytes[0] -eq 0xEF) { throw "It starts with a byte order mark." }
+            $text = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+            $schedule = $text | ConvertFrom-Json -NoEnumerate
         }
         catch {
             throw "Failed to parse wallpaper schedule '$($jsonFile.FullName)': $_"
         }
 
-        if (-not ($schedule -is [pscustomobject]) -or ($null -eq $schedule.PSObject.Properties['frames']) -or ($null -eq $schedule.frames)) {
+        # Mistle reads these types strictly, while PowerShell would convert them on the way.
+        if (-not ($schedule -is [pscustomobject]) -or -not (Test-JsonProperty $schedule 'frames') -or -not ($schedule.frames -is [array])) {
             throw "Wallpaper schedule '$($jsonFile.FullName)' is missing a 'frames' array."
         }
-        if (($null -ne $schedule.PSObject.Properties['scene']) -and ($null -ne $schedule.scene)) {
+        if ((Test-JsonProperty $schedule 'scene') -and ($null -ne $schedule.scene)) {
             if (-not ($schedule.scene -is [string]) -or ($schedule.scene -cne $scene)) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' declares scene '$($schedule.scene)' instead of '$scene'."
             }
         }
-        if (($null -ne $schedule.PSObject.Properties['width']) -and ($null -ne $schedule.width) -and ([int]$schedule.width -le 0)) {
-            throw "Wallpaper schedule '$($jsonFile.FullName)' has non-positive width."
-        }
-        if (($null -ne $schedule.PSObject.Properties['height']) -and ($null -ne $schedule.height) -and ([int]$schedule.height -le 0)) {
-            throw "Wallpaper schedule '$($jsonFile.FullName)' has non-positive height."
+        foreach ($side in 'width', 'height') {
+            $size = $null
+            # The output of an if would lose the brackets of [1].
+            if (Test-JsonProperty $schedule $side) { $size = $schedule.$side }
+            if (($null -ne $size) -and (-not ($size -is [int] -or $size -is [long]) -or ($size -le 0) -or ($size -gt 4294967295))) {
+                throw "Wallpaper schedule '$($jsonFile.FullName)' has a $side that is not a positive whole number."
+            }
         }
 
-        $frames = @($schedule.frames)
+        $frames = $schedule.frames
         if ($frames.Count -eq 0) {
             throw "Wallpaper schedule '$($jsonFile.FullName)' contains no frames."
         }
 
         $seenTimes = [System.Collections.Generic.HashSet[int]]::new()
         foreach ($frame in $frames) {
-            if (-not ($frame -is [pscustomobject]) -or ($null -eq $frame.PSObject.Properties['file']) -or ($null -eq $frame.PSObject.Properties['from'])) {
+            if (-not ($frame -is [pscustomobject]) -or -not (Test-JsonProperty $frame 'file') -or -not (Test-JsonProperty $frame 'from')) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has a frame entry missing 'file' or 'from'."
             }
             if (-not ($frame.file -is [string]) -or -not ($frame.from -is [string])) {
@@ -199,7 +212,7 @@ function Get-ValidatedWallpapers {
             if ([string]::IsNullOrEmpty($fileName) -or ($fileName -eq ".") -or ($fileName -eq "..") -or ($fileName -match '[\\/:\p{Cc}]')) {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has invalid frame filename '$fileName'."
             }
-            if ($fromTime -cnotmatch '^(\d{2}):(\d{2})(?::(\d{2}))?$') {
+            if ($fromTime -cnotmatch '^([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?\z') {
                 throw "Wallpaper schedule '$($jsonFile.FullName)' has invalid time '$fromTime' (expected HH:MM or HH:MM:SS)."
             }
             $hour = [int]$Matches[1]
@@ -356,7 +369,7 @@ function Get-ValidatedCat3D {
         throw "Incomplete 3D cat asset set in '$Dir': missing $($missing -join ', '). Expected all four coats ($($expectedFiles -join ', ')), or remove '$Dir' to package without the cat."
     }
 
-    $expectedMagic = "MCAT3D14"
+    $expectedMagic = "MCAT3D19"
     $magicLength = $expectedMagic.Length
     $files = @()
     foreach ($fileName in $expectedFiles) {
@@ -526,14 +539,15 @@ $outputPath = Join-Path $resolvedOut $outputName
 
 Push-Location $RepoRoot
 try {
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
     foreach ($t in $targets) {
         $rustTarget = $t.RustTarget
         $arch = $t.Arch
 
         Write-Output "[...] Building agent and home-win ($rustTarget)..."
-        Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target", $rustTarget)
+        Invoke-Checked "cargo" @("build", "--locked", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)
 
-        $releaseDir = Join-Path (Join-Path (Join-Path $RepoRoot "target") $rustTarget) "release"
+        $releaseDir = Join-Path (Join-Path $targetDir $rustTarget) "release"
         $agentExePath = Join-Path $releaseDir "agent.exe"
         if (-not (Test-Path -LiteralPath $agentExePath -PathType Leaf)) {
             throw "Expected release binary at $agentExePath"

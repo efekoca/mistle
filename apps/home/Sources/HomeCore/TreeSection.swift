@@ -163,6 +163,8 @@ struct TreeEditor: View {
 
     @State private var draft: TreeDesign
     @State private var edit: GiftEdit
+    @State private var before: (tree: TreeDesign, gifts: TreeGifts)
+    @State private var askingToDiscard = false
     @State private var mode: Mode
     private let supportsGifts: Bool
     private let save: (TreeDesign, TreeGifts?) -> Void
@@ -176,8 +178,10 @@ struct TreeEditor: View {
 
     init(draft: TreeDesign, gifts: TreeGifts? = nil, mode: Mode = .ornaments,
          save: @escaping (TreeDesign, TreeGifts?) -> Void) {
+        let gifts0 = gifts ?? TreeGifts()
         _draft = State(initialValue: draft)
-        _edit = State(initialValue: GiftEdit(layout: gifts ?? TreeGifts()))
+        _edit = State(initialValue: GiftEdit(layout: gifts0))
+        _before = State(initialValue: (draft, gifts0))
         _mode = State(initialValue: gifts == nil ? .ornaments : mode)
         supportsGifts = gifts != nil
         self.save = save
@@ -224,7 +228,11 @@ struct TreeEditor: View {
                         .frame(width: previewWidth, alignment: .leading)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    // Esc may have been meant for something else. A click on Cancel was not.
+                    if changed, NSApp.currentEvent?.type == .keyDown { askingToDiscard = true } else { dismiss() }
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     save(draft, supportsGifts ? edit.layout : nil)
                     dismiss()
@@ -239,7 +247,13 @@ struct TreeEditor: View {
         .padding(20)
         .fixedSize()
         .homeStyle()
+        .alert("Discard changes?", isPresented: $askingToDiscard) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { dismiss() }
+        }
     }
+
+    private var changed: Bool { draft != before.tree || edit.layout != before.gifts }
 
     @ViewBuilder private var ornamentControls: some View {
         Note(draft.plain

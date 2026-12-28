@@ -401,7 +401,7 @@ valid_app="$tmp/input/Mistle.app"
 make_fake_app "$valid_app"
 before_snap=$(snapshot_dir "$valid_app")
 
-assert_fail "missing SIGN" "$script" "$valid_app" "$tmp/out-no-sign"
+assert_fail "missing SIGN" env -u SIGN "$script" "$valid_app" "$tmp/out-no-sign"
 assert_fail "ad-hoc SIGN=-" env SIGN="-" "$script" "$valid_app" "$tmp/out-adhoc"
 assert_fail "Apple Development SIGN" env SIGN="Apple Development: Test" "$script" "$valid_app" "$tmp/out-dev"
 assert_fail "empty Developer ID name" env SIGN="Developer ID Application:" "$script" "$valid_app" "$tmp/out-empty-dev"
@@ -501,8 +501,13 @@ grep -q '^spctl --assess --type open --context context:primary-signature ' "$log
 unsigned_dmg="$tmp/unsigned.dmg"
 printf 'MOCK-UDZO-DMG\n' > "$unsigned_dmg"
 assert_fail "unsigned dmg notarize" "$script" notarize "$unsigned_dmg" "test-profile"
+adhoc_dmg="$tmp/adhoc.dmg"
+cp "$unsigned_dmg" "$adhoc_dmg"
+codesign --force --sign - "$adhoc_dmg"
+grep -qx 'Signature=adhoc' "$adhoc_dmg" || { echo "FAIL: the ad hoc DMG is not signed" >&2; exit 1; }
+assert_fail "ad hoc dmg notarize" "$script" notarize "$adhoc_dmg" "test-profile"
 if grep -q '^xcrun ' "$log_file"; then
-    echo "FAIL: unsigned DMG triggered xcrun" >&2
+    echo "FAIL: an unsigned or ad hoc DMG triggered xcrun" >&2
     exit 1
 fi
 

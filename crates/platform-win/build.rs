@@ -66,7 +66,8 @@ fn main() {
     write_atlas("flakes", &effects_render::flake_atlas::bake());
 
     type Baker = fn(&Path, TargetColorSpace) -> bake::Result<Vec<u8>>;
-    let sheets: [(&str, &str, Baker); 4] = [
+    let sheets: [(&str, &str, Baker); 5] = [
+        ("CozyBox.png", "cozybox", bake::cozy_box_in),
         ("Tree.png", "tree", bake::tree_in),
         ("Plow.png", "plow", bake::plow_in),
         ("Visitor.png", "visitor", bake::visitor_in),
@@ -532,6 +533,13 @@ fn build_srgb_wgsl() -> String {
     );
     converted_total += n;
 
+    let (shatter, n) = convert_linear_vec3s(
+        include_str!("../../shaders/shatter.wgsl").to_owned(),
+        &[("vec3f(0.31, 0.43, 0.57)", [0.31, 0.43, 0.57], 1)], // cracks
+        "shatter.wgsl",
+    );
+    converted_total += n;
+
     let (star_gate, n) = convert_hex_colors(
         include_str!("../../shaders/star-gate.wgsl"),
         37,
@@ -664,15 +672,15 @@ fn build_srgb_wgsl() -> String {
     );
 
     assert_eq!(
-        converted_total, 76,
-        "expected 76 converted Display P3 WGSL color constants, got {converted_total}"
+        converted_total, 77,
+        "expected 77 converted Display P3 WGSL color constants, got {converted_total}"
     );
 
     [
         snow.as_str(),
         include_str!("../../shaders/tree.wgsl"),
         include_str!("../../shaders/snowman.wgsl"),
-        include_str!("../../shaders/shatter.wgsl"),
+        shatter.as_str(),
         star_gate.as_str(),
         star_path.as_str(),
         plow.as_str(),

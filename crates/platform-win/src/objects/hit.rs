@@ -1,7 +1,7 @@
 //! Win32 interactive hit-target window and Windows input helpers for desktop objects.
 //!
 //! One tiny non-activating layered popup window (`MistleHitWindow`) follows the tight bounding box
-//! of the desktop object under the pointer (Christmas tree, snowballs, snowmen, or resident cat) so
+//! of the desktop object under the pointer (tree, Cozy Box, snowballs, snowmen, or cat) so
 //! clicks and drags reach Mistle without stealing focus or appearing in Alt-Tab or the taskbar.
 
 use std::cell::RefCell;
@@ -164,6 +164,16 @@ struct HitContext {
     on_undo_discarded: Box<dyn Fn()>,
     on_toy: Box<dyn Fn(String)>,
     state: RefCell<HitState>,
+}
+
+impl HitContext {
+    fn hide(&self, hwnd: HWND) {
+        // SAFETY: The UI thread owns the hit window. No state borrow spans the call.
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        self.store
+            .hidden_at
+            .store(since_start().to_bits(), super::Relaxed);
+    }
 }
 
 /// UI-thread owned interactive hit-target window (`HWND`).
@@ -359,29 +369,29 @@ impl HitWindow {
     /// Cancels any active cat interaction or hover on `key` (or every display when `None`).
     pub fn cancel_cat(&mut self, key: Option<&str>) {
         self.context.store.cancel_cat(key);
-        let cleared = {
-            let mut state = self.context.state.borrow_mut();
-            let matches = state
-                .target
-                .as_ref()
-                .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k));
-            if matches {
-                state.pressed = false;
-                state.target = None;
-                true
-            } else {
-                false
-            }
-        };
-        if cleared {
-            // SAFETY: `RefCell` borrow is dropped before `ReleaseCapture`, which synchronously
-            // sends `WM_CAPTURECHANGED`.
-            if unsafe { GetCapture() } == self.hwnd {
-                let _ = unsafe { ReleaseCapture() };
-            }
-            // SAFETY: `self.hwnd` is owned by this UI thread; `RefCell` borrow is dropped.
-            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        let cat = self
+            .context
+            .state
+            .borrow()
+            .target
+            .as_ref()
+            .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k));
+        if cat {
+            self.cancel_hold();
         }
+    }
+
+    pub fn cancel_hold(&mut self) {
+        {
+            let mut state = self.context.state.borrow_mut();
+            state.pressed = false;
+            state.target = None;
+        }
+        // SAFETY: Drop the borrow before ReleaseCapture synchronously sends WM_CAPTURECHANGED.
+        if unsafe { GetCapture() } == self.hwnd {
+            let _ = unsafe { ReleaseCapture() };
+        }
+        self.context.hide(self.hwnd);
     }
 
     /// Cancels any active drag or hover targeting monitor `key` when that monitor stops drawing.
@@ -411,7 +421,7 @@ impl HitWindow {
         if unsafe { GetCapture() } == self.hwnd {
             let _ = unsafe { ReleaseCapture() };
         }
-        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        self.context.hide(self.hwnd);
     }
 
     fn hide_if_key(&self, key: &str) {
@@ -426,7 +436,7 @@ impl HitWindow {
         };
         if should_hide {
             // SAFETY: `self.hwnd` is owned by this UI thread; `RefCell` borrow is dropped.
-            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+            self.context.hide(self.hwnd);
         }
     }
 }
@@ -453,7 +463,7 @@ impl Drop for HitWindow {
             let _ = unsafe { ReleaseCapture() };
         }
         if unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
-            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+            self.context.hide(self.hwnd);
             if let Err(err) = unsafe { DestroyWindow(self.hwnd) } {
                 eprintln!("DestroyWindow failed for hit window: {err}");
             }
@@ -547,13 +557,13 @@ fn handle_message(
             };
             let Some(target) = target else {
                 // SAFETY: `RefCell` borrow is dropped.
-                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                ctx.hide(hwnd);
                 return Some(LRESULT(0));
             };
             let Some(local) = mouse_position(hwnd, lparam, target.monitor) else {
                 ctx.state.borrow_mut().target = None;
                 // SAFETY: `RefCell` borrow is dropped.
-                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                ctx.hide(hwnd);
                 return Some(LRESULT(0));
             };
             let now = since_start();
@@ -584,7 +594,7 @@ fn handle_message(
             } else {
                 ctx.state.borrow_mut().target = None;
                 // SAFETY: `RefCell` borrow is dropped.
-                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                ctx.hide(hwnd);
             }
             Some(LRESULT(0))
         }
@@ -636,7 +646,7 @@ fn handle_message(
             if unsafe { GetCapture() } == hwnd {
                 let _ = unsafe { ReleaseCapture() };
             }
-            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+            ctx.hide(hwnd);
             let Some(target) = target else {
                 return Some(LRESULT(0));
             };
@@ -644,13 +654,7 @@ fn handle_message(
             let (toy, check_undo) =
                 ctx.store
                     .desk(&target.key, target.monitor.size_points(), |d, _, _, _| {
-                        let moved = d.moved_balls();
-                        if let Some(at) = local.filter(|&at| at != last) {
-                            d.drag(at, now);
-                        }
-                        let toy = d.moved_balls();
-                        d.release(now);
-                        (toy, toy && !moved)
+                        d.release_at(local.filter(|&at| at != last), now)
                     });
             if check_undo && ctx.store.discard_edited_removal() {
                 (ctx.on_undo_discarded)();
@@ -683,7 +687,7 @@ fn handle_message(
                         d.cancel_drag(since_start());
                     });
             }
-            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+            ctx.hide(hwnd);
             Some(LRESULT(0))
         }
         _ => None,

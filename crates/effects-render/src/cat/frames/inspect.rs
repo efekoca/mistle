@@ -1,4 +1,4 @@
-//! 4-coat × 119-track (30,624-frame) visual & metadata audit for MCAT3D14.
+//! 4-coat × 130-track (35,076-frame) visual & metadata audit for MCAT3D19.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -31,6 +31,16 @@ const AIR: &[&str] = &[
 const FLOOR_Y: usize = BASE as usize * 2;
 const LAYER: usize = WIDTH * HEIGHT * 4;
 const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
+    ("rest", 0, "shy", 0, false),
+    ("stand", 0, "shy", -1, false),
+    ("stand", 0, "rub", 0, false),
+    ("stand", 0, "rub", -1, false),
+    ("stand", 0, "peer", 0, false),
+    ("peer", -1, "hop", 0, false),
+    ("hop", -1, "settle", 0, false),
+    ("settle", -1, "rest", 0, false),
+    ("rest", 0, "hopOut", 0, false),
+    ("hopOut", -1, "stand", 0, false),
     ("rest", 0, "loaf", 0, false),
     ("rest", 0, "wake", -1, false),
     ("rest", 0, "lift", 0, false),
@@ -58,6 +68,12 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("alarm", -1, "spinOut", 0, false),
     ("alarm", -1, "bolt", 0, false),
     ("bolt", -1, "dash", 0, false),
+    ("sleep", 0, "jolt", 0, false),
+    ("jolt", -1, "alarm", -1, false),
+    ("loaf", -1, "perk", 0, false),
+    ("perk", -1, "alarm", -1, false),
+    ("alarm", -1, "burst", 0, false),
+    ("burst", -1, "dash", 0, false),
     ("dash", -1, "dash", 0, false),
     ("dash", 0, "leap", 0, false),
     ("leap", -1, "climb", 0, false),
@@ -171,28 +187,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-fn the_joint_between_chest_and_hips_stays_inside_the_fur() {
-    let dir = testing::require_cat_frames!();
-    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
-    for &track in TRACKS {
-        for idx in set.tracks[track].clone().step_by(12) {
-            let phase = set.poses[idx].phase;
-            let c = set.select((track, phase), false).unwrap();
-            let [_, chest, hips] = c.parts(c.centers, [1., 0.]);
-            let joint = chest.joined(hips);
-            let ([cos, sin], [rx, ry]) = (joint.rotation, joint.axes);
-            for (i, p) in set.pixels[..LAYER].chunks_exact(4).enumerate() {
-                let x = (i % WIDTH) as f64 * 0.5 - WIDTH as f64 * 0.25 - joint.center[0];
-                let y = (i / WIDTH) as f64 * 0.5 - f64::from(BASE) - joint.center[1];
-                let inside = ((cos * x + sin * y) / rx).hypot((cos * y - sin * x) / ry) < 0.95;
-                assert!(p[3] >= 192 || !inside, "{track}:{phase} [{x}, {y}]");
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "decodes all 4 coats x 119 tracks (30624 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 130 tracks (35076 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =
@@ -302,7 +297,7 @@ fn inspect_all_four_coats() {
                     solid_n += usize::from(solid[i]);
                 }
             }
-            let flying = matches!(track, "leap" | "alightOut");
+            let flying = matches!(track, "leap" | "alightOut" | "hop" | "hopOut" | "burst");
             assert!(solid_n >= 100 && (air || flying || sh_n > 0));
             empty_snow += usize::from(sn_n == 0);
             fg_zero += usize::from(fg.is_some() && fg_n == 0);
@@ -419,4 +414,67 @@ fn inspect_all_four_coats() {
         seams.len(),
         &seams[..seams.len().min(6)]
     );
+}
+
+#[test]
+fn the_cheek_reaches_the_snow_without_burying_the_face_or_ear() {
+    use effects_core::objects::{Desk, Saved};
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    let mut stacks = Vec::new();
+    for r in 24..=30 {
+        let r = f64::from(r);
+        for radii in [vec![r, 1.], vec![r, r, r]] {
+            let mut desk = Desk::new(600., 300., &[Saved { x: 300., radii }]);
+            desk.step(2.);
+            let man = desk
+                .snowman(
+                    [100., 300.],
+                    effects_core::objects::play::View {
+                        windows: &[],
+                        dock: None,
+                        fade: None,
+                    },
+                )
+                .unwrap();
+            stacks.push((man.distance(), desk.balls().take(2).collect::<Vec<_>>()));
+        }
+    }
+    for (n, idx) in set.tracks["rub"].clone().enumerate() {
+        let c = set.select(("rub", set.poses[idx].phase), false).unwrap();
+        let [hx, hy] = c.centers[0];
+        // The outside of the opaque fur, including the ear. Mirroring reverses both x axes.
+        let edge: Vec<_> = set.pixels[..LAYER]
+            .chunks_exact(4 * WIDTH)
+            .enumerate()
+            .filter_map(|(row, pixels)| {
+                let y = f64::from(BASE) - (row as f64 + 0.5) / 2.;
+                let last = pixels.chunks_exact(4).rposition(|p| p[3] >= 192)?;
+                let x = (last as f64 + 0.5) / 2. - WIDTH as f64 / 4.;
+                (x > f64::from(hx) && (y + f64::from(hy)).abs() < 17.).then_some([x, y])
+            })
+            .collect();
+        for (distance, balls) in &stacks {
+            for lift in [0., 4., 7.5] {
+                for (j, b) in balls.iter().enumerate() {
+                    let [rx, ry] = b.axes();
+                    let gap = edge
+                        .iter()
+                        .map(|[x, y]| {
+                            let dx = (distance - x) / rx;
+                            let dy = (300. - b.center_y() - lift - y) / ry;
+                            (dx.hypot(dy) - 1.) * rx
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    let touches = j == 0 && (87..=157).contains(&n);
+                    // Allow another 0.21 pt either way for the last walking sample.
+                    assert!(
+                        gap >= -2.29 && (!touches || gap <= 0.29),
+                        "frame {n} base {} ball {j} lift {lift} gap {gap:.2}",
+                        balls[0].r
+                    );
+                }
+            }
+        }
+    }
 }

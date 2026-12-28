@@ -1417,7 +1417,14 @@ fn two_screens(
         for (i, (target, snow, scene, area)) in screens.iter().enumerate() {
             let (windows, held) = snapshot.on(area);
             let mut snow = snow.borrow_mut();
-            assert!(scene.resume(&queue, snow.params(), || true, || ledger.retry(i, &snow)));
+            assert!(scene.resume(
+                &queue,
+                || true,
+                || {
+                    let copies = ledger.retry(i, &mut snow);
+                    (*snow.params(), copies)
+                }
+            ));
             let incoming = if share {
                 let ids: Vec<u32> = windows.iter().map(|w| w.id).collect();
                 ledger.before(i, &mut snow, &ids)

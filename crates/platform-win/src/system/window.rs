@@ -31,11 +31,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, PostQuitMessage,
     RegisterClassExW, SPI_GETCLIENTAREAANIMATION, SPI_SETLOGICALDPIOVERRIDE, SPI_SETWORKAREA,
     SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer,
-    SetWindowLongPtrW, SystemParametersInfoW, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_NCDESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-    WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT,
-    WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
-    WTS_SESSION_UNLOCK,
+    SetWindowLongPtrW, SystemParametersInfoW, USER_TIMER_MINIMUM, WM_CLOSE, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_NCDESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{BOOL, GUID, PCWSTR, w};
 
@@ -196,7 +196,8 @@ pub struct Watcher {
     inner: Rc<WindowState>,
     power_handles: Vec<HPOWERNOTIFY>,
     wts_registered: bool,
-    timer_active: bool,
+    /// Whether the shell is asked for the notification state once a second.
+    asking: Cell<bool>,
 }
 
 fn initial_tracker() -> StateTracker {
@@ -253,21 +254,16 @@ impl Watcher {
             unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) }
                 .inspect_err(|e| eprintln!("WTSRegisterSessionNotification failed: {e}"))
                 .is_ok();
-        let interval_ms = NOTIFICATION_POLL_INTERVAL.as_millis() as u32;
-        let timer_active =
-            unsafe { SetTimer(Some(hwnd), NOTIFICATION_TIMER_ID, interval_ms, None) } != 0;
-        if !timer_active {
-            eprintln!("SetTimer for notification state polling failed");
-        }
-
         inner.notifying.set(true);
-        Ok(Self {
+        let watcher = Self {
             hwnd,
             inner,
             power_handles,
             wts_registered,
-            timer_active,
-        })
+            asking: Cell::new(false),
+        };
+        watcher.ask_shell(true);
+        Ok(watcher)
     }
 
     pub fn state(&self) -> SystemState {
@@ -276,6 +272,31 @@ impl Watcher {
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// Starts or stops the poll of `SHQueryUserNotificationState` once a second. The last answer is
+    /// old when it starts again, so the first question comes at once.
+    pub fn ask_shell(&self, on: bool) {
+        if self.asking.replace(on) == on {
+            return;
+        }
+        let window = Some(self.hwnd);
+        if !on {
+            let _ = unsafe { KillTimer(window, NOTIFICATION_TIMER_ID) };
+            return;
+        }
+        let second = NOTIFICATION_POLL_INTERVAL.as_millis() as u32;
+        if unsafe { SetTimer(window, NOTIFICATION_TIMER_ID, second, None) } == 0 {
+            eprintln!("SetTimer for notification state polling failed");
+        }
+        unsafe {
+            SetTimer(
+                window,
+                NOTIFICATION_FOLLOWUP_TIMER_ID,
+                USER_TIMER_MINIMUM,
+                None,
+            )
+        };
     }
 
     /// Polls `SHQueryUserNotificationState` immediately after a foreground-window change, and
@@ -326,11 +347,7 @@ impl Drop for Watcher {
     fn drop(&mut self) {
         self.inner.notifying.set(false);
         let _ = unsafe { KillTimer(Some(self.hwnd), NOTIFICATION_FOLLOWUP_TIMER_ID) };
-        if self.timer_active
-            && let Err(e) = unsafe { KillTimer(Some(self.hwnd), NOTIFICATION_TIMER_ID) }
-        {
-            eprintln!("KillTimer failed: {e}");
-        }
+        self.ask_shell(false);
         if self.wts_registered
             && let Err(e) = unsafe { WTSUnRegisterSessionNotification(self.hwnd) }
         {
@@ -502,5 +519,8 @@ mod tests {
         watcher.poll_notification_and_schedule_followup();
         watcher.poll_notification_now();
         watcher.poll_notification_if_due();
+        for on in [false, false, true, true] {
+            watcher.ask_shell(on);
+        }
     }
 }

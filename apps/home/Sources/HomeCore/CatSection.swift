@@ -4,13 +4,19 @@ struct CatControls {
     let enabled: Bool
     let coat: CatCoat
     let note: String
+    let boxNote: String
+    let purrTitle: String
+    let purrNote: String
 
     init?(_ state: AgentState) {
         guard let enabled = state.catEnabled, let coat = state.catCoat else { return nil }
         self.enabled = enabled
         self.coat = coat
         let name = state.catName ?? "The cat"
-        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window."
+        purrTitle = "\(state.catName ?? "The Cat")’s Purr"
+        purrNote = "A quiet purr when \(state.catName ?? "the cat") is petted or falls asleep. Mistle makes no other sound."
+        boxNote = "A gift box with a soft blanket. \(name) naps in it. Drag it to where you want it."
+        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry your cat onto a window."
     }
 }
 
@@ -51,6 +57,26 @@ struct CatSection: View {
                     .accessibilityValue(controls.coat.title)
                     .disabled(!controls.enabled)
                     .padding(.top, 8)
+                if let on = state.cozyBox {
+                    Toggle("Cozy Box", isOn: Binding(
+                        get: { on }, set: { send(.setCozyBox($0)) }))
+                        .accessibilityLabel("Cozy Box")
+                        .accessibilityValue(on ? "On" : "Off")
+                        .accessibilityHint(controls.boxNote)
+                        .disabled(!controls.enabled)
+                        .padding(.top, 12).topRule().padding(.top, 8)
+                    Note(controls.boxNote).accessibilityHidden(true)
+                }
+                if let on = state.catPurr {
+                    Toggle(controls.purrTitle, isOn: Binding(
+                        get: { on }, set: { send(.setCatPurr($0)) }))
+                        .accessibilityLabel(controls.purrTitle)
+                        .accessibilityValue(on ? "On" : "Off")
+                        .accessibilityHint(controls.purrNote)
+                        .disabled(!controls.enabled)
+                        .padding(.top, 12).topRule().padding(.top, 8)
+                    Note(controls.purrNote).accessibilityHidden(true)
+                }
             }
         }
     }
@@ -61,6 +87,7 @@ struct CatNameEdit {
 
     private var trimmed: String { (draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var count: Int { trimmed.count }
+    var fitsMessage: Bool { trimmed.utf8.count <= 4096 }
     var singleLine: Bool {
         !(draft ?? "").unicodeScalars.contains { scalar in
             switch scalar.properties.generalCategory {
@@ -73,7 +100,7 @@ struct CatNameEdit {
     /// Keeps the draft until the agent has the name. The old one, shown meanwhile in a field being
     /// edited, comes back as if it had been typed.
     mutating func commit(name: String, placeholder: String, limit: Int) -> Command? {
-        guard draft != nil, singleLine, count <= limit else { return nil }
+        guard draft != nil, singleLine, fitsMessage, count <= limit else { return nil }
         settle(name: name, placeholder: placeholder)
         return draft == nil ? nil : .setCatName(trimmed)
     }
@@ -102,7 +129,7 @@ private struct CatNameField: View {
     var body: some View {
         let saved = name == placeholder ? "" : name
         let count = edit.draft == nil ? saved.count : edit.count
-        let invalid = !edit.singleLine || count > limit
+        let invalid = !edit.singleLine || !edit.fitsMessage || count > limit
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("Name").accessibilityHidden(true)

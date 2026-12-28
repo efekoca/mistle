@@ -72,8 +72,7 @@ impl Burst {
                 ^ (e.impact_x * 16.).round() as u64
                 ^ e.balls[0].seed.to_bits(),
         );
-        let mass = e.balls.iter().map(|b| ball_snow_area(b.r)).sum::<f64>();
-        let radius = (mass / 0.32).sqrt();
+        let (mass, radius) = heap_size(&e);
         let force = ((e.impact_speed - SHATTER_SPEED) / 650.).clamp(0., 1.);
         let push = if e.plowed { e.velocity[0] } else { 0. };
         let carry = (e.velocity[0] - push).clamp(-650., 650.) * 0.23;
@@ -204,7 +203,7 @@ impl Burst {
                     .filter(|_| support.is_some() || self.push > 0.);
                 let heap = base.map(|slot| self.heap(bed, slot));
                 for chunk in &mut self.chunks {
-                    if let Some((slot, area)) = chunk.advance(bed) {
+                    if let Some((slot, area)) = chunk.advance(bed, self.surface) {
                         match heap.as_ref().filter(|_| base == Some(slot)) {
                             Some(h) => {
                                 let x = h.x + self.carry * 0.11;
@@ -228,7 +227,7 @@ impl Burst {
             }
             for a in acc.iter_mut().filter(|a| a.id == self.id) {
                 if a.resting.is_some() {
-                    a.cover(f64::from(bed.params.count) * f64::from(bed.params.deposit) * STEP);
+                    a.cover(f64::from(bed.params.supply[0]) * f64::from(bed.params.deposit) * STEP);
                 }
                 if self.reduced && support.is_some() {
                     a.slump(
@@ -438,8 +437,10 @@ impl Burst {
 }
 
 impl Chunk {
-    fn advance(&mut self, bed: &Bed) -> Option<(usize, f64)> {
-        let blade = bed.blade([self.x, self.y], 0.6 * self.radii[0]);
+    fn advance(&mut self, bed: &Bed, from: ShatterSurface) -> Option<(usize, f64)> {
+        let surface = self.contact.map_or(from, |(s, _)| s);
+        let (lies, at) = (self.contact.is_some(), [self.x, self.y]);
+        let blade = bed.blade(surface, lies, at, 0.6 * self.radii[0]);
         if let Some([_, speed]) = blade {
             self.vx = self.vx.max(speed);
         }

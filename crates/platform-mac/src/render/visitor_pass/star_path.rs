@@ -1,5 +1,6 @@
 use super::*;
 use effects_core::plow::Plow;
+use effects_core::visit::{Arrival, CatPlace, Plan};
 use std::fs::File;
 
 #[test]
@@ -129,4 +130,50 @@ fn both_gates_the_star_and_the_fir_cross_windows_and_stay_premultiplied() {
         stage.draw(&[]);
         assert!(stage.target.front_pixels().1.iter().all(|&b| b == 0));
     }
+}
+
+#[test]
+fn beside_the_dock_a_visit_looks_as_it_does_on_a_dock() {
+    let cat = CatPlace {
+        space: Rect::new(112., 92., 96., 52.),
+        seat: Some(160.),
+    };
+    // The same 288 pt of ground at the same height, first as a Dock, then beside one.
+    let mut stages = [
+        ([576, 173], Rect::new(0., 144., 288., 29.)),
+        ([576, 144], Rect::new(288., 115., 288., 29.)),
+    ]
+    .map(|([w, h], dock)| {
+        let mut stage = Stage::new([w, h], 1, 15, Some(dock));
+        let size = [w, h].map(|x| x as f64);
+        let plan = Plan::new(size, Some(dock), &[], None, Arrival::Invited).unwrap();
+        stage.visit = plan.meet(cat, &[], Some(dock)).start();
+        stage
+    });
+    let (mut visit, mut after) = (0, 0);
+    loop {
+        let [on, beside] = stages.each_mut().map(|s| {
+            let running = s.visit.running();
+            if running {
+                advance_visit(&s.scene, &mut s.snow, &mut s.visit, s.dock, false);
+            } else {
+                apply_plow(&s.scene, &mut s.snow, None);
+            }
+            s.draw(&[]);
+            let (width, pixels) = s.target.front_pixels();
+            let ground = pixels.chunks_exact(4 * width).take(144);
+            let ground: Vec<u8> = ground.flat_map(|row| &row[..4 * 288]).copied().collect();
+            (running, ground)
+        });
+        let frame = visit + after;
+        assert_eq!(on.0, beside.0, "frame {frame}");
+        let same = on.1.iter().zip(&beside.1).all(|(a, b)| a.abs_diff(*b) <= 1);
+        assert!(same, "frame {frame}");
+        if on.1.iter().all(|&b| b == 0) {
+            break;
+        }
+        *if on.0 { &mut visit } else { &mut after } += 1;
+    }
+    // The fir folds after the visit.
+    assert!(visit > 200 && after > 12, "{visit} {after}");
 }

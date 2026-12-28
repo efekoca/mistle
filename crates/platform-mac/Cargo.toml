@@ -14,7 +14,9 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 effects-core = { path = "../effects-core" }
 effects-render = { path = "../effects-render" }
-objc2 = "0.6.5"
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "AVAudioPlayer"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware"] }
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"

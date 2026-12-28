@@ -37,7 +37,18 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 55, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 57, "one or more examples of each kind")
+    }
+
+    func testLongRecipePastesStayWithinOneLineAndNeverTruncateToAValidCode() {
+        let code = "MIST7MZV0VZN0JNDS5CS"
+        let paste = "MIST" + String(repeating: " -", count: 40_000) + code.dropFirst(4)
+        let compact = RecipeSection.previewCode(paste)
+        XCTAssertLessThan(Wire.line(.previewRecipe(compact)).count, 64 * 1024)
+        XCTAssertTrue(compact == code)
+        let tooLong = RecipeSection.previewCode(paste + String(repeating: "X", count: 70_000))
+        XCTAssertGreaterThan(tooLong.count, code.count)
+        XCTAssertLessThan(Wire.line(.previewRecipe(tooLong)).count, 64 * 1024)
     }
 
     func testUpdatesAreOptionalInV3() throws {
@@ -124,6 +135,17 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(SnowballUndo(state)?.canRestore, false)
     }
 
+    func testARecipeOnTrialIsAPreview() throws {
+        let line = try XCTUnwrap(Self.examples.first { try json($0)["recipe_trial"] != nil })
+        let state = try Wire.decoder().decode(AgentState.self, from: line)
+        XCTAssertTrue(state.previewing)
+        let recipe = try XCTUnwrap(state.recipeTrial).recipe
+        XCTAssertEqual(recipe.scene, "lantern-bridge")
+        XCTAssertEqual(recipe.tree.ornaments.first, 12)
+        XCTAssertEqual(recipe.snowmanStyle, .beanie)
+        XCTAssertFalse(recipe.windResting)
+    }
+
     func testTheExampleStateIsThisVersion() throws {
         let line = try stateExample()
         guard case .state(let state) = try Wire.decoder().decode(Message.self, from: line) else {
@@ -144,11 +166,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.launchAtLoginRequiresApproval, true)
         XCTAssertEqual(state.windHeld, false)
         XCTAssertEqual(state.recipe, "MIST-5J42-FP43-GRN1-22HN")
-        let trial = try XCTUnwrap(state.recipeTrial)
-        XCTAssertEqual(trial.recipe.scene, "lantern-bridge")
-        XCTAssertEqual(trial.recipe.tree.ornaments.first, 12)
-        XCTAssertEqual(trial.recipe.snowmanStyle, .beanie)
-        XCTAssertFalse(trial.recipe.windResting)
+        XCTAssertNil(state.recipeTrial)
         XCTAssertEqual(state.snowman, [18.5, 12.25, 8.0])
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
@@ -243,6 +261,21 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
     }
 
+    func testExtremePercentagesDoNotReachTheControls() throws {
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields["tree_size"] = Int.min
+        fields["window_snow"] = Int.max
+        fields["snowballs"] = ["loose": 1, "snowmen": Int.max]
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard case .state(let state) = try Wire.decoder().decode(Message.self, from: data) else {
+            return XCTFail("a state")
+        }
+        XCTAssertNil(state.treeSize)
+        XCTAssertNil(state.windowSnow)
+        XCTAssertNil(state.snowballs)
+        XCTAssertEqual(state.fps, 30)
+    }
+
     func testWindowSnowCommandsAndLegacyState() throws {
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
         for percent in [100, 30, 0, nil] {
@@ -310,6 +343,8 @@ final class ProtocolTests: XCTestCase {
     func testCatCommandsAndOptionalState() throws {
         let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
         XCTAssertEqual(state.catEnabled, false)
+        XCTAssertEqual(state.cozyBox, false)
+        XCTAssertEqual(state.catPurr, false)
         XCTAssertEqual(state.catCoat, .ginger)
         XCTAssertEqual(state.catName, state.catDefaultName)
         XCTAssertEqual(state.catNameLimit, 24)
@@ -321,11 +356,19 @@ final class ProtocolTests: XCTestCase {
         let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
         let legacy = try Wire.decoder().decode(AgentState.self, from: old)
         XCTAssertNil(legacy.catEnabled)
+        XCTAssertNil(legacy.cozyBox)
+        XCTAssertNil(legacy.catPurr)
         XCTAssertNil(legacy.catCoat)
         XCTAssertNil(legacy.catName)
         XCTAssertNil(legacy.catDefaultName)
         XCTAssertNil(legacy.catNameLimit)
         for enabled in [true, false] {
+            let box = Wire.line(.setCozyBox(enabled))
+            XCTAssertEqual(try json(box), ["type": "set_cozy_box", "on": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: box), .setCozyBox(enabled))
+            let purr = Wire.line(.setCatPurr(enabled))
+            XCTAssertEqual(try json(purr), ["type": "set_cat_purr", "on": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: purr), .setCatPurr(enabled))
             let line = Wire.line(.setCatEnabled(enabled))
             XCTAssertEqual(try json(line), ["type": "set_cat_enabled", "enabled": enabled])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatEnabled(enabled))
@@ -336,7 +379,7 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(try json(line), ["type": "set_cat_coat", "coat": coat.rawValue])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatCoat(coat))
         }
-        for bad in [#"{"type":"set_cat_name","name":1}"#, #"{"type":"set_cat_enabled","enabled":1}"#, #"{"type":"set_cat_coat","coat":"gray"}"#] {
+        for bad in [#"{"type":"set_cat_purr","on":1}"#, #"{"type":"set_cozy_box","on":1}"#, #"{"type":"set_cat_name","name":1}"#, #"{"type":"set_cat_enabled","enabled":1}"#, #"{"type":"set_cat_coat","coat":"gray"}"#] {
             XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: Data(bad.utf8)))
         }
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]

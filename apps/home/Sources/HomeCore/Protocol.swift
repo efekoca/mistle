@@ -171,6 +171,8 @@ public enum Command: Codable, Equatable, Sendable {
     case resetTreePositions
     case runSnowplow
     case setCatEnabled(Bool)
+    case setCozyBox(Bool)
+    case setCatPurr(Bool)
     case setCatCoat(CatCoat)
     case setCatName(String)
     case inviteHesper
@@ -182,7 +184,7 @@ public enum Command: Codable, Equatable, Sendable {
     case stackSnowballs(screen: String?)
     case separateSnowman(screen: String?)
     /// Send only after the user confirms.
-    case removeSnowballs(all: Bool, screen: String? = nil)
+    case removeSnowballs(all: Bool, screen: String? = nil, confirmed: Snowballs? = nil)
     case keepMemory
     case forgetMemory
     case setWallpaperMotion(Bool)
@@ -206,7 +208,7 @@ public enum Command: Codable, Equatable, Sendable {
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs
+        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs, confirmed
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,6 +238,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_object_layer": self = .setObjectLayer(try c.decode(ObjectLayer.self, forKey: .layer))
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
+        case "set_cozy_box": self = .setCozyBox(try c.decode(Bool.self, forKey: .on))
+        case "set_cat_purr": self = .setCatPurr(try c.decode(Bool.self, forKey: .on))
         case "set_cat_enabled": self = .setCatEnabled(try c.decode(Bool.self, forKey: .enabled))
         case "set_cat_name": self = .setCatName(try c.decode(String.self, forKey: .name))
         case "set_cat_coat": self = .setCatCoat(try c.decode(CatCoat.self, forKey: .coat))
@@ -250,7 +254,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "remove_snowballs":
             self = .removeSnowballs(
                 all: try c.decodeIfPresent(Bool.self, forKey: .all) ?? false,
-                screen: try c.decodeIfPresent(String.self, forKey: .screen))
+                screen: try c.decodeIfPresent(String.self, forKey: .screen),
+                confirmed: c.decodeIfPresent(Snowballs.self, forKey: .confirmed))
         case "keep_memory": self = .keepMemory
         case "forget_memory": self = .forgetMemory
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
@@ -347,6 +352,12 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode(style, forKey: .style)
         case .resetTreePositions:
             try c.encode("reset_tree_positions", forKey: .type)
+        case .setCozyBox(let on):
+            try c.encode("set_cozy_box", forKey: .type)
+            try c.encode(on, forKey: .on)
+        case .setCatPurr(let on):
+            try c.encode("set_cat_purr", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .setCatEnabled(let enabled):
             try c.encode("set_cat_enabled", forKey: .type)
             try c.encode(enabled, forKey: .enabled)
@@ -377,9 +388,10 @@ public enum Command: Codable, Equatable, Sendable {
         case .separateSnowman(let screen):
             try c.encode("separate_snowman", forKey: .type)
             try c.encodeIfPresent(screen, forKey: .screen)
-        case .removeSnowballs(let all, let screen):
+        case .removeSnowballs(let all, let screen, let confirmed):
             try c.encode("remove_snowballs", forKey: .type)
             if all { try c.encode(all, forKey: .all) }
+            try c.encodeIfPresent(confirmed, forKey: .confirmed)
             try c.encodeIfPresent(screen, forKey: .screen)
         case .keepMemory:
             try c.encode("keep_memory", forKey: .type)
@@ -478,6 +490,8 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowRunning: Bool?
     public var snowplowAvailable: Bool?
     public var catEnabled: Bool?
+    public var cozyBox: Bool?
+    public var catPurr: Bool?
     public var catCoat: CatCoat?
     public var catName: String?
     public var catDefaultName: String?
@@ -591,6 +605,18 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension AgentState {
+    /// Numbers twins by key so changing the main display doesn't swap their names.
+    var namedScreens: [Screen] {
+        screens.map { display in
+            let earlier = screens.count { $0.name == display.name && $0.key < display.key }
+            var named = display
+            if earlier > 0 { named.name += " (\(earlier + 1))" }
+            return named
+        }
+    }
+}
+
 struct IncompatibleVersion: Error {
     let version: Int
 }
@@ -615,7 +641,10 @@ public enum Message: Codable, Equatable, Sendable {
                 throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "invalid version")
             }
             guard version == protocolVersion else { throw IncompatibleVersion(version: Int(version)) }
-            self = .state(try AgentState(from: decoder))
+            var state = try AgentState(from: decoder)
+            if let size = state.treeSize, !(60...150).contains(size) { state.treeSize = nil }
+            if let snow = state.windowSnow, !(0...100).contains(snow) { state.windowSnow = nil }
+            self = .state(state)
         case "error": self = .error(try c.decode(String.self, forKey: .message))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(other)")

@@ -9,7 +9,7 @@ enum PostcardAspect: String, CaseIterable, Sendable {
 }
 
 enum PostcardError: LocalizedError {
-    case noScene, artwork(String), drawing, encoding, copying
+    case noScene, artwork(String), drawing, encoding, nameTaken, copying
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +17,7 @@ enum PostcardError: LocalizedError {
         case .artwork(let name): "The \(name) artwork is unavailable. Reinstall Mistle to restore it."
         case .drawing: "Couldn’t draw the postcard."
         case .encoding: "Couldn’t finish the clip. Check the available space and try again."
+        case .nameTaken: "Another file has taken this name meanwhile. Save the postcard under another name."
         case .copying: "Couldn’t copy the picture."
         }
     }

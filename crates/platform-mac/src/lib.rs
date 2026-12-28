@@ -12,11 +12,13 @@ mod hide;
 mod hit;
 mod ipc;
 mod launch;
+mod lazy;
 mod login;
 mod menu;
 mod overlay;
 mod pause;
 mod power;
+mod purr;
 mod render;
 mod snow;
 pub mod stats;
@@ -29,12 +31,15 @@ mod windows;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
+use effects_core::retry::{RetryBackoff, now_ns};
 use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Rect, Settings, WINDS};
 use effects_render::Snow;
@@ -192,6 +197,8 @@ pub fn run(options: Options) {
     }
     // Only the process holding the socket lock owns the crash marker.
     control::start_reports();
+    // Menu bar apps come back only through Accessibility.
+    dock::support(mtm, settings.dock_support, false);
     if options.path.is_some() {
         hide::repair();
     }
@@ -208,7 +215,6 @@ pub fn run(options: Options) {
         eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
         return;
     };
-    dock::support(mtm, settings.dock_support, false);
     hit::load(options.path.clone());
     hit::install(mtm);
     let _menu = menu::install(mtm);
@@ -230,8 +236,11 @@ pub fn run(options: Options) {
             "estimated (no Accessibility)"
         }
     ));
-    let initial = arrangement(mtm);
-    let overlays = build(mtm, &rig, &[]);
+    let mut initial = arrangement(mtm);
+    let overlays = build(mtm, &rig, &[]).unwrap_or_else(|| {
+        initial.clear();
+        Overlays::default()
+    });
     let _docks = dock::follow(mtm, overlays.docks);
     render::spawn(
         overlays.links,
@@ -263,6 +272,7 @@ pub fn run(options: Options) {
     let flush = RcBlock::new(|_: NonNull<NSNotification>| {
         hide::finish();
         hit::flush();
+        control::flush_settings();
         control::finish_reports();
     });
     let _flush = unsafe {
@@ -307,6 +317,7 @@ impl Rig {
 }
 
 /// Every screen's overlay, in the order of `NSScreen::screens`.
+#[derive(Default)]
 struct Overlays {
     areas: Vec<Area>,
     work_areas: Vec<Rect>,
@@ -449,8 +460,16 @@ fn phases(mtm: MainThreadMarker) -> Vec<f64> {
 }
 
 /// Builds an overlay, paused until the first poll, for every screen not in `kept`, which says
-/// which old screen each one is unchanged from.
-fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
+/// which old screen each one is unchanged from. None while Metal refuses a scene.
+fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Overlays> {
+    let screens = NSScreen::screens(mtm);
+    let old = |index: usize| kept.get(index).copied().flatten();
+    // Before the first panel, which would otherwise stay behind.
+    let mut scenes = (0..screens.len())
+        .filter(|&index| old(index).is_none())
+        .map(|_| snow::Scene::try_new(&rig.device))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
     let fps = control::FPS.load(Relaxed) as f32;
     let power_scale = f32::from_bits(render::POWER_SCALE.load(Relaxed));
     let weather = render::weather(CACurrentMediaTime());
@@ -459,13 +478,10 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     let mut docks = Vec::new();
     let mut paused = Vec::new();
     let mut links = Vec::new();
-    for (index, ((screen, area), work_area)) in NSScreen::screens(mtm)
-        .iter()
-        .zip(&areas)
-        .zip(&work_areas)
-        .enumerate()
+    for (index, ((screen, area), work_area)) in
+        screens.iter().zip(&areas).zip(&work_areas).enumerate()
     {
-        if let Some(old) = kept.get(index).copied().flatten() {
+        if let Some(old) = old(index) {
             docks.push(Slot::Kept(old));
             paused.push(Slot::Kept(old));
             links.push(Slot::Kept(old));
@@ -490,7 +506,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         snow.set_wind(weather.wind);
         snow.set_flakes(settings.flake_mode(), settings.flake_size());
         snow.set_power_scale(power_scale);
-        let scene = snow::Scene::new(&rig.device);
+        let scene = scenes.next()?;
         scene.set_tree_gifts(settings.tree_gifts());
         let refresh = screen.maximumFramesPerSecond();
         let phase = commit_phase(refresh);
@@ -504,6 +520,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         let gate = Arc::new(AtomicBool::new(true));
         let pausing = Arc::new(AtomicBool::new(true));
         let enabled = Arc::new(AtomicBool::new(true));
+        let ready = target.ready.clone();
         let dock = Arc::new(Mutex::new(None));
         docks.push(Slot::New(dock.clone()));
         let ticker = render::Ticker::new(render::ScreenRender {
@@ -544,51 +561,126 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
                 paused: gate,
                 pausing,
                 enabled,
+                ready,
             },
         )));
         links.push(Slot::New((link, ticker)));
     }
-    Overlays {
+    Some(Overlays {
         areas,
         work_areas,
         docks,
         paused,
         links,
+    })
+}
+
+struct Screens {
+    rig: Rig,
+    current: RefCell<Arrangement>,
+    number: Cell<u64>,
+    later: RefCell<Later>,
+}
+
+/// One later try at most, however often the screens change until then.
+struct Later {
+    backoff: RetryBackoff,
+    due: Option<u64>,
+}
+
+impl Default for Later {
+    fn default() -> Self {
+        Self {
+            backoff: RetryBackoff::REFUSED,
+            due: None,
+        }
     }
 }
 
-/// Builds overlays anew when a screen is added, removed, moved, resized or rescaled: for the
-/// screens that changed, whose piles start over. Unchanged screens keep their overlays and piles.
-/// Other changes, such as the menu bar's, only refresh the screens' areas. Keep the observer
-/// alive.
+impl Later {
+    /// When the next try is due and in how long, unless one is waited for.
+    fn after_failure(&mut self, now: u64) -> Option<(u64, Duration)> {
+        if self.due.is_some() {
+            return None;
+        }
+        let delay = Duration::from_nanos(self.backoff.record_failure(now));
+        self.due = self.backoff.next_retry_ns();
+        Some((self.due?, delay))
+    }
+
+    /// Whether the try of that time is still wanted, which it is once.
+    fn is_wanted(&mut self, due: u64) -> bool {
+        self.due.take_if(|next| *next == due).is_some()
+    }
+}
+
+impl Screens {
+    /// Builds overlays anew when a screen is added, removed, moved, resized or rescaled: for the
+    /// screens that changed, whose piles start over. Unchanged screens keep their overlays and
+    /// piles. Other changes, such as the menu bar's, only refresh the screens' areas.
+    fn refresh(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let now = arrangement(mtm);
+        let number = self.number.get();
+        if *self.current.borrow() == now {
+            self.later.take();
+            let (areas, work_areas) = areas(mtm);
+            windows::set_areas(number, areas);
+            render::set_work_areas(work_areas);
+            render::set_phases(phases(mtm));
+            return;
+        }
+        let kept = unchanged(&self.current.borrow(), &now);
+        let Some(overlays) = build(mtm, &self.rig, &kept) else {
+            self.try_later(mtm);
+            return;
+        };
+        self.later.take();
+        let number = number + 1;
+        self.number.set(number);
+        self.current.replace(now);
+        let frames = overlays.areas.iter().map(|a| a.frame).collect();
+        windows::set_areas(number, overlays.areas);
+        dock::replace(mtm, overlays.docks);
+        pause::replace(number, overlays.paused);
+        render::replace(overlays.links, frames, overlays.work_areas);
+        render::set_phases(phases(mtm));
+        control::screens_changed(mtm);
+    }
+
+    fn try_later(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let Some((due, delay)) = self.later.borrow_mut().after_failure(now_ns()) else {
+            return;
+        };
+        eprintln!("Could not prepare the snow. Trying again in {delay:?}.");
+        let screens = MainThreadBound::new(self.clone(), mtm);
+        let when = DispatchTime::try_from(delay).expect("short delay");
+        let _ = DispatchQueue::main().after(when, move || {
+            let mtm = MainThreadMarker::new().expect("main queue");
+            let screens = screens.get(mtm);
+            if screens.later.borrow_mut().is_wanted(due) {
+                screens.refresh(mtm);
+            }
+        });
+    }
+}
+
+/// Keep the observer alive.
 fn follow_screens(
     mtm: MainThreadMarker,
     rig: Rig,
     initial: Arrangement,
 ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
-    let current = RefCell::new(initial);
-    let number = Cell::new(0);
-    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
-        let now = arrangement(mtm);
-        if *current.borrow() == now {
-            let (areas, work_areas) = areas(mtm);
-            windows::set_areas(number.get(), areas);
-            render::set_work_areas(work_areas);
-            render::set_phases(phases(mtm));
-            return;
-        }
-        let kept = unchanged(&current.borrow(), &now);
-        current.replace(now);
-        number.set(number.get() + 1);
-        let overlays = build(mtm, &rig, &kept);
-        let frames = overlays.areas.iter().map(|a| a.frame).collect();
-        windows::set_areas(number.get(), overlays.areas);
-        dock::replace(mtm, overlays.docks);
-        pause::replace(number.get(), overlays.paused);
-        render::replace(overlays.links, frames, overlays.work_areas);
-        render::set_phases(phases(mtm));
-        control::screens_changed(mtm);
+    let screens = Rc::new(Screens {
+        rig,
+        current: RefCell::new(initial),
+        number: Cell::new(0),
+        later: RefCell::default(),
     });
+    if screens.current.borrow().is_empty() {
+        // Metal refused the snow at launch.
+        screens.refresh(mtm);
+    }
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| screens.refresh(mtm));
     unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(NSApplicationDidChangeScreenParametersNotification),
@@ -626,6 +718,25 @@ mod tests {
     #[test]
     fn no_metal_device_prevents_overlay_startup() {
         assert!(Rig::new(None).is_none());
+    }
+
+    #[test]
+    fn displays_that_came_up_leave_no_old_try_behind() {
+        let mut later = Later::default();
+        let mut now = 0;
+        for _ in 0..5 {
+            now = later.after_failure(now).unwrap().0;
+            assert!(later.is_wanted(now) && !later.is_wanted(now));
+        }
+        let (old, delay) = later.after_failure(now).unwrap();
+        assert_eq!(delay, Duration::from_secs(60));
+        assert_eq!(later.after_failure(now), None, "a second try for one wait");
+
+        later = Later::default();
+        let (next, delay) = later.after_failure(now + 1).unwrap();
+        assert_eq!(delay, Duration::from_secs(2));
+        assert!(!later.is_wanted(old));
+        assert!(later.is_wanted(next));
     }
 
     #[test]

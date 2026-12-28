@@ -7,6 +7,8 @@
 //! (`-1..=1`, with `0.0` over the face) and disarms until the pointer leaves
 //! past the rearm margin and returns after the active-time cooldown.
 
+use crate::gather::on_screen;
+
 /// Horizontal half-extent of the curiosity zone around the real head center (pt).
 pub(super) const TARGET_X: f64 = 78.0;
 /// Vertical half-extent of the curiosity zone around the real head center (pt).
@@ -35,6 +37,9 @@ pub(super) struct Sample {
     pub screen: [f64; 2],
     pub pointer: Option<[f64; 2]>,
     pub head: Option<[f64; 2]>,
+    /// How much of the head's height is the snow under her. It is read only once the pointer is
+    /// near, so it can jump without a movement of hers.
+    pub lift: f64,
     pub waiting_first_frame: bool,
     pub pointer_visible: bool,
     pub eligible: bool,
@@ -59,13 +64,15 @@ enum Phase {
         since_ms: u64,
         origin: [f64; 2],
         far: [f64; 2],
-        head_anchor: [f64; 2],
+        /// Where the head was without the snow under her.
+        pose: [f64; 2],
     },
 }
 
 pub(super) struct Attention {
     phase: Phase,
     last_pointer: Option<[f64; 2]>,
+    last_lift: f64,
     cooldown_until: Option<u64>,
 }
 
@@ -74,6 +81,7 @@ impl Default for Attention {
         Self {
             phase: Phase::Fresh,
             last_pointer: None,
+            last_lift: 0.0,
             cooldown_until: None,
         }
     }
@@ -83,8 +91,11 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-fn on_screen(p: [f64; 2], screen: [f64; 2]) -> bool {
-    (0.0..=screen[0]).contains(&p[0]) && (0.0..=screen[1]).contains(&p[1])
+/// Whether the pointer is over what can become the target once the snow under her is read, which
+/// lifts her head by at most `lift`.
+pub(super) fn may_reach(p: [f64; 2], head: [f64; 2], lift: f64) -> bool {
+    (p[0] - head[0]).abs() <= TARGET_X
+        && (head[1] - lift - TARGET_Y..=head[1] + TARGET_Y).contains(&p[1])
 }
 
 pub(super) fn in_target(p: [f64; 2], head: [f64; 2], screen: [f64; 2]) -> bool {
@@ -137,6 +148,9 @@ impl Attention {
             return None;
         };
 
+        let lifted = |lift: f64| [head[0], head[1] + s.lift - lift];
+        let pose = lifted(0.0);
+        let before = lifted(std::mem::replace(&mut self.last_lift, s.lift));
         let inside = in_target(p, head, s.screen);
         let far_out = outside_rearm(p, head, s.screen);
         let enter_outside = |at: [f64; 2]| Phase::Outside {
@@ -158,7 +172,7 @@ impl Attention {
                         since_ms: s.now_ms,
                         origin: prev_p,
                         far: prev_p,
-                        head_anchor: head,
+                        pose,
                     };
                 } else {
                     self.phase = Phase::NeedExit;
@@ -196,13 +210,14 @@ impl Attention {
                         still_anchor,
                         still_since_ms,
                     };
-                } else if s.pointer_visible && prev.is_some_and(|q| !in_target(q, head, s.screen)) {
+                } else if s.pointer_visible && prev.is_some_and(|q| !in_target(q, before, s.screen))
+                {
                     self.phase = Phase::Dwell {
                         anchor: p,
                         since_ms: s.now_ms,
                         origin: rest,
                         far,
-                        head_anchor: head,
+                        pose,
                     };
                 } else {
                     self.phase = Phase::NeedExit;
@@ -214,13 +229,13 @@ impl Attention {
                 mut since_ms,
                 origin,
                 far,
-                head_anchor,
+                pose: posed,
             } => {
                 if !inside {
                     self.phase = enter_outside(p);
                     return None;
                 }
-                if !s.pointer_visible || dist(head, head_anchor) > JITTER_RADIUS {
+                if !s.pointer_visible || dist(pose, posed) > JITTER_RADIUS {
                     self.phase = Phase::NeedExit;
                     return None;
                 }
@@ -232,7 +247,7 @@ impl Attention {
                         since_ms,
                         origin,
                         far,
-                        head_anchor,
+                        pose: posed,
                     };
                     return None;
                 }
@@ -286,6 +301,7 @@ mod tests {
             screen: SCREEN,
             pointer,
             head: Some(HEAD),
+            lift: 0.0,
             waiting_first_frame: false,
             pointer_visible: pointer.is_some(),
             eligible: true,
@@ -723,6 +739,110 @@ mod tests {
     }
 
     #[test]
+    fn the_first_reading_of_the_snow_under_her_does_not_undo_an_approach() {
+        // Over the lifted head, and above it, where only the snow brings her within reach. The
+        // last one is beside all of her too.
+        for (deep, up, across) in [(10u32, 7.0, 0.0), (22, 42.0, 0.0), (22, 42.0, 70.0)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let (visit, plow) = (Visit::default(), Plow::default());
+            cat.step(&snow, WORK, &visit, &plow);
+            let bare = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            let away = (bare[0] - f64::from(cat.drawing.uniforms.anchor[0])).signum();
+            snow.set_pointer(0.0, [bare[0] + 150.0, bare[1]]);
+            cat.step(&snow, WORK, &visit, &plow);
+            let rows = [[deep * crate::FIXED as u32; COLS], [0; COLS]];
+            for i in 1..=25 {
+                let at = [bare[0] + away * across, bare[1] - up];
+                snow.set_pointer(f64::from(i) / 30.0, at);
+                if i > 2 && cat.wants_bed() {
+                    cat.set_bed(&rows, (&snow).into());
+                }
+                cat.step(&snow, WORK, &visit, &plow);
+                cat.finish_frame(&snow, false);
+            }
+            let shown = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            assert!(bare[1] - shown[1] > JITTER_RADIUS, "{bare:?} {shown:?}");
+            assert!(cat.attention.cooldown_until.is_some(), "{deep} pt of snow");
+        }
+    }
+
+    #[test]
+    fn a_dock_that_has_sunk_a_little_does_not_keep_her_from_looking() {
+        let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        snow.set_dock(Some(Rect::new(60., 264., 456., 60.)));
+        let mut cat = Cat::new(17, &snow, quiet_timing());
+        cat.set_frames(Some(testing::ginger_or_fixture()));
+        let (visit, plow) = (Visit::default(), Plow::default());
+        cat.step(&snow, WORK, &visit, &plow);
+        snow.set_dock(Some(Rect::new(60., 267.5, 456., 56.5)));
+        cat.step(&snow, WORK, &visit, &plow);
+        let head = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+        snow.set_pointer(0., [head[0] + 150., head[1]]);
+        cat.step(&snow, WORK, &visit, &plow);
+        let looks = (1..=30).filter(|&i| {
+            snow.set_pointer(f64::from(i) / 30., head);
+            matches!(cat.step(&snow, WORK, &visit, &plow).beat, Some((_, 0.)))
+        });
+        assert_eq!(looks.count(), 1);
+    }
+
+    #[test]
+    fn a_pointer_on_the_display_below_is_out_of_her_reach() {
+        for (y, greets) in [(323.0, true), (324.0, false)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let (visit, plow) = (Visit::default(), Plow::default());
+            cat.step(&snow, WORK, &visit, &plow);
+            let head = cat.drawing.head_center(&cat.bed, &snow).unwrap();
+            for i in 0..=25 {
+                let across = if i == 0 { 150.0 } else { 48.0 };
+                snow.set_pointer(f64::from(i) / 30.0, [head[0] + across, y]);
+                cat.step(&snow, WORK, &visit, &plow);
+            }
+            assert_eq!(cat.attention.cooldown_until.is_some(), greets, "{y}");
+        }
+    }
+
+    #[test]
+    fn a_window_behind_the_front_cat_does_not_hide_the_pointer_from_her() {
+        for (layer, notices) in [(ObjectLayer::Front, true), (ObjectLayer::Moving, false)] {
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut desk = Desk::new(576., 324., &[]);
+            let mut cat = Cat::new(17, &snow, quiet_timing());
+            cat.set_frames(Some(testing::ginger_or_fixture()));
+            let mut step = |cat: &mut Cat, pointer: Option<(f64, [f64; 2])>, windows: &[Window]| {
+                if let Some((at, p)) = pointer {
+                    snow.set_pointer(at, p);
+                }
+                let now = cat.elapsed_ms / 1000.;
+                let play = Play {
+                    cat: &mut *cat,
+                    idle: WORK,
+                    visit: &Visit::default(),
+                    plow: &Plow::default(),
+                };
+                snow.step_objects_with_cat(&mut desk, layer, windows, now, Some(0), Some(play));
+                cat.drawing.head_center(&cat.bed, &snow).unwrap()
+            };
+            let head = step(&mut cat, None, &[]);
+            let window = Window {
+                id: 2,
+                frame: Rect::new(head[0] - 20., head[1] - 20., 40., 40.),
+                seen: 0.,
+            };
+            step(&mut cat, Some((0., [head[0] + 150., head[1]])), &[window]);
+            for i in 1..=25 {
+                let near = [head[0] + 48., head[1]];
+                step(&mut cat, Some((f64::from(i) / 30., near)), &[window]);
+            }
+            assert_eq!(cat.attention.cooldown_until.is_some(), notices, "{layer:?}");
+        }
+    }
+
+    #[test]
     fn cat_step_respects_snow_bed_lift_loading_reduce_motion_hesper_and_plow() {
         // Fresh snow bed lifts head center upward; hovering at the lifted y triggers, while
         // bare-floor-only y beyond lifted TARGET_Y stays outside.
@@ -882,7 +1002,7 @@ mod tests {
         step_play(&mut snow, &mut desk, &mut cat, &[]);
         cat.set_bed(&[[0; COLS]; 2], (&snow).into());
         let hit = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-        let press_at = hit.parts()[0].center;
+        let [press_at, ..] = testing::parts(&cat, &hit);
         desk.set_cat(Some(hit));
         assert!(desk.grab(press_at, cat.elapsed_ms / 1000.0));
         snow.set_pointer(8.1, press_at);

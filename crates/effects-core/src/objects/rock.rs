@@ -68,6 +68,8 @@ impl Desk {
                 .fold((self.wall(b, sign) - b.x) * sign - b.r, f64::min)
                 .max(0.)
         });
+        // A wall or another ball may have covered the hollow while the ball was away.
+        rock.home = rock.home.clamp(b.x + left, b.x + right);
         let pull = SLOPE * GRAVITY / b.r;
         let steps = (dt / STEP).ceil().max(1.);
         let dt = dt / steps;
@@ -213,15 +215,30 @@ mod tests {
         assert_eq!(pair.objects[0].bottom().x, HOME);
     }
 
-    #[test]
-    fn a_hand_takes_it_out_of_the_hollow() {
+    fn rocking_ball() -> Desk {
         let mut desk = desk(&[(HOME, 24.)]);
         for i in 0..176 {
             desk.shove(0, 1., f64::from(i) * 1000. / 60.);
             desk.step(1. / 60.);
         }
+        assert!(desk.objects[0].bottom().x > HOME + 3.);
+        desk
+    }
+
+    #[test]
+    fn a_rocking_ball_can_settle_against_a_new_wall() {
+        let mut desk = rocking_ball();
+        for _ in 0..600 {
+            desk.step_on_desktop(1. / 60., Some(Rect::new(100., 430., 378., 70.)), &[]);
+        }
+        assert!(!desk.has_flights());
+        assert_eq!(desk.objects[0].bottom().x, 502.);
+    }
+
+    #[test]
+    fn a_hand_takes_it_out_of_the_hollow() {
+        let mut desk = rocking_ball();
         let b = desk.objects[0].bottom();
-        assert!(b.x > HOME + 3.);
         assert!(desk.grab([b.x, b.y], 0.));
         desk.drag([700., 400.], 0.1);
         desk.step(1. / 60.);

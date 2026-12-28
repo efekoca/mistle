@@ -1,6 +1,10 @@
 use super::*;
-use effects_core::{CatCoat, Rect};
-use effects_core::{Window, objects::CatTarget, plow::Plow, visit::Visit};
+use effects_core::{
+    CatCoat, Window,
+    objects::CatTarget,
+    plow::Plow,
+    visit::{CatPlace, Visit},
+};
 use effects_render::cat::{CAT_MAX_VERTICES, Captures, Load, Loader, Vertex, captures_dir};
 use effects_render::{
     Snow,
@@ -39,10 +43,8 @@ fn completed(c: &Commands) -> bool {
     )
 }
 
-fn shared_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize, label: &str) -> Buffer {
-    device
-        .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
-        .expect(label)
+fn shared_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize) -> Option<Buffer> {
+    device.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
 }
 
 pub(super) struct Resident {
@@ -66,11 +68,23 @@ impl Scene {
     }
 
     pub(crate) fn remove_cat(&self) {
-        self.cat.take();
+        self.set_cozy_box(None, false, false);
+        if self.cat.take().is_some() {
+            crate::purr::OUTPUT.stop();
+        }
     }
 
-    pub(crate) fn cat_space(&self) -> Option<Rect> {
-        self.cat.borrow().as_ref().map(|r| r.cat.space())
+    pub(crate) fn cat_purr(&self) -> Option<effects_core::cat::purr::Sample> {
+        self.cat.borrow().as_ref().map(|r| r.cat.purr())
+    }
+
+    pub(crate) fn cat_in_box(&self) -> bool {
+        let resident = self.cat.borrow();
+        resident.as_ref().is_some_and(|r| r.cat.behind_box())
+    }
+
+    pub(crate) fn cat_place(&self) -> Option<CatPlace> {
+        self.cat.borrow().as_ref().map(|r| r.cat.place())
     }
 
     pub(crate) fn cat_hit_target(
@@ -103,19 +117,24 @@ impl Scene {
         step: impl FnOnce(&mut Cat),
     ) {
         let mut resident = self.cat.borrow_mut();
-        let r = resident.get_or_insert_with(|| {
+        if resident.is_none() {
+            let rows = size_of::<[[u32; COLS]; 2]>();
             let device = self.library.device();
+            let Some(bed) = self.cat_bed.ask(|| shared_buffer(&device, rows)) else {
+                return;
+            };
             let mut cat = create();
             cat.enable_window_perches();
-            Box::new(Resident {
+            *resident = Some(Box::new(Resident {
                 cat,
                 loader: Loader::default(),
                 textures: texture::Textures::default(),
-                bed: shared_buffer(&device, size_of::<[[u32; COLS]; 2]>(), "cat snow rows"),
+                bed,
                 writer: None,
                 snow_frame: 0,
-            })
-        });
+            }));
+        }
+        let Some(r) = resident.as_mut() else { return };
         if r.loader.update(&mut r.cat, coat, &CAPTURES) == Load::Installed {
             r.textures = texture::Textures::default();
         }
@@ -183,6 +202,11 @@ impl Scene {
         r.writer = Some((commands.clone(), frame));
     }
 
+    #[cfg(test)]
+    pub(crate) fn refuse_ball_in_paws(&mut self) {
+        self.cat_ball = Lazy::refused();
+    }
+
     /// The ball between her paws, which `draw_cat` draws there.
     pub(super) fn cat_grasp(&self) -> Option<usize> {
         let resident = self.cat.borrow();
@@ -191,27 +215,22 @@ impl Scene {
         drawing.ball_layer().map(|(i, _)| i)
     }
 
+    /// Tells which balls it has drawn between her paws, or `None` if she isn't there.
     pub(super) fn draw_cat(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         bed: &Buffer,
-    ) -> bool {
+    ) -> Option<u32> {
         #[cfg(test)]
         if let Some(quad) = self.cat_quad.borrow().as_ref() {
             self.draw_cat_quad(enc, bed, quad);
-            return false;
+            return None;
         }
         let mut resident = self.cat.borrow_mut();
-        let Some(r) = resident.as_deref_mut() else {
-            return false;
-        };
-        let Some(drawing) = r.cat.visible() else {
-            return false;
-        };
+        let r = resident.as_deref_mut()?;
+        let drawing = r.cat.visible()?;
         let vertices = drawing.vertices();
-        let Some((index, pixels)) = drawing.preview_frame() else {
-            return false;
-        };
+        let (index, pixels) = drawing.preview_frame()?;
         let uniforms = NonNull::from(&drawing.uniforms).cast();
         let size = size_of_val(&drawing.uniforms);
         unsafe {
@@ -219,17 +238,23 @@ impl Scene {
             enc.setVertexBytes_length_atIndex(uniforms, size, 18);
             enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
         }
-        let pipeline = self
-            .cat_pipeline
-            .get_or_init(|| render_pipeline(&self.library, "cat_vs", "cat_fs"));
-        let texture = r.textures.texture(&self.library, index, pixels);
+        let pipeline = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
+        let cat = self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs"));
+        let textures = &mut r.textures;
+        let Some((cat, texture)) =
+            cat.and_then(|cat| Some((cat, textures.texture(&self.library, index, pixels)?)))
+        else {
+            self.miss(|unseen| unseen.cat = true);
+            return None;
+        };
         // Metal copies the small quads into this command buffer. No
         // geometry owned by an earlier submission can be modified here.
         let ball = drawing.ball_layer().map(|(i, _)| i);
         assert!(matches!(vertices.len(), 8 | CAT_MAX_VERTICES));
+        let mut in_paws = 0;
         let mut quad = [Vertex::default(); CAT_MAX_VERTICES];
         quad[..vertices.len()].copy_from_slice(vertices);
-        enc.setRenderPipelineState(pipeline);
+        enc.setRenderPipelineState(cat);
         unsafe {
             enc.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of_val(&quad), 19);
             enc.setFragmentTexture_atIndex(Some(texture), 0);
@@ -239,21 +264,21 @@ impl Scene {
                 // The ball passes leave this one out, so that the rig's
                 // near-side paws can cover it.
                 assert_eq!(vertices.len(), CAT_MAX_VERTICES);
-                enc.setRenderPipelineState(
-                    self.cat_ball
-                        .get_or_init(|| render_pipeline(&self.library, "ball_vs", "cat_ball_fs")),
-                );
-                enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    1,
-                    i,
-                );
-                enc.setRenderPipelineState(pipeline);
+                if let Some(held) = self.cat_ball.get_or(|| pipeline("ball_vs", "cat_ball_fs")) {
+                    enc.setRenderPipelineState(held);
+                    enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                        MTLPrimitiveType::TriangleStrip,
+                        0,
+                        4,
+                        1,
+                        i,
+                    );
+                    enc.setRenderPipelineState(cat);
+                    in_paws = 1 << i;
+                }
                 enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 8, 4);
             }
         }
-        true
+        Some(in_paws)
     }
 }

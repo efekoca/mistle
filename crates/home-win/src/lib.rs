@@ -11,5 +11,6 @@ pub mod paths;
 pub mod pipe_client;
 pub mod protocol;
 pub mod video;
+pub mod wake;
 pub mod webview;
 pub mod window;

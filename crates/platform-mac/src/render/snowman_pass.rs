@@ -227,7 +227,11 @@ fn hats_follow_the_window_layer_even_after_an_interrupted_first_frame() {
         &[],
         || false
     )));
-    assert!(stage.scene.resume(&stage.queue, p, || true, Vec::new));
+    assert!(
+        stage
+            .scene
+            .resume(&stage.queue, || true, || (*p, Vec::new()))
+    );
     let visible = stage.draw(&mut desk, style, ObjectLayer::Behind, &[]);
     let head = desk.balls().last().unwrap();
     let crown = |frame: &[u8]| pixel(frame, 2, head.x, brim_y(head) - 0.95 * head.r);

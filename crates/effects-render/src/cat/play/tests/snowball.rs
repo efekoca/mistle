@@ -26,7 +26,7 @@ fn fixture_game(fps: usize, timing: CatTiming) -> Game {
     g
 }
 
-fn step_layer(
+pub(super) fn step_layer(
     g: &mut Game,
     layer: ObjectLayer,
     windows: &[Window],
@@ -482,10 +482,11 @@ fn put_down_on_a_ball_she_ends_up_beside_it() {
         for dx in [-20., -4., 0., 11.] {
             let mut g = fixture_game(30, CatTiming::default());
             let ball = Saved {
-                x: 288. + dx,
+                x: f64::from(g.cat.drawing.uniforms.anchor[0]) + dx,
                 radii: vec![radius],
             };
             g.desk = Desk::new(576., 324., &[ball]);
+            assert!(sunk(&g) > 1.5, "{radius} {dx} starts beside her");
             let mut near = None;
             for _ in 0..4 * 30 {
                 step_layer(&mut g, ObjectLayer::Front, &[], WORKING_SAMPLES[1]);

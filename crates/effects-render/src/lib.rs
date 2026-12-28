@@ -27,7 +27,7 @@ pub mod visitor;
 
 use bytemuck::{Pod, Zeroable};
 pub use effects_core::catches_snow;
-use effects_core::objects::{BALLS, Ball};
+use effects_core::objects::{BALLS, Ball, Places};
 use effects_core::plow::BLADE_RUNOUT;
 use effects_core::star_path::Stage;
 use effects_core::weather::Weather;
@@ -281,6 +281,7 @@ pub struct Params {
     pub count: u32,
     pub rects: u32,
     pub seed: u32,
+    /// Low bits clear entire piles. High bits clear only tracks when a pile changes screens.
     pub clear_mask: u32,
     /// The wind's swirl strength.
     pub wind: f32,
@@ -522,6 +523,8 @@ pub struct Snow {
     pointer: Option<(f64, [f64; 2])>,
     pointer_last: Option<(f64, [f64; 2])>,
     gather: gather::Gather,
+    /// What takes clicks in the frame at hand.
+    places: Places,
     clean: bool,
     /// Window slots that may hold snow, including held and adopted piles.
     piled: u32,
@@ -590,6 +593,7 @@ impl Snow {
             pointer: None,
             pointer_last: None,
             gather: Default::default(),
+            places: Places::default(),
             clean: false,
             piled: 0,
             snowman_style: SnowmanStyle::default(),
@@ -809,6 +813,19 @@ impl Snow {
         self.adopting.push((id, 0.));
     }
 
+    /// The pile adopted for window `id` is up to `height` above the ambient snow after all.
+    pub(crate) fn raise(&mut self, id: u32, height: f32) {
+        let Some(&(_, slot)) = self.adopted.iter().find(|(window, _)| *window == id) else {
+            return;
+        };
+        let bound = &mut self.params.heap[slot / 4][slot % 4];
+        if height > *bound {
+            *bound = height;
+            self.heap_gen += 1;
+            self.heap_slot_gen[slot] = self.heap_gen;
+        }
+    }
+
     /// Windows given a slot at the last step whose pile was adopted, with the slot.
     pub fn adopted(&self) -> &[(u32, usize)] {
         &self.adopted
@@ -830,6 +847,14 @@ impl Snow {
     /// pile, it sweeps the snow off.
     pub fn set_pointer(&mut self, seen: f64, at: [f64; 2]) {
         self.pointer = Some((seen, at));
+    }
+
+    /// Where the pointer is, unless that is another screen.
+    pub(crate) fn pointer_here(&self) -> Option<[f64; 2]> {
+        let screen = self.params.screen.map(f64::from);
+        self.pointer
+            .map(|(_, at)| at)
+            .filter(|&at| gather::on_screen(at, screen))
     }
 
     /// The pointer sweeps nothing until it is set again: it is carrying an object.
@@ -1176,6 +1201,9 @@ impl Snow {
         p.rects = order;
         p.surface[0].order = order;
         p.clear_mask = clear;
+        for &(_, slot) in &self.adopted {
+            p.clear_mask |= (p.track_mask & (1 << slot)) << SLOTS;
+        }
         let mut reset = clear;
         while reset != 0 {
             let i = reset.trailing_zeros() as usize;
@@ -1231,12 +1259,7 @@ impl Snow {
                 0
             };
         }
-        let pointer_sweep = self
-            .pointer_last
-            .zip(self.pointer)
-            .filter(|&((_, a), (_, b))| a != b)
-            .map(|((_, a), (_, b))| (a, b));
-        self.sweep(&last);
+        let pointer_sweep = self.sweep(&last);
         let p = &mut self.params;
         if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
             // A clump first ages in the next frame, and takes one more where its age rounds down.
@@ -1275,15 +1298,15 @@ impl Snow {
 
     /// Lets the pointer sweep the piles along its path since the last reading. Only surfaces that
     /// stayed put and throw nothing this frame are swept, each with clumps for its swept columns.
-    fn sweep(&mut self, last: &[Surface; SLOTS]) {
+    fn sweep(&mut self, last: &[Surface; SLOTS]) -> Option<([f64; 2], [f64; 2])> {
         let p = &mut self.params;
         p.sweep_mask = 0;
         if self.gather.waiting {
-            return;
+            return None;
         }
         let (Some((t0, a)), Some((t1, b))) = (self.pointer_last, self.pointer) else {
             self.pointer_last = self.pointer;
-            return;
+            return None;
         };
         let d = [b[0] - a[0], b[1] - a[1]];
         let moved = d[0].hypot(d[1]);
@@ -1293,9 +1316,13 @@ impl Snow {
         }
         // A slow pointer's path grows over several frames, so that it sweeps at any frame rate.
         if span <= 0.0 || span > PAUSE || moved < STIR {
-            return;
+            return None;
         }
         self.pointer_last = self.pointer;
+        let screen = p.screen.map(f64::from);
+        if ![a, b].iter().any(|&at| gather::on_screen(at, screen)) {
+            return None;
+        }
         let calm = if self.reduce_motion {
             REDUCED_TEAR
         } else {
@@ -1337,6 +1364,7 @@ impl Snow {
             mask |= 1 << s;
         }
         p.sweep_mask = mask;
+        Some((a, b))
     }
 
     /// Takes readings of windows made between frames, in this screen's coordinates, so that a
@@ -2285,6 +2313,27 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_of_the_density_on_its_way_shows_it_at_once() {
+        for (from, to) in [(1500, 6000), (6000, 1500)] {
+            let mut s = snow();
+            for preview in [true, false] {
+                s.follow(&sky(from, preview));
+                s.step(&[], &[]);
+            }
+            for _ in 0..30 {
+                s.follow(&sky(to, false));
+                s.step(&[], &[]);
+            }
+            assert_ne!(s.falling(), to);
+            for _ in 0..3 {
+                s.follow(&sky(to, true));
+                let p = *s.step(&[], &[]);
+                assert_eq!((s.falling(), p.supply[3]), (to, 1.0));
+            }
+        }
+    }
+
+    #[test]
     fn a_preview_shows_its_density_at_once_and_gives_way_at_once() {
         let mut snow = snow();
         snow.follow(&sky(6000, true));
@@ -2637,6 +2686,11 @@ mod tests {
         // The screen bottom.
         at(&mut snow, 300.0, 980.0, &still);
         assert_eq!(at(&mut snow, 340.0, 980.0, &still).sweep_mask, 1);
+        // On the display below, and on one to the right.
+        at(&mut snow, 300.0, 982.0, &still);
+        assert_eq!(at(&mut snow, 340.0, 982.0, &still).sweep_mask, 0);
+        at(&mut snow, 1512.0, 950.0, &still);
+        assert_eq!(at(&mut snow, 1512.0, 980.0, &still).sweep_mask, 0);
         // A window dragged along with the pointer keeps its pile.
         at(&mut snow, 300.0, 96.0, &still);
         assert_eq!(
@@ -2799,7 +2853,7 @@ mod tests {
         let dock = Some(Rect::new(126., 897., 1260., 85.));
         snow.set_dock(dock);
         plow.start(size, dock);
-        let mut frame = plow.step(0.8, size, dock, false, false).unwrap();
+        let mut frame = plow.step(0.9, size, dock, false, false).unwrap();
         for (sweep, slot, reset) in [(frame.sweep, DOCK, 1), (Some([120., 125.]), SLOTS, 0)] {
             frame.sweep = sweep;
             snow.set_plow_frame(Some(&frame));

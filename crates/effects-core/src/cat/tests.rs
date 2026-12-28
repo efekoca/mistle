@@ -107,19 +107,20 @@ fn transitions_match_every_from_list_and_reach_all_states() {
     let timing = CatTiming::default();
     #[rustfmt::skip]
     let edges: &[(State, &[State])] = &[
-        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove]),
+        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove, Shy, HopOut]),
         (SitFront, &[Sit, Petted]), (Loaf, &[Sit, LieDown, Petted]),
         (LieDown, &[Sleep]), (Sleep, &[WakeUp]), (WakeUp, &[Sit]),
-        (Yawn, &[SitToStand, Sit]), (SitToStand, &[Stand]),
-        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch]), (Stretch, &[Stand]),
+        (Yawn, &[SitToStand, Sit, HopOut]), (SitToStand, &[Stand]),
+        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch, Peer, Rub]), (Stretch, &[Stand]),
         (Start, &[Walk, Stand]), (Walk, &[Stop, Stand]), (Stop, &[Stand]), (StandToSit, &[Sit]),
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
-        (Alarm, &[Spin, Dash]), (Spin, &[Dash]), (Dash, &[Leap]), (Leap, &[Climb]),
-        (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]),
+        (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
+        (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]), (Shy, &[Stand]),
+        (Peer, &[Hop, Vault, Stand]), (Vault, &[Stand]), (Hop, &[Settle, Stand]), (Settle, &[Sit]), (HopOut, &[Stand]), (Rub, &[Stand]),
     ];
-    assert_eq!(GROUNDED.len(), 21);
+    assert_eq!(GROUNDED.len(), 26);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {
@@ -1286,6 +1287,29 @@ fn a_dock_cat_near_an_end_stays_on_a_shrinking_dock() {
 }
 
 #[test]
+fn a_cat_at_the_end_of_a_dock_that_has_shrunk_walks_back_in() {
+    for (x, facing) in [(750., Facing::Right), (350., Facing::Left)] {
+        for less in [0., 1., 28., 49.] {
+            let mut input = IDLE;
+            input.surface.dock = Some([300., 800.]);
+            let mut c = CatSchedule::new(1, x, stroll_timing());
+            c.facing = facing;
+            c.update(0, input, &[]);
+            input.surface.dock = Some([300. + less, 800. - less]);
+            // Hesper can meet her there as well.
+            c.update(50, input, &[]);
+            assert_eq!(c.seat(), Some(x), "{less}");
+            let mut now = 50;
+            while (c.x - x).abs() < 48. {
+                now += 50;
+                assert!(now < 600_000, "{facing:?} {less}");
+                assert!(c.update(now, input, &[]).on_dock);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_grows_beside_the_cat_pushes_her_along() {
     for (left, right) in [(560., 900.), (100., 440.)] {
         let mut input = IDLE;
@@ -1313,6 +1337,36 @@ fn a_dock_that_grows_beside_the_cat_pushes_her_along() {
     c.update(0, input, &[]);
     input.surface.dock = Some([40., 960.]);
     assert!(c.update(16, input, &[]).on_dock);
+}
+
+#[test]
+fn a_dock_that_comes_up_in_her_way_stops_her() {
+    for end in [530., 545., 560., 600.] {
+        let mut c = stroll(500., IDLE);
+        let at = walk_at() + 200;
+        let f = c.update(at, IDLE, &[]);
+        assert_eq!(f.state, Walk);
+        let far = f.x.max(end - NOSE);
+        let mut input = IDLE;
+        input.surface.dock = Some([end, 1000.]);
+        for i in 1..200 {
+            let f = c.update(at + i * 33, input, &[]);
+            assert!(!f.on_dock && f.x < far + 1.5, "{end} {f:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cat_that_loses_the_end_of_the_dock_comes_down_clear_of_it() {
+    for (dock, x) in [([510., 900.], 484.), ([100., 490.], 516.)] {
+        let mut input = IDLE;
+        input.surface.dock = Some([300., 700.]);
+        let mut c = cat();
+        assert!(c.update(0, input, &[]).on_dock);
+        input.surface.dock = Some(dock);
+        let f = c.update(16, input, &[]);
+        assert_eq!((f.state, f.on_dock, f.x), (Land, false, x));
+    }
 }
 
 #[test]
@@ -1511,6 +1565,8 @@ mod attention;
 mod behavior;
 mod escape;
 mod motion;
+mod retreat;
+mod rub;
 
 #[test]
 fn desktop_stroll_reserves_takeoff_and_braking_room_and_keeps_position() {
@@ -1651,4 +1707,113 @@ fn changing_motion_preserves_the_fraction_before_and_after_paw_contact() {
             assert!(restored.events.is_empty());
         }
     }
+}
+
+/// A visit from Hesper, who walks up from the left and strokes the cat once it is ready.
+/// Returns what the cat does until then, and how far away Hesper is when it sits there.
+fn receive(cat: &mut CatSchedule, from: Ms, input: Input, snowy: bool) -> (Vec<State>, f64) {
+    let mut states = vec![cat.state];
+    let mut events = vec![Event::HesperStart];
+    if snowy {
+        events.push(Event::SnowAccumulated);
+    }
+    let speed = if input.reduced { 26.7 } else { 35.2 };
+    for i in 0.. {
+        let away = 340. - speed * i as f64 / 30.;
+        assert!(away > -100., "{states:?}");
+        let x = cat.x - away.max(crate::visit::GAP);
+        events.push(Event::HesperNear { x, strokes: false });
+        let state = cat.update(from + i * 1000 / 30, input, &events).state;
+        events.clear();
+        if states.last() != Some(&state) {
+            states.push(state);
+        }
+        if cat.receives() && !(cat.snow && away > crate::visit::GAP + PASSING) {
+            return (states, away);
+        }
+    }
+    unreachable!()
+}
+
+fn asleep(input: Input) -> (CatSchedule, Ms) {
+    let mut cat = CatSchedule::new(17, 500., CatTiming::desktop());
+    let mut at = 0;
+    while cat.update(at, input, &[]).state != Sleep {
+        at += 100;
+    }
+    (cat, at + 100)
+}
+
+#[test]
+fn a_guest_finds_the_cat_awake_turned_and_without_its_snow() {
+    for input in [IDLE, WORK, REDUCED] {
+        for snowy in [false, true] {
+            let (mut cat, now) = asleep(input);
+            assert_eq!(cat.seat(), Some(cat.x));
+            let (states, away) = receive(&mut cat, now, input, snowy);
+            let shaken = snowy && !input.reduced;
+            let expected = if shaken {
+                vec![Sleep, WakeUp, Turn, Shake, Sit]
+            } else {
+                vec![Sleep, WakeUp, Turn, Sit]
+            };
+            assert_eq!(states, expected, "{input:?}");
+            assert!(!cat.snow);
+            assert!(away > crate::visit::GAP, "{input:?} {snowy} {away}");
+        }
+    }
+}
+
+#[test]
+fn only_a_guest_wakes_the_cat() {
+    let (mut cat, now) = asleep(WORK);
+    for i in 0..300 {
+        let events: &[Event] = if i == 0 { &[Event::HesperStart] } else { &[] };
+        assert_eq!(cat.update(now + i * 33, WORK, events).state, Sleep);
+    }
+    // Once stroked, the cat goes back to its own ways.
+    let (mut cat, now) = asleep(WORK);
+    let (_, _) = receive(&mut cat, now, WORK, false);
+    let x = cat.x - crate::visit::GAP;
+    let stroke = Event::HesperNear { x, strokes: true };
+    let mut at = cat.now;
+    for _ in 0..60 {
+        at += 33;
+        assert_eq!(cat.update(at, WORK, &[stroke]).state, Petted);
+    }
+    let mut event = Event::HesperEnd;
+    while cat.update(at, WORK, &[event]).state != Loaf {
+        at += 33;
+        event = Event::LanternRaised;
+        assert!(at < now + 120_000);
+    }
+}
+
+#[test]
+fn the_users_hand_does_not_stand_in_for_the_guest() {
+    let (mut cat, now) = asleep(WORK);
+    let x = cat.x - 330.;
+    let near = Event::HesperNear { x, strokes: false };
+    cat.update(now, WORK, &[Event::HesperStart, near, Event::Petted]);
+    let mut at = now;
+    while cat.state == Sleep {
+        at += 33;
+        cat.update(at, WORK, &[near]);
+        assert!(at < now + 5000);
+    }
+    assert_eq!(cat.state, WakeUp);
+}
+
+#[test]
+fn a_cat_in_the_hand_or_on_the_run_has_no_seat() {
+    let mut cat = CatSchedule::new(17, 500., CatTiming::desktop());
+    cat.update(0, IDLE, &[]);
+    assert_eq!(cat.seat(), Some(500.));
+    assert!(!cat.receives());
+    cat.update(10, IDLE, &[Event::PickedUp]);
+    assert_eq!((cat.state, cat.seat()), (Carried, None));
+    cat.update(400, IDLE, &[Event::Dropped { x: 300. }]);
+    assert_eq!((cat.state, cat.seat()), (Land, Some(300.)));
+    cat.update(2000, IDLE, &[Event::PlowPassing(true), Event::PlowNear]);
+    assert_eq!((cat.state, cat.seat()), (Startled, None));
 }

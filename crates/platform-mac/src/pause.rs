@@ -104,6 +104,7 @@ pub(crate) struct Gates {
     pub paused: Arc<AtomicBool>,
     pub pausing: Arc<AtomicBool>,
     pub enabled: Arc<AtomicBool>,
+    pub ready: Arc<AtomicBool>,
 }
 
 pub(crate) struct Screen {
@@ -119,6 +120,8 @@ pub(crate) struct Screen {
     pausing: Arc<AtomicBool>,
     /// False only when the user turned snow off on this display.
     enabled: Arc<AtomicBool>,
+    /// False while the system refuses the overlay its pictures.
+    ready: Arc<AtomicBool>,
     /// Keep the panel ordered during a swipe so a cancelled gesture can reveal it again.
     concealed: Cell<bool>,
     /// Bumped by every fade, so that a superseded fade's end does nothing.
@@ -164,6 +167,7 @@ impl Screen {
             paused: gates.paused,
             pausing: gates.pausing,
             enabled: gates.enabled,
+            ready: gates.ready,
             concealed: Cell::new(false),
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
@@ -588,9 +592,11 @@ pub(crate) fn event_available() -> bool {
 pub(crate) fn event_available_on(key: Option<&str>) -> bool {
     let mut available = false;
     with(|screens| {
-        available = screens
-            .iter()
-            .any(|s| key.is_none_or(|key| key == s.key) && can_start_event(&s.paused, &s.pausing));
+        available = screens.iter().any(|s| {
+            key.is_none_or(|key| key == s.key)
+                && s.ready.load(Relaxed)
+                && can_start_event(&s.paused, &s.pausing)
+        });
     });
     available
 }

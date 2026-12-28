@@ -170,7 +170,7 @@ impl World {
         self.taken += if by_pointer || self.desk.count() != count {
             cut
         } else {
-            // A ball at full size, or one just let go, leaves what it rolled over behind.
+            // A ball at full size leaves what it rolled over behind.
             cut.min((self.packed() - packed).max(0.0))
         };
         self.tally.gathered += usize::from(self.desk.count() > count);

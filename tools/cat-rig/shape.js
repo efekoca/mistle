@@ -121,22 +121,37 @@ export function paint(name, w, h, fn, unlit = false) {
   return m;
 }
 
-// Rest sections are perpendicular to +Z. Continuous cubic weights across
-// each joint keep the UVs and the fur attached while the bones rotate.
-export function skin(root, rig, name, material, sections, g) {
+// Continuous cubic weights across each joint keep the UVs and the
+// fur attached while the bones rotate.
+function between(sections, z) {
+  let j = 0;
+  while (j < sections.length - 2 && z > sections[j + 1].z) j++;
+  const a = sections[j],
+    b = sections[j + 1];
+  const t = T.MathUtils.clamp((z - a.z) / (b.z - a.z), 0, 1);
+  const f = mix(t, t * t * (3 - 2 * t), 0.23);
+  return [[a.id, 1 - f], [b.id, f]];
+}
+// A thick body bends without a corner over any joint when it follows
+// all of them, the near ones most.
+export function among(sections, z) {
+  const near = sections.map((s) => Math.exp(-0.5 * ((z - s.z) / 0.25) ** 2));
+  const sum = near.reduce((a, b) => a + b);
+  return sections.map((s, i) => [s.id, near[i] / sum]);
+}
+
+// Rest sections are perpendicular to +Z.
+export function skin(root, rig, name, material, sections, g, follow = between) {
   const ids = [],
     weights = [];
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i);
-    let j = 0;
-    while (j < sections.length - 2 && z > sections[j + 1].z) j++;
-    const a = sections[j],
-      b = sections[j + 1];
-    const t = T.MathUtils.clamp((z - a.z) / (b.z - a.z), 0, 1);
-    const f = mix(t, t * t * (3 - 2 * t), 0.23);
-    ids.push(a.id, b.id, 0, 0);
-    weights.push(1 - f, f, 0, 0);
+    const joints = follow(sections, pos.getZ(i));
+    for (let k = 0; k < 4; k++) {
+      const [id, weight] = joints[k] ?? [0, 0];
+      ids.push(id);
+      weights.push(weight);
+    }
   }
   g.setAttribute('skinIndex', new T.Uint16BufferAttribute(ids, 4));
   g.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4));

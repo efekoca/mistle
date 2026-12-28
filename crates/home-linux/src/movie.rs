@@ -1,12 +1,12 @@
 //! An MP4 file around H.264 pictures that come already encoded. Its index goes ahead of them, so
 //! that a player on the web can start before it has the whole file.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use home_win::video::{Mp4ExportParams, temp_mp4_path};
+use home_win::video::{Destination, Mp4ExportParams, UnfinishedClip};
 use serde::Deserialize;
 
 /// How long a picture shows, in parts of a second of which there are `TICKS` times the frame rate.
@@ -29,8 +29,8 @@ pub struct Colours {
 /// Leaves nothing behind unless it is finished.
 pub struct Movie {
     params: Mp4ExportParams,
-    target: PathBuf,
-    part: PathBuf,
+    target: Destination,
+    part: UnfinishedClip,
     file: BufWriter<File>,
     /// What a decoder needs to know first, as H.264 packs it.
     format: Vec<u8>,
@@ -41,12 +41,12 @@ pub struct Movie {
 }
 
 impl Movie {
-    pub fn create(target: &Path, job: u64, params: Mp4ExportParams) -> io::Result<Self> {
-        let part = temp_mp4_path(target, job);
+    pub fn create(target: Destination, job: u64, params: Mp4ExportParams) -> io::Result<Self> {
+        let part = UnfinishedClip::beside(&target.path, job)?;
         let mut movie = Self {
             params,
-            target: target.into(),
-            file: BufWriter::new(File::create(&part)?),
+            target,
+            file: BufWriter::new(File::create(&part.file)?),
             part,
             format: Vec::new(),
             colours: Colours::default(),
@@ -80,7 +80,8 @@ impl Movie {
         Ok(())
     }
 
-    /// Puts the file in its place and says where.
+    /// Puts the file in its place and says where. Fails with `AlreadyExists` where that would
+    /// replace a file nobody was asked about.
     pub fn finish(mut self) -> io::Result<PathBuf> {
         if self.sizes.len() != self.params.total_frames as usize || self.format.is_empty() {
             return Err(io::Error::other("the encoder left pictures out"));
@@ -96,8 +97,8 @@ impl Movie {
         self.file.write_all(&pictures.to_be_bytes())?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
-        fs::rename(&self.part, &self.target)?;
-        Ok(std::mem::take(&mut self.target))
+        self.target.receive(&self.part.file)?;
+        Ok(self.target.path)
     }
 
     fn index(&self) -> Vec<u8> {
@@ -196,13 +197,6 @@ impl Movie {
     }
 }
 
-impl Drop for Movie {
-    fn drop(&mut self) {
-        // It is gone once the clip is in its place.
-        let _ = fs::remove_file(&self.part);
-    }
-}
-
 impl Colours {
     /// Nothing when the encoder didn't say.
     fn atom(&self) -> Vec<u8> {
@@ -257,6 +251,8 @@ fn full(name: &[u8; 4], flags: u32, parts: &[&[u8]]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::Path;
 
     fn params(total_frames: u32) -> Mp4ExportParams {
         Mp4ExportParams::validate(64, 48, 30, total_frames).unwrap()
@@ -303,7 +299,7 @@ mod tests {
     fn the_index_comes_first_and_finds_every_picture() {
         let dir = folder("index");
         let target = dir.join("Clip.mp4");
-        let mut movie = Movie::create(&target, 1, params(3)).unwrap();
+        let mut movie = Movie::create(Destination::chosen(target.clone()), 1, params(3)).unwrap();
         let colours = r#"{"primaries":"bt709","transfer":"iec61966-2-1","matrix":"smpte170m","fullRange":false}"#;
         movie.describe(vec![1, 100, 0, 51], serde_json::from_str(colours).unwrap());
         for (picture, key) in [(&b"first"[..], true), (b"2nd", false), (b"third.", true)] {
@@ -332,7 +328,7 @@ mod tests {
         let dir = folder("part");
         let target = dir.join("Clip.mp4");
         fs::write(&target, "an older one").unwrap();
-        let mut movie = Movie::create(&target, 1, params(2)).unwrap();
+        let mut movie = Movie::create(Destination::chosen(target.clone()), 1, params(2)).unwrap();
         movie.describe(vec![1], Colours::default());
         movie.push(b"first", true).unwrap();
         assert_eq!(names(&dir).len(), 2);
@@ -343,10 +339,35 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_came_after_the_question_is_left_alone() {
+        let dir = folder("meanwhile");
+        let target = dir.join("Clip.mp4");
+        let finish = |movie: &mut Option<Movie>| {
+            let mut movie = movie.take().unwrap();
+            movie.describe(vec![1], Colours::default());
+            movie.push(b"only", true).unwrap();
+            movie.finish()
+        };
+        let begin = || Movie::create(Destination::chosen(target.clone()), 1, params(1)).ok();
+        let mut movie = begin();
+        fs::write(&target, "from elsewhere").unwrap();
+        let kind = finish(&mut movie).unwrap_err().kind();
+        assert_eq!(kind, io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"from elsewhere");
+        assert_eq!(names(&dir), ["Clip.mp4"]);
+        // This one was there when the user said yes.
+        assert_eq!(finish(&mut begin()).unwrap(), target);
+        assert_ne!(fs::read(&target).unwrap(), b"from elsewhere");
+        assert_eq!(names(&dir), ["Clip.mp4"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_longest_clip_has_room_for_its_index() {
         let dir = folder("long");
         let most = home_win::video::MAX_TOTAL_FRAMES;
-        let mut movie = Movie::create(&dir.join("Clip.mp4"), 1, params(most)).unwrap();
+        let mut movie =
+            Movie::create(Destination::chosen(dir.join("Clip.mp4")), 1, params(most)).unwrap();
         movie.describe(vec![0; 256], Colours::default());
         for _ in 0..most {
             movie.push(&[0], true).unwrap();

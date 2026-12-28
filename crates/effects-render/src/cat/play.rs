@@ -2,15 +2,16 @@ use super::*;
 use crate::gather::object_windows;
 use effects_core::{
     ObjectLayer, Window,
-    cat::{Ball, Cue},
+    cat::{Ball, Cue, NOSE},
     objects::{
-        Body, Desk,
-        play::{CatBody, View},
+        Body, Desk, ShatterEvent, ShatterSurface,
+        play::{CatBody, HEAVY, View},
     },
 };
 
 /// Points between a ball's foot and the cat's within which they stand on the same surface.
 const LEVEL: f64 = 4.;
+const FREE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
 /// When the paws let go of the hugged ball.
 const HUG_RELEASE_MS: f64 = 6_440.;
 /// The head, chest and hips as a ball on the ground touches them.
@@ -30,7 +31,7 @@ pub(super) struct Contact {
     pub(super) socket: Option<[f32; 2]>,
     pub(super) insert: Option<usize>,
     ball: Option<usize>,
-    lift: f32,
+    pub(super) lift: f32,
 }
 
 impl Contact {
@@ -59,17 +60,28 @@ impl Drawing {
         self.contact.lift = bed.cat_lift(&self.uniforms, snow);
     }
 
-    /// Real 3D head center in screen points, including the fresh snow bed lift.
-    pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
-        self.preview_frame()?;
+    /// How far the snow under her lifts her, as long as its reading is fresh.
+    pub(super) fn fresh_lift(&self, bed: &Bed, snow: &Snow) -> f32 {
         let u = &self.uniforms;
-        let lift = if u.slot < SLOTS as u32 && bed.fresh(snow, u.slot as usize) {
+        if u.slot < SLOTS as u32 && bed.fresh(snow, u.slot as usize) {
             bed.cat_lift(u, snow)
         } else {
             0.
-        };
+        }
+    }
+
+    /// Real 3D head center in screen points, as on bare ground.
+    pub(super) fn bare_head(&self) -> Option<[f64; 2]> {
+        self.preview_frame()?;
+        let anchor = self.uniforms.anchor;
         let [x, y] = self.contact.spine[0];
-        Some([u.anchor[0] + x, u.anchor[1] + y - lift].map(f64::from))
+        Some([anchor[0] + x, anchor[1] + y].map(f64::from))
+    }
+
+    /// The same including the fresh snow bed lift.
+    pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
+        let [x, y] = self.bare_head()?;
+        Some([x, y - f64::from(self.fresh_lift(bed, snow))])
     }
 }
 
@@ -88,18 +100,24 @@ impl Cat {
         desk.release_grasp();
     }
 
-    /// Loose balls roll out of her way while she is on the ground. A run passes in front of them.
+    /// Loose balls roll out of her way while she is on the ground. A run passes in front of them,
+    /// and so does the way to the box and out of it: pushed ahead of her, they would stop her all
+    /// the time.
     fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
-        let grounded = !self.hidden
-            && self.perch.is_none()
+        let grounded = self.perch.is_none()
+            && !self.schedule.in_box()
             && !matches!(
                 self.state,
                 State::Carried | State::Dangle | State::Dash | State::Leap | State::Climb
             );
         if !grounded {
-            return self.schedule.set_limits([f64::NEG_INFINITY, f64::INFINITY]);
+            self.leaves_box = self.schedule.in_box();
+            return self.schedule.set_limits(FREE);
         }
         self.drawing.ground(&self.bed, snow);
+        if self.schedule.heads_for_box() {
+            return self.schedule.set_limits(FREE);
+        }
         let drawing = &self.drawing;
         let [head, hips] = drawing.contact.spine;
         let centers = [head, drawing.contact.chest, hips].map(|at| drawing.world(at));
@@ -112,6 +130,10 @@ impl Cat {
                 .map(|b| b.id),
             hit_speed: self.schedule.timing().impact_speed,
         };
+        self.leaves_box &= desk.behind(&body);
+        if self.leaves_box {
+            return self.schedule.set_limits(FREE);
+        }
         if let Some(radius) = desk.make_way(&body) {
             self.schedule.meet(radius);
         }
@@ -122,17 +144,78 @@ impl Cat {
         self.schedule.set_limits(limits);
     }
 
+    // Only a retreat needs a clear path past loose toys, the trunk and foreground windows.
+    fn retreat_limits(&mut self, desk: &Desk, view: View<'_>) {
+        let [x, ground] = self.drawing.uniforms.anchor.map(f64::from);
+        let mut limits = FREE;
+        let mut avoid = |left: f64, right: f64| {
+            if left <= x {
+                limits[0] = limits[0].max(right);
+            }
+            if right >= x {
+                limits[1] = limits[1].min(left);
+            }
+        };
+        for ball in desk.balls() {
+            let [rx, ry] = ball.axes();
+            if ball.center_y() + ry > ground - 52. && ball.center_y() - ry < ground {
+                avoid(ball.x - rx, ball.x + rx);
+            }
+        }
+        for r in view
+            .windows
+            .iter()
+            .map(|w| w.frame)
+            .chain(view.fade)
+            .chain(desk.trunk())
+        {
+            if r.y < ground && r.y + r.height > ground - 52. {
+                // Leave the tail visible too.
+                let tail = REACH - NOSE;
+                avoid(r.x - tail, r.x + r.width + tail);
+            }
+        }
+        self.schedule.set_limits(limits);
+    }
+
+    fn sees_burst(&self, x: f64, surface: ShatterSurface) -> bool {
+        let dock = match surface {
+            ShatterSurface::Floor => false,
+            ShatterSurface::Dock => true,
+            ShatterSurface::Window(_) => return false,
+        };
+        !self.covered && self.perch.is_none() && self.schedule.can_startle(x, dock)
+    }
+
+    fn shatter(&self, event: &ShatterEvent, view: View<'_>) -> Option<Event> {
+        let x = event.impact_x;
+        if event.plowed
+            || event.balls.len() == 1 && event.balls[0].r < HEAVY
+            || !self.sees_burst(x, event.surface)
+            || !view.visible([x, event.surface_y - 1.])
+        {
+            return None;
+        }
+        let (_, radius) = crate::shatter::heap_size(event);
+        Some(Event::Shattered {
+            x,
+            dock: event.surface == ShatterSurface::Dock,
+            radius,
+            ago: (event.remaining_dt * 1000.).round() as u64,
+        })
+    }
+
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
         let mut contacts = self.take_paw_prints();
-        if !self.hidden && (tracked != 0 || !contacts.is_empty()) {
+        if tracked != 0 || !contacts.is_empty() {
             contacts.contact = self.drawing.crest_contact();
         }
         contacts
     }
 
     fn observe(&mut self, desk: &Desk, view: View<'_>, idle: Option<IdleSample>) -> Option<Event> {
-        if self.perch.is_some() {
-            // Balls never rest on a window, so there is nothing up there to play with.
+        if self.perch.is_some() || self.schedule.in_box() {
+            // Balls never rest on a window or in the box, so there is nothing to play with.
             return self.schedule.target().map(|b| Event::BallGone(b.id));
         }
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
@@ -172,6 +255,11 @@ impl Cat {
                     && (b.user_thrown || !working)
                     && !other_level(b, *by)
                     && (b.x - x).hypot(by - y + b.radius) <= timing.notice_radius
+                    && !(b.radius >= HEAVY
+                        && self.state == State::Sit
+                        && desk
+                            .breaking_landing(b.id, view)
+                            .is_some_and(|(x, surface)| self.sees_burst(x, surface)))
             })
             .min_by(|(a, _), (b, _)| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
             .map(|(b, _)| Event::BallNear(b))
@@ -195,7 +283,14 @@ impl Play<'_> {
         } = *self;
         let p = snow.params();
         cat.tree = desk.tree_flank();
-        // Front objects, unlike the cat, are never behind a window or its drag fade.
+        cat.see_box(desk, true);
+        cat.schedule.look_for_box(
+            desk,
+            p.screen.map(f64::from),
+            ledge(snow),
+            cat.perch.is_none() && !visit.running() && !plow.running() && !snow.reduce_motion,
+        );
+        // In front of the windows neither the objects nor the cat are ever behind one.
         let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {
             desk.take_cat_command();
@@ -215,9 +310,35 @@ impl Play<'_> {
             dock: snow.dock(),
             fade: fade.filter(|_| layer != ObjectLayer::Front),
         };
+        let man = if let Some(x) = cat.schedule.snowman_from()
+            && cat.perch.is_none()
+            && !cat.covered
+            && !visit.running()
+            && !plow.running()
+            && cat.dock_y.is_none_or(|y| {
+                cat.dock_span == dock_surface(snow) && view.dock.is_some_and(|d| d.y == y)
+            })
+            && cat.drawing.contact.lift <= 7.5
+        {
+            let ground = cat.dock_y.unwrap_or(f64::from(p.screen[1]));
+            desk.snowman([x, ground], play_view)
+        } else {
+            None
+        };
+        cat.schedule.set_snowman(man);
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
         let input = cat.pointer_input(desk, snow, view, now);
+        let lifted = if desk.holding_ball() && cat.perch.is_none() && !cat.covered {
+            desk.held_snowman()
+                .filter(|b| play_view.visible([b.x, b.center_y()]))
+                .map(|b| Event::Lifted {
+                    x: b.x,
+                    height: f64::from(cat.drawing.uniforms.anchor[1]) - b.center_y(),
+                })
+        } else {
+            None
+        };
         let playing = input.is_none()
             && !cat.petting
             && (desk.has_flights()
@@ -226,6 +347,7 @@ impl Play<'_> {
         if !playing {
             // A complete drag may fit between two frames. Preserve its final position.
             let drop;
+            let input = input.or(lifted);
             let signals = match input {
                 Some(e @ Event::Dropped { .. }) => {
                     drop = [Event::PickedUp, e];
@@ -234,24 +356,29 @@ impl Play<'_> {
                 _ => input.as_slice(),
             };
             // A catch belongs to the last displayed pose, even if the next tick crosses contact.
-            let caught =
-                cat.schedule.catching_fall() && matches!(signals.first(), Some(Event::PickedUp));
+            let caught = (cat.schedule.catching_fall() || cat.schedule.vault_airborne())
+                && matches!(signals.first(), Some(Event::PickedUp));
             let at = if caught { cursor } else { end };
             if caught {
                 cat.landing = None;
+            }
+            if cat.schedule.retreating() {
+                cat.retreat_limits(desk, play_view);
             }
             cat.step_at(snow, idle, (visit, plow), at.floor() as u64, signals, view);
             cat.elapsed_ms = at;
             cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
             let paws = cat.snow_contacts(p.track_mask);
             let changed = desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            cat.ride_along(desk);
             cat.make_way(snow, desk);
             return (changed, paws);
         }
+        let mut burst = None;
         let mut hit = None;
         let mut caught = None;
         loop {
-            let mut signals = [Event::HesperEnd; 4];
+            let mut signals = [Event::HesperEnd; 6];
             let mut n = 0;
             let body = CatBody {
                 spine: cat.drawing.contact.spine.map(|s| cat.drawing.world(s)),
@@ -259,6 +386,7 @@ impl Play<'_> {
                     .drawing
                     .preview_frame()
                     .map(|_| cat.schedule.timing().impact_speed),
+                boxed: cat.schedule.in_box(),
                 view: play_view,
                 hit: None,
                 splat: None,
@@ -269,7 +397,12 @@ impl Play<'_> {
                 signals[n] = Event::BallGone(id);
                 n += 1;
             }
+            if burst.is_some() || cat.schedule.retreating() {
+                cat.retreat_limits(desk, play_view);
+            }
             for e in [
+                burst.take(),
+                lifted,
                 hit.take(),
                 caught.take(),
                 cat.observe(desk, play_view, idle),
@@ -368,22 +501,28 @@ impl Play<'_> {
             let mut body = CatBody {
                 spine: drawing.contact.spine.map(|s| drawing.world(s)),
                 rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),
+                boxed: cat.schedule.in_box(),
                 view: play_view,
                 hit: None,
                 splat: None,
             };
+            let before = desk.shatters().len();
             desk.step_with_cat(
                 (until - cursor) / 1000.,
                 snow.dock(),
                 obstacles,
-                (captured && !cat.hidden).then_some(&mut body),
+                captured.then_some(&mut body),
             );
+            burst = desk.shatters()[before..]
+                .iter()
+                .find_map(|e| cat.shatter(e, play_view));
             hit = body.hit;
             cursor = until;
         }
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
         let paws = cat.snow_contacts(p.track_mask);
+        cat.ride_along(desk);
         cat.make_way(snow, desk);
         (desk.take_saved(), paws)
     }

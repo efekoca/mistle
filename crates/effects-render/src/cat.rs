@@ -7,11 +7,11 @@ use effects_core::{
     Rect,
     cat::{
         CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, REACH, Stage, State,
-        Surface,
+        Surface, purr::Sample,
     },
     objects::{play::View, shelf, support_moved},
     plow::Plow,
-    visit::Visit,
+    visit::{CatPlace, Host, Visit},
 };
 
 mod assets;
@@ -21,6 +21,7 @@ mod bed;
 mod carry;
 mod dusting;
 mod frames;
+mod nest;
 mod perch;
 mod refuge;
 mod rest;
@@ -323,7 +324,14 @@ pub struct Drawing {
     grip: Option<refuge::Grip>,
     /// Off the end of a Dock with this `[x0, width]`.
     dive: Option<(effects_core::cat::Fall, [f32; 2])>,
-    parts: [Option<effects_core::objects::CatPart>; 3],
+    parts: [Option<Part>; 3],
+}
+
+/// The head, the chest or the hips as drawn, inside the fur.
+#[derive(Clone, Copy)]
+struct Part {
+    center: [f64; 2],
+    axes: [f64; 2],
 }
 
 impl Drawing {
@@ -391,6 +399,9 @@ impl Drawing {
             u.land_t = fall.down as f32;
             [u.from_dock_x0, u.from_dock_width] = dock;
         }
+        if let Some(boxed) = frame.boxed {
+            u.boxed(boxed.within, landing.is_some());
+        }
         self.sample_frame(frame, swing, landing);
     }
 }
@@ -398,9 +409,17 @@ impl Drawing {
 #[derive(Default)]
 struct Passing {
     visit: bool,
+    guest: bool,
     raised: bool,
     plow: bool,
 }
+
+/// The cat turns to a guest who is this close, and looks after one until then.
+const GUEST: f64 = 340.;
+/// Seconds until nothing of a purr comes past a window.
+const MUFFLED: f32 = 0.15;
+/// From the middle of the cat's head to the top of it, between the ears.
+const CROWN: f64 = 8.8;
 
 /// Lead distance in points ahead of the cat at which an approaching snowplow triggers a reaction.
 const PLOW_NOTICE_LEAD: f64 = 95.0;
@@ -411,12 +430,14 @@ impl Passing {
     fn events(
         &mut self,
         lane: Option<bool>,
+        boxed: bool,
         cat_x: f64,
         visit: &Visit,
         plow: &Plow,
         out: &mut [Event],
     ) -> usize {
-        let visiting = lane.is_some() && visit.on_dock() == lane;
+        // A visitor leaves the cat in the box alone.
+        let visiting = !boxed && lane.is_some_and(|dock| visit.passes(cat_x, dock));
         let raised = visiting && visit.lantern_raised();
         let plowing = lane.is_some() && plow.on_dock() == lane;
         let mut n = 0;
@@ -426,6 +447,14 @@ impl Passing {
             } else {
                 Event::HesperEnd
             };
+            n += 1;
+        }
+        let guest = visit
+            .guest()
+            .filter(|x| visiting && (x - cat_x).abs() < GUEST);
+        if let Some(x) = guest {
+            let strokes = visit.strokes();
+            out[n] = Event::HesperNear { x, strokes };
             n += 1;
         }
         if raised && !self.raised {
@@ -444,6 +473,7 @@ impl Passing {
             }
         }
         self.visit = visiting;
+        self.guest = guest.is_some();
         self.raised = raised;
         self.plow = plowing;
         n
@@ -466,13 +496,14 @@ struct Landing {
 }
 
 impl Landing {
-    fn at(&self, target: [f32; 2]) -> [f32; 2] {
+    fn at(&self, target: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
         let across = if self.leaping {
             self.progress.sqrt()
         } else {
             self.progress
         };
-        let [x, y] = self.from;
+        // The last frame may have been on a larger display before a DPI change.
+        let [x, y] = [0, 1].map(|i| self.from[i].min(screen[i]));
         [
             x + (target[0] - x) * across,
             y + (target[1] - y) * self.progress,
@@ -490,7 +521,9 @@ pub struct Cat {
     /// The tree's near side, as a way out of the plow's path.
     tree: Option<effects_core::objects::Flank>,
     flight: Option<refuge::Flight>,
+    /// How high the Dock under her is, and the highest it has been since it took her.
     dock_y: Option<f64>,
+    dock_top: f64,
     /// Last Dock `[x0, width]` while perched on it, so a landing after Dock
     /// disappearance can still blend from the held Dock snow pile.
     dock_span: [f32; 2],
@@ -498,7 +531,17 @@ pub struct Cat {
     state: State,
     stage: Stage,
     dusting: dusting::Dusting,
-    hidden: bool,
+    /// A window is in front of her.
+    covered: bool,
+    /// How much of her purr comes past it.
+    heard: f32,
+    heard_at: u64,
+    nest: Option<nest::Nest>,
+    over_box: bool,
+    /// She has come out of the box and still stands before the balls beside it.
+    leaves_box: bool,
+    behind_box: bool,
+    within_box: f64,
     pub drawing: Drawing,
     bed: Bed,
     needs_bed: bool,
@@ -535,11 +578,19 @@ impl Cat {
             tree: None,
             flight: None,
             dock_y: d.map(|d| d.y),
+            dock_top: f64::INFINITY,
             dock_span: dock_surface(snow),
             landing: None,
             state: State::Sit,
             stage: Stage::Hold,
-            hidden: false,
+            covered: false,
+            heard: 0.,
+            heard_at: 0,
+            nest: None,
+            over_box: false,
+            leaves_box: false,
+            behind_box: false,
+            within_box: 0.,
             bed: Bed::default(),
             needs_bed: false,
             pendulum: carry::Pendulum::default(),
@@ -599,12 +650,49 @@ impl Cat {
         self.schedule.set_local_hour(hour);
     }
 
+    pub fn set_purr(&mut self, on: bool) {
+        self.schedule.set_purr(on);
+    }
+
+    pub fn purr(&self) -> Sample {
+        let mut sample = self.schedule.purr();
+        sample.gain *= self.visible().map_or(0., |_| self.heard);
+        sample
+    }
+
     pub fn visible(&self) -> Option<&Drawing> {
-        (!self.hidden && self.drawing.count() != 0).then_some(&self.drawing)
+        (self.drawing.count() != 0).then_some(&self.drawing)
+    }
+
+    /// Where a visitor finds her.
+    pub fn place(&self) -> CatPlace {
+        CatPlace {
+            space: self.space(),
+            seat: self.seat(),
+        }
+    }
+
+    fn seat(&self) -> Option<f64> {
+        let there = self.visible().is_some() && self.perch.is_none() && !self.covered;
+        self.schedule.seat().filter(|_| there)
+    }
+
+    /// What a visitor who has come for the cat sees of it.
+    fn host(&self, snow: &Snow, visit: &Visit) -> Option<Host> {
+        let seat = self.seat()?;
+        let lifts = self.bed.visitor_lifts(snow, visit.lantern()? as f32);
+        let lifts = lifts.map(|lifts| lifts.map(f64::from));
+        let ready = self.schedule.receives();
+        let head = self.drawing.head_center(&self.bed, snow).filter(|_| ready);
+        Some(Host {
+            seat,
+            crown: head.map(|[x, y]| [x, y - CROWN + lifts.map_or(0., |[boots, _]| boots)]),
+            ground: lifts.map(|[boots, lantern]| lantern - boots),
+        })
     }
 
     /// Where she is, with room for the steps she is taking.
-    pub fn space(&self) -> Rect {
+    fn space(&self) -> Rect {
         let timing = self.schedule.timing();
         let step = match self.state {
             State::Walk => timing.cycle_distance,
@@ -625,7 +713,7 @@ impl Cat {
         Rect::new(x - REACH, y - 52., 2. * REACH, 52.)
     }
 
-    /// Where she is drawn, tail and all.
+    /// Where she is drawn. The tip of a tail or a paw can reach a little further.
     pub(crate) fn drawn(&self) -> Option<Rect> {
         self.visible().map(|_| self.bounds())
     }
@@ -685,6 +773,7 @@ impl Cat {
             screen,
             pointer,
             head: None,
+            lift: 0.,
             waiting_first_frame,
             pointer_visible: false,
             eligible: false,
@@ -724,7 +813,6 @@ impl Cat {
         };
         if self.drawing.frames.is_none()
             || snow.reduce_motion
-            || self.hidden
             || blocked_lane
             || support_changed()
             || interrupted()
@@ -762,6 +850,7 @@ impl Cat {
             screen,
             pointer,
             head: Some(head),
+            lift: f64::from(self.drawing.fresh_lift(&self.bed, snow)),
             waiting_first_frame: false,
             pointer_visible,
             eligible: head_clear,
@@ -779,6 +868,11 @@ impl Cat {
     ) -> Frame<'_> {
         let p = snow.params();
         let [width, bottom] = p.screen.map(f64::from);
+        let nest = self.nest(bottom);
+        self.schedule
+            .set_box(nest.map(|nest| nest.x()), nest.is_some_and(|n| n.rests));
+        self.schedule.hold_over_box(self.over_box);
+        let boxed = self.schedule.in_box();
         let mut lost = false;
         if let Some(edge) = self.perch
             && !signals.iter().any(|e| matches!(e, Event::Dropped { .. }))
@@ -791,6 +885,13 @@ impl Cat {
         if self.skips_drag_fade() {
             view.fade = None;
         }
+        // In front of the windows nothing hides, shelters or muffles her.
+        let front = p.foreground_balls & (1 << 31) != 0;
+        let seen = View {
+            windows: if front { &[] } else { view.windows },
+            fade: view.fade.filter(|_| !front),
+            ..view
+        };
         let surface = Surface {
             floor: self.perch.map_or([0., width], |edge| edge.span),
             dock: d.map(|d| [d.x, d.x + d.width]),
@@ -804,8 +905,14 @@ impl Cat {
         let mut events = [Event::HesperEnd; 16];
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
-        let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
-        let now_snowing = p.count > 0;
+        self.schedule.set_on_lane(lane.is_some());
+        let mut n = self
+            .passing
+            .events(lane, boxed, cat_x, visit, plow, &mut events);
+        if self.passing.visit {
+            visit.welcome(self.host(snow, visit), seen.windows, view.dock);
+        }
+        let now_snowing = snow.falling() > 0;
         let was_snowing = self.snowing.replace(now_snowing);
         let stopped = std::mem::take(&mut self.snowfall_stopped);
         if was_snowing == Some(false) && now_snowing {
@@ -815,15 +922,13 @@ impl Cat {
             events[n] = Event::SnowfallStopped;
             n += 1;
         }
-        let lowered = d.is_some_and(|d| {
-            self.dock_y
-                .is_some_and(|prev_y| d.y > prev_y && support_moved(true, d.y - prev_y))
-        });
+        let lowered = self.dock_y.is_some()
+            && d.is_some_and(|d| d.y > self.dock_top && support_moved(true, d.y - self.dock_top));
         if lowered {
             events[n] = Event::SupportLowered;
             n += 1;
         }
-        if let Some(event) = self.collect_snow(now, snow, view) {
+        if let Some(event) = self.collect_snow(now, snow, seen) {
             events[n] = event;
             n += 1;
         }
@@ -835,6 +940,7 @@ impl Cat {
             refuge::Lane {
                 span,
                 y: d.filter(|_| dock).map_or(floor, |d| d.y),
+                round: if dock { f64::from(p.dock_glass[3]) } else { 0. },
                 dock,
                 plowed: plow.on_dock() == Some(dock),
             }
@@ -842,10 +948,20 @@ impl Cat {
         let held = signals
             .iter()
             .any(|e| matches!(e, Event::Pressed | Event::PickedUp | Event::Dropped { .. }));
-        let mut leave = lost.then_some(cat_x);
-        if held {
-            // The hand decides.
-        } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
+        let emptied = boxed && nest.is_none();
+        let changed = self.schedule.lost_crossing([width, bottom], d)
+            && !signals
+                .iter()
+                .any(|e| matches!(e, Event::PickedUp | Event::Dropped { .. }));
+        let mut leave = (lost || emptied || changed).then_some(cat_x);
+        if held || changed {
+            // The hand or a change of support decides.
+        } else if self.flight.is_some()
+            || matches!(
+                self.state,
+                State::Alarm | State::Spin | State::Dash | State::Leap | State::Climb
+            )
+        {
             match self.keep_hold(snow, view, plow, lane_at) {
                 Some(refuge::Way::Lost(x)) => leave = leave.or(Some(x)),
                 Some(refuge::Way::Down(edge, x)) => self.schedule.climb_down(edge, x, surface),
@@ -853,33 +969,46 @@ impl Cat {
             }
         } else if plow.running()
             && lane == Some(lane_at(cat_x).dock)
-            && let Some((refuge, flight)) = {
+            && let Some((refuge, flight, held)) = {
                 let under = lane_at(cat_x);
                 let lanes = [under, lane_at(under.span[1] + 1.)];
                 self.find_refuge(snow, view, plow, lanes, cat_x)
             }
         {
             events[n] = Event::Flee(refuge);
-            n += 1;
             self.flight = Some(flight);
+            n += 1;
+            plow.hold_off(held);
         }
         let mut from = self.drawing.uniforms.anchor;
         let mut prev_slot = self.drawing.uniforms.slot;
         if leave.is_some() {
             // Bake in the last visible lift. The old slot can be reassigned
             // or spilled before this frame is drawn.
-            from[1] -= self.bed.cat_lift(&self.drawing.uniforms, snow);
+            from[1] -= if changed {
+                self.drawing.contact.lift
+            } else {
+                self.bed.cat_lift(&self.drawing.uniforms, snow)
+            };
             prev_slot = SLOTS as u32;
             self.landing = None;
         }
         let prev_dock = self.dock_span;
         let clip = *self.schedule.timing().clip(State::Land);
-        let distances = [floor, d.map_or(floor, |d| d.y)].map(|y| y - f64::from(from[1]));
+        let ground = match self.seat_in_box().filter(|_| leave.is_none()) {
+            Some(seat) => [seat; 2],
+            None => [floor, d.map_or(floor, |d| d.y)],
+        };
+        let distances = ground.map(|y| {
+            let dy = y - f64::from(from[1]);
+            if changed { dy.abs() } else { dy }
+        });
         let leaping = matches!(self.state, State::Dash | State::Leap | State::Climb);
         if let Some(x) = leave {
             self.schedule.leave_edge(x, surface, distances);
         }
-        let attention = self.check_attention(now, snow, (visit, plow), &events[..n], view, d);
+        let attention = self.check_attention(now, snow, (visit, plow), &events[..n], seen, d);
+        self.schedule.set_breath(self.drawing.breath());
         let frame = self.schedule.update_with_attention(
             now,
             input,
@@ -888,9 +1017,14 @@ impl Cat {
             attention,
         );
         let dive = self.flight.and_then(|flight| flight.diving(&frame));
-        let target_y = match dive {
-            Some(fall) => floor - fall.height,
-            None => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
+        self.within_box = frame.boxed.map_or(0., |boxed| boxed.within);
+        let drift = nest.map_or([0.; 2], |nest| nest.drift(self.within_box));
+        let crossing = d.and_then(|d| frame.vault_height(floor - d.y));
+        let target_y = match (crossing, dive, frame.boxed.zip(self.nest)) {
+            (Some(height), _, _) => floor - height,
+            (_, _, Some((boxed, nest))) => nest.y(boxed.rise) + drift[1],
+            (_, Some(fall), _) => floor - fall.height,
+            _ => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
         } as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
@@ -924,26 +1058,22 @@ impl Cat {
         } else {
             self.landing = None;
         }
-        if let Some(d) = d.filter(|_| frame.on_dock && !carried) {
-            self.dock_span = dock_surface(snow);
-            if frame.state == State::Land || self.dock_y.is_none_or(|y| d.y < y) {
-                self.dock_y = Some(d.y);
-            }
-        } else {
-            self.dock_y = None;
+        let dock = d.filter(|_| frame.on_dock && !carried);
+        self.dock_y = dock.map(|d| d.y);
+        if dock.is_none() || frame.state == State::Land || frame.boxed.is_some() {
+            self.dock_top = f64::INFINITY;
         }
-        let target = [frame.x as f32, target_y];
+        if let Some(d) = dock {
+            self.dock_span = dock_surface(snow);
+            self.dock_top = self.dock_top.min(d.y);
+        }
+        let target = [(frame.x + drift[0]) as f32, target_y];
         let anchor = if carried {
             from
         } else {
-            self.landing.map_or(target, |land| land.at(target))
+            self.landing
+                .map_or(target, |land| land.at(target, p.screen))
         };
-        let reach = REACH;
-        self.hidden = !carried
-            && self.passing.visit
-            && visit
-                .greeting_span()
-                .is_some_and(|[a, b]| frame.x + reach > a && frame.x - reach < b);
         // The lift pose gradually sheds its coat. Keep the coverage uniform alive
         // until it finishes. A quick drag can skip straight to Land.
         let finished_lift = frame.state != State::Carried
@@ -982,9 +1112,11 @@ impl Cat {
                 None
             }
         };
-        self.petting = frame.state == State::Petted
-            || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
-                && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
+        // The purr goes on for longer, and she notices a ball in the middle of it.
+        self.petting = frame.purr.is_none()
+            && (frame.state == State::Petted
+                || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
+                    && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _))));
         let swing = if carried {
             self.pendulum.angle_deg() as f32
         } else {
@@ -998,18 +1130,40 @@ impl Cat {
         } else {
             PawSlot::Floor
         };
-        let flying = grip.is_some() || dive.is_some_and(|fall| fall.flying);
-        let support =
-            (!carried && !self.hidden && self.landing.is_none() && !flying).then_some(slot);
+        let flying = crossing.is_some() || grip.is_some() || dive.is_some_and(|fall| fall.flying);
+        let grounded = !carried && self.landing.is_none() && !flying && frame.boxed.is_none();
+        let support = grounded.then_some(slot);
         if support != self.footfall_support {
             self.drawing.clear_footfalls();
             self.footfall_support = support;
         }
+        self.behind_box = frame
+            .boxed
+            .map_or(carried && self.over_box, |boxed| boxed.behind);
+        self.over_box &= carried;
         self.drawing.grip = grip;
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
-        if lost || self.hidden || self.drawing.count() == 0 {
+        if let Some(f) = frame.vault_progress() {
+            let u = &mut self.drawing.uniforms;
+            u.from_slot = u.slot;
+            u.slot = if frame.on_dock { 0 } else { DOCK as u32 };
+            u.land_t = f as f32;
+            [u.from_dock_x0, u.from_dock_width] = dock_surface(snow);
+        }
+        if frame.boxed.is_some_and(|boxed| boxed.descends) {
+            let u = &mut self.drawing.uniforms;
+            u.slot = DOCK as u32;
+            [u.from_dock_x0, u.from_dock_width] = self.dock_span;
+        }
+        self.covered = self.drawing.sheltered(seen, &self.bed, snow);
+        // Ball contact can split a frame into several steps at different times.
+        let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;
+        self.heard_at = now;
+        let louder = if self.covered { -dt } else { dt };
+        self.heard = (self.heard + louder / MUFFLED).clamp(0., 1.);
+        if lost || self.drawing.count() == 0 {
             self.rest = None;
         } else {
             rest::update(
@@ -1039,16 +1193,26 @@ impl Cat {
             } else {
                 d.filter(|_| frame.on_dock)
             };
-            let (slot, base) = edge.map_or((window_slot.unwrap_or(0), floor), |d| (DOCK, d.y));
+            let (slot, base) = match self.nest.filter(|_| self.behind_box) {
+                Some(nest) => (SLOTS, nest.seat()),
+                None => edge.map_or((window_slot.unwrap_or(0), floor), |d| (DOCK, d.y)),
+            };
             let u = &self.drawing.uniforms;
             // Metal already takes over a share of the bed lift during Land.
-            let remaining = if self.bed.fresh(snow, slot) {
-                self.bed.lift(u, snow, slot as u32) - self.bed.cat_lift(u, snow)
+            let lift = if self.bed.fresh(snow, slot) {
+                self.bed.lift(u, snow, slot as u32)
             } else {
                 0.
             };
-            self.drawing
-                .keep_paws_above(base as f32 - remaining.max(0.));
+            // A Dock or pile rising through the last pose must lift her over time.
+            if !self
+                .landing
+                .is_some_and(|l| l.support_lost && l.from[1] > base as f32 - lift)
+            {
+                let remaining = lift - self.bed.cat_lift(u, snow);
+                self.drawing
+                    .keep_paws_above(base as f32 - remaining.max(0.));
+            }
         }
         frame
     }

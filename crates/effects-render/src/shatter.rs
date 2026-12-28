@@ -18,11 +18,16 @@ use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 
 use crate::{DOCK, FIXED, Owner, Params, SLOTS};
 
+pub(crate) fn heap_size(event: &ShatterEvent) -> (f64, f64) {
+    let mass = event.balls.iter().map(|b| ball_snow_area(b.r)).sum::<f64>();
+    (mass, (mass / 0.32).sqrt())
+}
+
 const MAX_BURSTS: usize = 3;
 const MAX_PUFFS: usize = 3;
 const REDUCE_COLLAPSE_SECS: f64 = 0.38;
-/// How thick the snowplow's blade is.
-const BLADE: f64 = 14.;
+/// How thick and how high the snowplow's blade is.
+const BLADE: [f64; 2] = [14., 40.];
 
 #[derive(Clone, Copy)]
 struct Rng(u32);
@@ -193,12 +198,26 @@ impl Bed<'_> {
     }
 
     /// Where the snowplow's blade has pushed something at `[x, y]` that reaches `r` around it,
-    /// and how fast.
-    fn blade(&self, [x, y]: [f64; 2], r: f64) -> Option<[f64; 2]> {
+    /// and how fast. It takes along all that breaks in its lane. What comes flying from another
+    /// `surface` meets it no higher than it is, and what `lies` on one never does.
+    fn blade(
+        &self,
+        surface: ShatterSurface,
+        lies: bool,
+        [x, y]: [f64; 2],
+        r: f64,
+    ) -> Option<[f64; 2]> {
         let p = self.params;
-        let ground = p.surface.get(p.plow_slot as usize)?.y;
+        let slot = p.plow_slot as usize;
+        let ground = f64::from(p.surface.get(slot)?.y);
         let [from, tip] = p.plow.map(f64::from);
-        let touches = (from - BLADE..tip + r).contains(&x) && y <= f64::from(ground) + 1.;
+        let high = match lies {
+            _ if self.slot(surface) == Some(slot) => f64::INFINITY,
+            true => return None,
+            false => BLADE[1],
+        };
+        let touches =
+            (from - BLADE[0]..tip + r).contains(&x) && (ground - high..=ground + 1.).contains(&y);
         touches.then(|| [tip + r, (tip - from) / f64::from(p.dt)])
     }
 
@@ -322,7 +341,7 @@ impl ShatterState {
         surfaces_changed: bool,
     ) {
         let dt = f64::from(params.dt).min(0.1);
-        let snow = f64::from(params.count) * f64::from(params.deposit) * dt;
+        let snow = f64::from(params.supply[0]) * f64::from(params.deposit) * dt;
         let floor_scoop =
             (params.scoop[0] < params.scoop[1]).then_some(params.scoop.map(f64::from));
         let dock_scoop = (params.dock_scoop[0] < params.dock_scoop[1])

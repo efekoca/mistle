@@ -1,5 +1,5 @@
 pub(super) mod art;
-mod hint;
+mod bar;
 mod layout;
 mod paint;
 
@@ -18,7 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use art::Art;
-pub use hint::Hint;
+pub use bar::Bar;
 use layout::{Group, Layout, RADIUS, inset, rect};
 pub use layout::{Move, WIDTH};
 
@@ -44,11 +44,7 @@ define_class!(
 
         #[unsafe(method(accessibilityPerformPress))]
         fn press(&self) -> bool {
-            if self.isEnabled() && let Some(target) = self.target().and_then(|t| t.downcast::<PanelView>().ok()) {
-                target.clicked(self)
-            } else {
-                false
-            }
+            self.isEnabled() && unsafe { self.sendAction_to(self.action(), self.target().as_deref()) }
         }
 
         #[unsafe(method(drawRect:))]
@@ -61,6 +57,29 @@ define_class!(
 );
 
 impl PanelButton {
+    /// Lays the button numbered `i` of `view` on its `parent`. A click sends `choose:`.
+    fn lay(
+        view: &NSView,
+        parent: &NSView,
+        frame: NSRect,
+        button: Button,
+        i: usize,
+    ) -> Retained<Self> {
+        let this: Retained<Self> =
+            unsafe { msg_send![Self::alloc(view.mtm()), initWithFrame: frame] };
+        this.setBordered(false);
+        this.setTitle(ns_string!(""));
+        this.setFocusRingType(NSFocusRingType::None);
+        this.setTag(i as isize);
+        this.sync(button);
+        unsafe {
+            this.setTarget(Some(view));
+            this.setAction(Some(sel!(choose:)));
+        }
+        parent.addSubview(&this);
+        this
+    }
+
     fn sync(&self, button: Button) {
         self.setEnabled(button.enabled());
         self.setAccessibilityElement(true);
@@ -283,19 +302,7 @@ impl PanelView {
                     &**self
                 }
             };
-            let button: Retained<PanelButton> =
-                unsafe { msg_send![PanelButton::alloc(self.mtm()), initWithFrame: frame] };
-            button.setBordered(false);
-            button.setTitle(ns_string!(""));
-            button.setFocusRingType(NSFocusRingType::None);
-            button.setTag(i as isize);
-            button.sync(c.button);
-            unsafe {
-                button.setTarget(Some(self));
-                button.setAction(Some(sel!(choose:)));
-            }
-            parent.addSubview(&button);
-            buttons.push(button);
+            buttons.push(PanelButton::lay(self, parent, frame, c.button, i));
         }
         data.buttons.replace(buttons);
     }

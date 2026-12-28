@@ -3,6 +3,8 @@
 use std::ffi::{CString, c_void};
 use std::ptr;
 
+use effects_core::objects::Unseen;
+use effects_render::character::{Joints, Layer};
 use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
 use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -188,14 +190,24 @@ impl Shared {
         width: u32,
         height: u32,
     ) {
+        self.begin_pass(rtv);
+        self.set_screen([0, 0], [width, height]);
+    }
+
+    /// Puts a screen of `width` by `height` pixels at `x`, `y` on the target.
+    pub(super) fn set_screen(&self, [x, y]: [i32; 2], [width, height]: [u32; 2]) {
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
+            TopLeftX: x as f32,
+            TopLeftY: y as f32,
             Width: width as f32,
             Height: height as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };
+        unsafe { self.context.RSSetViewports(Some(&[viewport])) };
+    }
+
+    pub(super) fn begin_pass(&self, rtv: &ID3D11RenderTargetView) {
         let rtvs = [Some(rtv.clone())];
         unsafe {
             self.context
@@ -205,7 +217,6 @@ impl Shared {
             self.context.OMSetBlendState(&self.blend, None, u32::MAX);
             self.context.OMSetDepthStencilState(&self.depth_stencil, 0);
             self.context.RSSetState(&self.rasterizer);
-            self.context.RSSetViewports(Some(&[viewport]));
             self.context.IASetInputLayout(None::<&ID3D11InputLayout>);
             self.context
                 .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -402,15 +413,14 @@ impl Shared {
         }
     }
 
-    pub(super) fn with_base_instance(&self, base_instance: u32, draw: impl FnOnce()) {
-        if upload_cbuffer(
-            &self.context,
-            &self.draw_base,
-            &DrawBase::new(base_instance),
-            "DrawBase",
-        ) {
+    /// Whether there was memory for it.
+    pub(super) fn with_base_instance(&self, base_instance: u32, draw: impl FnOnce()) -> bool {
+        let base = DrawBase::new(base_instance);
+        let ready = upload_cbuffer(&self.context, &self.draw_base, &base, "DrawBase");
+        if ready {
             draw();
         }
+        ready
     }
 
     pub(super) fn unbind_compute_uavs(&self) {
@@ -511,6 +521,14 @@ impl Shared {
     }
 }
 
+/// How a frame shows the visitor.
+#[derive(Clone, Copy)]
+struct VisitorDraw {
+    /// It was drawn by itself and is laid on the screen as one picture.
+    alone: bool,
+    has_behind: bool,
+}
+
 /// Core snow simulation and drawing state for one monitor overlay on a shared D3D11 device.
 ///
 /// Optional passes live in their own submodules under `scene/` and attach lazily through
@@ -542,8 +560,11 @@ pub struct Scene {
     snowman_gpu: LazyPass<snowman::Pass>,
     shatter: shatter::FrameData,
     shatter_gpu: LazyPass<shatter::Pass>,
+    cozy_box: Option<effects_render::atlas::CozyBox>,
+    cozy_box_gpu: LazyPass<tree::SpritePass>,
     tree: Option<tree::Frame>,
     tree_gpu: LazyPass<tree::Pass>,
+    unseen: Unseen,
     scoop_staging: [ID3D11Buffer; SCOOP_RING],
     scoop_ring: ScoopRing,
     peak_staging: [ID3D11Buffer; PEAK_RING],
@@ -648,8 +669,11 @@ impl Scene {
             snowman_gpu: LazyPass::default(),
             shatter: shatter::FrameData::default(),
             shatter_gpu: LazyPass::default(),
+            cozy_box: None,
+            cozy_box_gpu: LazyPass::default(),
             tree: None,
             tree_gpu: LazyPass::default(),
+            unseen: Unseen::default(),
             scoop_staging,
             scoop_ring: ScoopRing::new(),
             peak_staging,
@@ -731,7 +755,10 @@ impl Scene {
 
     /// Removes the resident cat from this display's scene.
     pub fn remove_cat(&mut self) {
-        self.cat = None;
+        self.set_cozy_box(None, false, false);
+        if self.cat.take().is_some() {
+            crate::purr::OUTPUT.stop();
+        }
         if let LazyPass::Ready(pass) = &mut self.cat_gpu {
             pass.discard_pending_beds();
             pass.clear_texture();
@@ -744,9 +771,9 @@ impl Scene {
         }
     }
 
-    /// Current screen-point bounds of the resident cat, if present.
-    pub fn cat_space(&self) -> Option<effects_core::Rect> {
-        self.cat.as_deref().map(cat::Resident::space)
+    /// Where a visitor finds the resident cat, if present.
+    pub fn cat_place(&self) -> Option<effects_core::visit::CatPlace> {
+        self.cat.as_deref().map(cat::Resident::place)
     }
 
     /// Clickable hit target for the resident cat when the pointer is nearby.
@@ -803,6 +830,11 @@ impl Scene {
             resident.cat.sync_window_surface(snow);
             resident.snow_frame = snow.frame();
         }
+    }
+
+    pub fn cat_in_box(&self) -> bool {
+        let resident = self.cat.as_ref();
+        resident.is_some_and(|resident| resident.cat.behind_box())
     }
 
     /// Polls any completed snow-bed readback into the resident cat and passes it to `f`.
@@ -873,6 +905,13 @@ impl Scene {
         self.shatter = shatter::FrameData::from_frame(frame);
     }
 
+    pub fn set_cozy_box(&mut self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+        if base.is_none() && self.cozy_box.is_some() {
+            self.cozy_box_gpu = LazyPass::Empty;
+        }
+        self.cozy_box = base.map(|at| effects_render::atlas::CozyBox::new(at, inside, foreground));
+    }
+
     /// Sets the decorated desktop tree for subsequent frames. Scale is about the bottom centre in
     /// screen points; `now` is media time in seconds.
     pub fn set_tree(
@@ -895,6 +934,11 @@ impl Scene {
     #[cfg(test)]
     pub(super) fn current_slot(&self) -> usize {
         self.current
+    }
+
+    /// What the last frame had to leave out.
+    pub fn unseen(&self) -> Unseen {
+        self.unseen
     }
 
     pub fn set_heap_generation(&mut self, generation: u64) {
@@ -1225,6 +1269,30 @@ impl Scene {
         ran_granular
     }
 
+    fn draw_box(&mut self, frame: effects_render::atlas::CozyBox, after_cat: bool) {
+        let Some(pass) = self.cozy_box_gpu.get_or_init("cozy box", || {
+            tree::SpritePass::cozy_box(&self.shared.device, &self.shared.context)
+        }) else {
+            self.unseen.cozy_box = true;
+            return;
+        };
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        self.unseen.cozy_box |= !pass.draw(&self.shared, frame.layers(after_cat));
+    }
+
+    fn draw_tree(&mut self, frame: tree::Frame) {
+        let Some(pass) = self.tree_gpu.get_or_init("tree", || {
+            tree::Pass::new(&self.shared.device, &self.shared.context)
+        }) else {
+            self.unseen.tree = true;
+            return;
+        };
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        self.unseen.tree = !pass.draw(&self.shared, frame);
+    }
+
     fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
         let Some(resident) = self.cat.as_mut() else {
             return false;
@@ -1241,11 +1309,82 @@ impl Scene {
         pass.draw(shared, next, resident, plan)
     }
 
+    fn visitor_pass(&mut self) -> Option<(&mut visitor::Pass, &Shared)> {
+        let shared = &mut self.shared;
+        let pass = self.visitor_gpu.get_or_init("visitor", || {
+            visitor::Pass::new(&shared.device, &shared.context)
+        })?;
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        Some((pass, shared))
+    }
+
+    /// What is `behind` comes before the cat.
+    fn draw_visitor(&mut self, next: usize, visitor: Option<VisitorDraw>, behind: bool) {
+        let Some(visitor) = visitor.filter(|visitor| visitor.has_behind || !behind) else {
+            return;
+        };
+        let Some((pass, shared)) = self.visitor_pass() else {
+            return;
+        };
+        if visitor.alone {
+            pass.draw_layer(shared, next, behind);
+        } else {
+            pass.draw(shared, next, behind);
+        }
+    }
+
+    fn visitor_joints(&self, params: &Params, behind: bool, opacity: f32) -> Option<Joints> {
+        let mut frame = self.visitor?;
+        if behind {
+            frame.pose = frame.pose.behind()?;
+        }
+        visitor::joints(frame, opacity, self.stage.is_some(), params)
+    }
+
+    /// Readies the visitor for a screen of `size` pixels before anything is drawn there. One that
+    /// fades is drawn by itself first, to be laid on the screen as one picture.
+    fn prepare_visitor(
+        &mut self,
+        params: &Params,
+        next: usize,
+        size: [u32; 2],
+    ) -> Option<VisitorDraw> {
+        let opacity = self.visitor_opacity;
+        if opacity > 0.0 && opacity < 1.0 {
+            let halves = self.visitor_halves(params, 1.0)?;
+            let [front, behind] = halves.each_ref().map(Option::as_ref);
+            let scale = size[0] as f32 / params.screen[0];
+            let layer = Layer::new(front?, behind, params, scale);
+            let sprites = [false, true].map(|behind| layer.sprites(behind, scale, opacity));
+            let (pass, shared) = self.visitor_pass()?;
+            if pass.draw_alone(shared, next, &halves, layer, size) && pass.upload(shared, &sprites)
+            {
+                return Some(VisitorDraw {
+                    alone: true,
+                    has_behind: sprites[1].is_some(),
+                });
+            }
+        }
+        let halves = self.visitor_halves(params, opacity)?;
+        let (pass, shared) = self.visitor_pass()?;
+        pass.upload(shared, &halves).then_some(VisitorDraw {
+            alone: false,
+            has_behind: halves[1].is_some(),
+        })
+    }
+
+    /// None while there is no visitor to be seen.
+    fn visitor_halves(&self, params: &Params, opacity: f32) -> Option<visitor::Halves> {
+        let halves = [false, true].map(|behind| self.visitor_joints(params, behind, opacity));
+        halves[0].is_some().then_some(halves)
+    }
+
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
-    fn draw_balls(&self, params: &Params, next: usize, dressed: bool, mask: u32) {
+    fn draw_balls(&mut self, params: &Params, next: usize, dressed: bool, mask: u32) {
         for range in ball_runs(params.ball_count, mask) {
-            if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
-                pass.draw(&self.shared, next, self.snowmen, range);
+            let drawn = if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
+                pass.draw(&self.shared, next, self.snowmen, range)
             } else if let Some(draw) = snowman::plan_ball_draw(range) {
                 self.shared.with_base_instance(draw.base_instance, || {
                     self.shared.draw_strips(
@@ -1259,8 +1398,11 @@ impl Scene {
                         draw.vertices,
                         draw.instances,
                     );
-                });
-            }
+                })
+            } else {
+                continue;
+            };
+            self.unseen.balls |= !drawn;
         }
     }
 
@@ -1308,8 +1450,10 @@ impl Scene {
         let next = 1 - self.current;
         let particles = active_particles(params);
         let ran_granular = self.simulate(params, copies, next);
+        let visitor = self.prepare_visitor(params, next, [width, height]);
 
         self.shared.begin_transparent_pass(rtv, width, height);
+        self.unseen = Unseen::default();
 
         let stage = self.stage;
         if let Some(path) = stage
@@ -1348,14 +1492,8 @@ impl Scene {
         if ran_granular && let Some(pass) = self.granular.as_ref() {
             pass.draw(&self.shared, next);
         }
-        if let Some(frame) = self.tree
-            && let Some(pass) = self.tree_gpu.get_or_init("tree", || {
-                tree::Pass::new(&self.shared.device, &self.shared.context)
-            })
-        {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(&self.shared, frame);
+        if let Some(frame) = self.tree {
+            self.draw_tree(frame);
         }
         let dressed = snowman::is_active(params.ball_count, self.snowmen)
             && if let Some(pass) = self.snowman_gpu.get_or_init("snowman", || {
@@ -1372,6 +1510,15 @@ impl Scene {
             .as_ref()
             .and_then(|r| cat::plan_drawing(r.cat.visible()?));
         let grasp = cat.and_then(cat::DrawPlan::grasp).map_or(0, |i| 1 << i);
+        let inside = self.cozy_box.is_some_and(|frame| frame.inside);
+        let mut drew_cat = false;
+        if let Some(frame) = self.cozy_box {
+            self.draw_box(frame, false);
+            if inside {
+                drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+                self.draw_box(frame, true);
+            }
+        }
         self.draw_balls(params, next, dressed, !(params.held_balls | grasp));
         if self.shatter.has_draws()
             && let Some(pass) = self
@@ -1393,8 +1540,12 @@ impl Scene {
                 pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
             }
         }
+        self.draw_visitor(next, visitor, true);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
-        let drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+        if !inside {
+            drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+        }
+        self.unseen.cat = cat.is_some() && !drew_cat;
         let in_paws = if drew_cat { grasp } else { 0 };
         self.draw_balls(
             params,
@@ -1413,23 +1564,7 @@ impl Scene {
             }
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        if let Some(frame) = self.visitor
-            && visitor::is_visible(&frame, self.visitor_opacity, params)
-            && let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
-                visitor::Pass::new(&self.shared.device, &self.shared.context)
-            })
-        {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(
-                &self.shared,
-                next,
-                frame,
-                self.visitor_opacity,
-                stage.is_some(),
-                params,
-            );
-        }
+        self.draw_visitor(next, visitor, false);
         if let Some(path) = stage
             && let Some(pass) = self.stage_gpu.as_ref()
         {
@@ -1926,6 +2061,42 @@ pub(super) fn create_bgra_atlas(
     Ok((texture, srv))
 }
 
+/// Something to draw to, then to draw from.
+pub(super) fn create_bgra_target(
+    device: &ID3D11Device,
+    [width, height]: [u32; 2],
+    label: &str,
+) -> Result<(ID3D11RenderTargetView, ID3D11ShaderResourceView), String> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let (mut texture, mut rtv, mut srv) = (None, None, None);
+    let failed = |what: &str| format!("{what}({label} target) failed");
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateTexture2D")))?;
+    let texture = texture.ok_or_else(|| failed("CreateTexture2D"))?;
+    unsafe { device.CreateRenderTargetView(&texture, None, Some(&mut rtv)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateRenderTargetView")))?;
+    unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut srv)) }
+        .map_err(|e| format!("{}: {e}", failed("CreateShaderResourceView")))?;
+    Ok((
+        rtv.ok_or_else(|| failed("CreateRenderTargetView"))?,
+        srv.ok_or_else(|| failed("CreateShaderResourceView"))?,
+    ))
+}
+
 fn create_crystal_atlas(
     device: &ID3D11Device,
     context: &ID3D11DeviceContext,
@@ -2372,12 +2543,17 @@ mod tests {
             let s = scene.poll_gpu_time();
             drained.gpu_ns += s.gpu_ns;
             drained.gpu_frames += s.gpu_frames;
-            drained.dropped += s.dropped;
-            if drained.gpu_frames + drained.dropped > 0 {
+            drained.disjoint += s.disjoint;
+            if drained.gpu_frames + drained.disjoint > 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(
+            drained.gpu_frames + drained.disjoint > 0,
+            "no timing came back"
+        );
+        assert_eq!(drained.gpu_ns > 0, drained.gpu_frames > 0);
         let after = crate::stats::COUNTERS.snapshot();
         assert!(
             after.gpu_frames >= before.gpu_frames + drained.gpu_frames,

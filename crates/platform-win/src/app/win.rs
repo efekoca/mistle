@@ -2,7 +2,7 @@
 //! device-loss recovery, tray, wallpaper lifecycle, launch at login and shutdown.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex, Once, mpsc};
 use std::thread::LocalKey;
@@ -10,9 +10,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{self, Activity, Calendar};
-use effects_core::ipc::server::{Client, Event as ServerEvent, Server};
+use effects_core::ipc::server::{Client, Event as ServerEvent, MAX_QUEUED, Server};
 use effects_core::ipc::{Command, Message, Snowballs, State};
 use effects_core::panel::{Action, Event, Panel, State as PanelState, Status};
+use effects_core::retry::RetryBackoff;
 use effects_core::{Rect, Settings};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, FILETIME, GetLastError, HANDLE, HWND,
@@ -38,45 +39,46 @@ use windows::Win32::System::Time::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW,
-    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW, PostQuitMessage,
-    RegisterWindowMessageW, ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage,
-    USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE,
-    WM_TIMER, WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE,
+    GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, KillTimer, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW,
+    PostQuitMessage, RegisterWindowMessageW, ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer,
+    TranslateMessage, USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION,
+    WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
 };
 use windows::core::{PCWSTR, PWSTR, s, w};
 
 use super::render::{
-    NewMonitor, RenderCommand, RenderEvent, RenderThread, SnowballCommand, UiWindow,
+    NewMonitor, RenderCommand, RenderEvent, RenderThread, SnowballCommand, Surprise, UiWindow,
 };
 use super::{
     DeferredUiEvents, ExitKind, ForegroundReading, ForegroundTracker, ForegroundUpdate, GameCache,
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
     SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
-    advance_wallpaper_with, align_wallpaper_ownership, apply_wallpaper_command_with,
-    build_motion_state, build_panel_model, classify_foreground_game, copy_wallpaper_fields,
-    covered_motion_monitors, effective_taskbars, evaluate_pause, format_power_setup,
-    format_screen_setup, format_snow_setup, is_framed_maximised, is_wallpaper_setting_change,
-    merge_wallpaper_ownership, pair_wallpaper_ownership, plan_break_timer, plan_console_attach,
-    plan_layout_change, plan_monitor_specs, recipe_scene_command, recovery_delay_ms,
-    recovery_pause_decision, resolve_home_exe_current, resolve_tray_make_screen,
-    resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
-    sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
-    taskbar_wait, unix_ms_to_filetime_ticks, update_resolved_monitors, window_corner_radius,
+    WALLPAPER_OPENING, WALLPAPER_RETRY_MS, after_wallpaper_sync, align_wallpaper_ownership,
+    build_motion_state, build_panel_model, clamp_timer_ms, classify_foreground_game,
+    copy_wallpaper_fields, covered_motion_monitors, effective_taskbars, evaluate_pause, fading,
+    format_power_setup, format_screen_setup, format_snow_setup, is_framed_maximised,
+    is_wallpaper_setting_change, merge_wallpaper_ownership, on_desktop, pair_wallpaper_ownership,
+    plan_break_timer, plan_console_attach, plan_layout_change, plan_monitor_specs,
+    recipe_scene_command, recovery_delay_ms, recovery_pause_decision, refusal_notice,
+    resolve_home_exe_current, resolve_tray_make_screen, resolve_wallpaper_timer,
+    restore_wallpaper_on_exit_with, sync_tracking_counters, system_time_to_unix_ms,
+    system_transition_rechecks_break, take_tray_sync, taskbar_wait, unix_ms_to_filetime_ticks,
+    update_resolved_monitors, update_wallpaper, wallpaper_open_delay_ms, window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
-use crate::geometry::{DisplayLayout, is_candidate_ignored};
+use crate::geometry::{DisplayLayout, WindowCandidate, is_candidate_ignored};
 use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
-use crate::overlay::OverlayWindow;
+use crate::overlay::{Fade, OverlayWindow};
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
-use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
+use crate::tracking::{self, SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
 use crate::wallpaper::{self, ComApartment, Library, MonitorTarget, WallpaperTime, WinManager};
 use crate::{Options, crash, displays, hide, instance, login, overlay, stats};
@@ -94,7 +96,6 @@ const CONTROL_CLASS_NAME: PCWSTR = w!("MistleAppControl");
 
 const WM_APP_TRACKING_UPDATE: u32 = WM_APP + 1;
 const WM_APP_DEVICE_LOST: u32 = WM_APP + 2;
-const WM_APP_SURFACES_DROPPED: u32 = WM_APP + 3;
 const WM_APP_LOGIN_RESULT: u32 = WM_APP + 4;
 const WM_APP_IPC: u32 = WM_APP + 5;
 const WM_APP_WALLPAPER_CHECK: u32 = WM_APP + 6;
@@ -111,12 +112,17 @@ const TIMER_WALLPAPER_CHANGE: usize = 5;
 const TIMER_HESPER_POLL: usize = 6;
 const TIMER_MOTION_COVER_PAUSE: usize = 7;
 const TIMER_HIDE_FOLLOW: usize = 8;
+const TIMER_HOME: usize = 9;
+const TIMER_WALLPAPER_CHECK: usize = 10;
+const TIMER_FADE_LOOK: usize = 11;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 /// The taskbar is back in its place well before this after it was told to stay.
 const TASKBAR_RETURN: Duration = Duration::from_secs(1);
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
+const FADE_LOOK_INTERVAL_MS: u32 = 50;
 const HESPER_POLL_INTERVAL_MS: u32 = 1_000;
+const HESPER_RETURN_INTERVAL_MS: u32 = 150;
 const DEFERRED_DRAIN_LIMIT: usize = 16;
 
 const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
@@ -166,7 +172,11 @@ struct EventHook(Vec<HWINEVENTHOOK>);
 
 impl EventHook {
     fn foreground() -> Option<Self> {
-        let events = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND];
+        let events = [
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_SWITCHEND,
+            EVENT_SYSTEM_MINIMIZEEND,
+        ];
         Self::install(&events, foreground_event_proc, 0, 0)
     }
 
@@ -218,14 +228,17 @@ impl Drop for EventHook {
 unsafe extern "system" fn foreground_event_proc(
     _: HWINEVENTHOOK,
     event: u32,
-    _: HWND,
+    hwnd: HWND,
     _: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
-    refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
-    if hide::follow(TIMER_HIDE_FOLLOW, true) {
+    let restored = (event == EVENT_SYSTEM_MINIMIZEEND).then_some(hwnd);
+    if restored.is_none() {
+        refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
+    }
+    if hide::follow(TIMER_HIDE_FOLLOW, true, restored) {
         show_else();
     }
 }
@@ -262,6 +275,9 @@ impl Drop for AppWindow {
     }
 }
 
+// One wake covers the whole inbox. The main loop may drain it before dispatching that wake.
+static IPC_PENDING: AtomicBool = AtomicBool::new(false);
+
 struct Home {
     listener: ipc::Listener,
     events: mpsc::Receiver<IpcEvent>,
@@ -270,15 +286,20 @@ struct Home {
 
 impl Home {
     fn listen(ui: UiWindow, initial_time: WallpaperTime) -> Option<Self> {
-        let (sender, events) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(MAX_QUEUED);
         let window = Arc::new(Mutex::new(Some(ui)));
         let target = Arc::clone(&window);
         let listener = ipc::listen_ext(initial_time, move |_, event| {
+            // A reader waiting for space must leave the window lock free for shutdown.
+            if sender.send(event).is_err() {
+                return;
+            }
             let window = target.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ui) = *window
-                && sender.send(event).is_ok()
+                && !IPC_PENDING.swap(true, AcqRel)
+                && !ui.try_post(WM_APP_IPC, 0)
             {
-                ui.post(WM_APP_IPC, 0);
+                IPC_PENDING.store(false, Release);
             }
         })
         .inspect_err(|err| eprintln!("Could not listen for Home: {err}"))
@@ -325,14 +346,15 @@ struct App {
     render_events: mpsc::Receiver<RenderEvent>,
     current_event: Event,
     covered_visit: bool,
-    hesper_poll_active: bool,
+    hesper_poll_ms: Option<u32>,
     tracker: Tracker,
     tracking_base: (u64, u64),
     tracking_active: bool,
     fullscreen_poll_active: bool,
     panel_state: PanelState,
     pause_events: PauseEventTracker,
-    last_sent_active: Option<Vec<bool>>,
+    last_sent_active: Option<(Vec<bool>, Vec<bool>)>,
+    fades_until: Instant,
     tray_synced: Option<(Status, bool, Option<u64>)>,
     recovery_attempts: u32,
     gpu_recovery_attempts: u32,
@@ -343,6 +365,7 @@ struct App {
     wallpaper_library: Option<Library>,
     wallpaper_owned: Vec<(String, bool)>,
     wallpaper_in_flight: bool,
+    wallpaper_opening: RetryBackoff,
     wallpaper_scenes: Vec<String>,
     ambient: Option<ambient::Controller>,
     last_motion: Option<ambient::MotionState>,
@@ -351,13 +374,28 @@ struct App {
     motion_cover_paused: Vec<bool>,
     login: LoginState,
     login_slot: Arc<LoginSlot>,
-    login_client: Option<Client>,
     reports: ReportSession,
     home: Option<Home>,
+    home_retry: RetryBackoff,
     updates: StateUpdates,
 }
 
 impl App {
+    /// Tries again later when it fails, or Home could not reach the agent until the next launch.
+    fn listen_for_home(&mut self) {
+        if !self.store.is_saving() {
+            return;
+        }
+        let window = UiWindow::new(self.control_hwnd);
+        self.home = Home::listen(window, self.store.wallpaper_time());
+        let retry = &mut self.home_retry;
+        let wait = self.home.is_none().then(|| retry.record_failure(0));
+        self.set_timer(
+            TIMER_HOME,
+            wait.map(|ns| clamp_timer_ms(u128::from(ns / 1_000_000))),
+        );
+    }
+
     fn set_timer(&self, id: usize, ms: Option<u32>) {
         apply_timer(self.control_hwnd, id, ms);
     }
@@ -406,10 +444,24 @@ impl App {
         let want = self.store.is_saving()
             && (self.store.settings.hesper_auto() || self.covered_visit)
             && self.event_available();
-        if want != self.hesper_poll_active {
-            self.hesper_poll_active = want;
-            self.set_timer(TIMER_HESPER_POLL, want.then_some(HESPER_POLL_INTERVAL_MS));
+        let interval = want.then_some(if self.covered_visit {
+            HESPER_RETURN_INTERVAL_MS
+        } else {
+            HESPER_POLL_INTERVAL_MS
+        });
+        if interval != self.hesper_poll_ms {
+            self.hesper_poll_ms = interval;
+            self.set_timer(TIMER_HESPER_POLL, interval);
         }
+    }
+
+    fn enabled_screens(&self) -> Vec<(String, [f64; 2])> {
+        self.resolved_monitors
+            .monitors
+            .iter()
+            .filter(|m| !self.store.settings.screens_off.contains(&m.key))
+            .map(|m| (m.key.clone(), m.monitor.size_points()))
+            .collect()
     }
 
     fn enabled_for_overlays(&self) -> Vec<bool> {
@@ -433,9 +485,7 @@ impl App {
             .iter()
             .map(|m| m.key.clone())
             .collect();
-        let (snowballs, total_snowballs) = self.desktop.snowballs(&keys);
-        let undo_snowballs = self.desktop.undo_counts();
-        let snowman = self.desktop.snowman(&keys);
+        let objects = self.desktop.snowballs(keys);
         let memory = self.desktop.memory();
         let memory_error = self.desktop.memory_error();
         let objects_error = self.desktop.objects_error();
@@ -449,10 +499,10 @@ impl App {
                 friendly_names: &self.friendly_names,
                 overlay_keys: &self.monitor_keys,
                 active: &self.pause_events.active,
-                snowballs: &snowballs,
-                total_snowballs: Some(total_snowballs),
-                undo_snowballs: &undo_snowballs,
-                snowman,
+                snowballs: &objects.per_screen,
+                total_snowballs: Some(objects.total),
+                undo_snowballs: &objects.undo,
+                snowman: objects.snowman,
                 memory,
                 memory_error: memory_error.as_deref(),
                 objects_error: objects_error.as_deref(),
@@ -483,7 +533,7 @@ impl App {
             if restored.is_some() {
                 let mut cached = state.clone();
                 cached.restored_snowballs = None;
-                self.updates.snapshot(cached, time);
+                self.updates.changed(cached, time);
                 server.broadcast(&Message::State(Box::new(state)));
             } else if let Some(update) = self.updates.changed(state, time) {
                 server.broadcast(update);
@@ -495,12 +545,13 @@ impl App {
         self.publish_with_restored(None);
     }
 
-    fn acknowledge(&self, server: &Server, client: Client, command: Command) {
+    fn acknowledge(&mut self, server: &Server, client: Client, command: Command) {
         if let Some(home) = &self.home {
             home.listener
                 .set_wallpaper_time(self.store.wallpaper_time());
         }
         if let Some(mut state) = self.state(server) {
+            self.updates.snapshot(&state, self.store.wallpaper_time());
             state.applied = Some(command);
             server.send(client, &Message::State(Box::new(state)));
         }
@@ -648,12 +699,14 @@ impl App {
         if let Err(err) = &result {
             eprintln!("{what}: {err}");
         }
-        let ms = resolve_wallpaper_timer(&result, self.store.settings.wallpaper);
+        let settings = &self.store.settings;
+        let wanted = settings.wallpaper || !settings.wallpaper_before.0.is_empty();
+        let ms = resolve_wallpaper_timer(&result, wanted);
         self.set_timer(TIMER_WALLPAPER_CHANGE, ms);
     }
 
     fn request_login(&mut self, change: Option<bool>) {
-        let Some(seq) = self.login.begin(self.store.is_saving()) else {
+        let Some(seq) = self.login.begin(self.store.is_saving(), change) else {
             return;
         };
         let slot = Arc::clone(&self.login_slot);
@@ -677,7 +730,7 @@ impl App {
         if outcome.seq != self.login.next_seq {
             return true;
         }
-        let client = self.login_client.take();
+        let client = self.login.client.take();
         let requested = outcome.change;
         if let Err(err) = self.login.finish(outcome) {
             eprintln!("{err}");
@@ -688,7 +741,7 @@ impl App {
             }
         } else if let (Some(home), Some(client), Some(false)) = (&self.home, client, requested) {
             self.acknowledge(
-                home.listener.server(),
+                &home.listener.server().clone(),
                 client,
                 Command::SetLaunchAtLogin { on: false },
             );
@@ -710,12 +763,11 @@ impl App {
         now: Clock,
         from: Option<Client>,
     ) -> Result<(), String> {
+        command.check_screen(|key| self.resolved_monitors.monitors.iter().any(|m| m.key == key))?;
         match command {
             Command::DismissCrashReport { report_ms } => return self.reports.dismiss(*report_ms),
             Command::SetLaunchAtLogin { on } => {
-                if let Some(client) = from {
-                    self.login_client = Some(client);
-                }
+                self.login.reserve_change(from)?;
                 self.request_login(Some(*on));
                 return Ok(());
             }
@@ -761,12 +813,16 @@ impl App {
                 });
                 return Ok(());
             }
-            Command::RemoveSnowballs { all, screen } => {
+            Command::RemoveSnowballs {
+                all,
+                screen,
+                confirmed,
+            } => {
                 if *all {
                     if screen.is_some() {
                         return Err("Choose one display or all displays.".into());
                     }
-                    return self.desktop.clear(SnowballScope::All, None);
+                    return self.desktop.clear(SnowballScope::All, *confirmed);
                 }
                 let (key, _) = objects::snowball_screen_for_monitors(
                     &self.resolved_monitors.monitors,
@@ -774,17 +830,10 @@ impl App {
                     &self.store.settings.screens_off,
                     read_cursor_pos(),
                 )?;
-                return self.desktop.clear(SnowballScope::Screen(&key), None);
+                return self.desktop.clear(SnowballScope::Screen(&key), *confirmed);
             }
             Command::UndoRemoveSnowballs => {
-                let enabled: Vec<(String, [f64; 2])> = self
-                    .resolved_monitors
-                    .monitors
-                    .iter()
-                    .filter(|m| !self.store.settings.screens_off.iter().any(|k| k == &m.key))
-                    .map(|m| (m.key.clone(), m.monitor.size_points()))
-                    .collect();
-                let restored = self.desktop.undo_on(&enabled)?;
+                let restored = self.desktop.undo_on(&self.enabled_screens())?;
                 self.publish_with_restored(Some(restored));
                 return Ok(());
             }
@@ -804,8 +853,7 @@ impl App {
                     self.render.send(RenderCommand::StartEvent {
                         request,
                         from,
-                        preferred: None,
-                        surprise: false,
+                        surprise: None,
                     });
                 }
                 return Ok(());
@@ -826,6 +874,13 @@ impl App {
         }
         self.sync_desktop_objects();
         let config = self.current_config();
+        if previous_config.cozy_box
+            && !config.cozy_box
+            && self.desktop.hide_cozy_box()
+            && let Some(hit) = self.hit.as_mut()
+        {
+            hit.cancel_hold();
+        }
         if config != previous_config {
             self.render.send(RenderCommand::UpdateConfig(config));
             self.sync_ambient(false);
@@ -894,13 +949,26 @@ impl App {
                 self.system,
             );
         }
-        pause_decision(
-            s,
+        evaluate_pause(&self.pause_inputs())
+    }
+
+    fn pause_inputs(&self) -> PauseInputs<'_> {
+        pause_inputs(
+            &self.store.settings,
             &self.foreground,
             self.system,
             &self.monitor_rects,
             &self.monitor_keys,
         )
+    }
+
+    /// Whether the display at `anchor` is free of full-screen apps, also one without an overlay.
+    fn on_desktop(&self, now: &Desktop, anchor: Option<(i32, i32)>) -> bool {
+        let inputs = PauseInputs {
+            monitors: &now.displays,
+            ..self.pause_inputs()
+        };
+        on_desktop(&inputs, &now.windows, anchor)
     }
 
     fn update_foreground(&mut self, reading: ForegroundReading) -> ForegroundUpdate {
@@ -947,6 +1015,8 @@ impl App {
             decision.active.iter().any(|&a| a),
         );
         self.sync_hesper_timer();
+        let asks = decision.hangs_on_shell(self.system);
+        with_tls(&WATCHER, |watcher| watcher.ask_shell(asks));
         if decision.tracking_active != self.tracking_active {
             self.tracking_active = decision.tracking_active;
             if decision.tracking_active {
@@ -964,12 +1034,15 @@ impl App {
                     .then_some(FULLSCREEN_POLL_INTERVAL_MS),
             );
         }
-        if send_to_render
-            && !self.recovering
-            && self.last_sent_active.as_deref() != Some(decision.active.as_slice())
-        {
-            self.last_sent_active = Some(decision.active.clone());
-            self.render.send(RenderCommand::SetActive(decision.active));
+        let next = (decision.active, fading(&self.pause_inputs()));
+        if send_to_render && !self.recovering && self.last_sent_active.as_ref() != Some(&next) {
+            self.last_sent_active = Some(next.clone());
+            let (active, fades) = next;
+            // A busy render thread can begin it later.
+            self.fades_until = Instant::now() + Duration::from_nanos(2 * Fade::NS);
+            let look = fades.contains(&true).then_some(FADE_LOOK_INTERVAL_MS);
+            self.set_timer(TIMER_FADE_LOOK, look);
+            self.render.send(RenderCommand::SetActive { active, fades });
         }
         self.sync_ambient(false);
     }
@@ -1232,13 +1305,16 @@ impl App {
             TIMER_FULLSCREEN_POLL,
             TIMER_BREAK_EXPIRY,
             TIMER_WALLPAPER_CHANGE,
+            TIMER_WALLPAPER_CHECK,
+            TIMER_FADE_LOOK,
             TIMER_HESPER_POLL,
             TIMER_MOTION_COVER_PAUSE,
             TIMER_HIDE_FOLLOW,
+            TIMER_HOME,
         ] {
             self.set_timer(id, None);
         }
-        self.hesper_poll_active = false;
+        self.hesper_poll_ms = None;
         self.silence_gates();
         drop(self.hit.take());
         self.render.stop();
@@ -1247,21 +1323,16 @@ impl App {
         if let Some(ambient) = self.ambient.take() {
             ambient.shutdown();
         }
+        // Explorer may have come up only after the last try to reach it.
+        let owed = !self.wallpaper_in_flight && !self.store.settings.wallpaper_before.0.is_empty();
+        let late = || (owed && exit.restores_wallpaper()).then(open_wallpaper_manager);
         // Release `IDesktopWallpaper` before `_com` drops, even when nothing is restored.
-        if let Some(mut manager) = self.wallpaper.take() {
-            let targets = MonitorTarget::from_resolved(&self.resolved_monitors);
-            if let Err(err) = self.store.run_wallpaper(|settings, persist| {
-                restore_wallpaper_on_exit_with(
-                    exit,
-                    &mut manager,
-                    settings,
-                    &targets,
-                    wallpaper::is_restorable_file,
-                    persist,
-                )
-            }) {
-                eprintln!("Wallpaper restore on quit failed: {err}");
-            }
+        if let Some(mut manager) = self.wallpaper.take().or_else(|| late().flatten())
+            && let Err(err) = self.store.run_wallpaper(|settings, persist| {
+                restore_wallpaper_on_exit_with(exit, &mut manager, settings, persist)
+            })
+        {
+            eprintln!("Wallpaper restore on quit failed: {err}");
         }
         // Stop render thread first so DirectComposition surfaces detach before `DestroyWindow`.
         let joined = self.render.shutdown();
@@ -1285,14 +1356,14 @@ impl App {
     }
 }
 
-fn pause_decision(
-    settings: &Settings,
+fn pause_inputs<'a>(
+    settings: &'a Settings,
     foreground: &ForegroundTracker,
     system: SystemState,
-    monitors: &[Rect],
-    monitor_keys: &[String],
-) -> PauseDecision {
-    evaluate_pause(&PauseInputs {
+    monitors: &'a [Rect],
+    monitor_keys: &'a [String],
+) -> PauseInputs<'a> {
+    PauseInputs {
         user_paused: settings.paused,
         on_break: settings.effects_break.is_some(),
         game_active: foreground.game,
@@ -1302,7 +1373,7 @@ fn pause_decision(
         monitors,
         monitor_keys,
         screens_off: &settings.screens_off,
-    })
+    }
 }
 
 enum BorrowApp<R> {
@@ -1363,11 +1434,6 @@ fn drain_deferred() {
         if pending.device_lost {
             let _ = try_with_app(App::on_device_lost);
         }
-        if let Some(generation) = pending.surfaces_dropped {
-            let _ = try_with_app(|app| {
-                overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
-            });
-        }
         if pending.sync_system
             && let Some(state) = with_tls(&WATCHER, Watcher::state)
         {
@@ -1418,10 +1484,6 @@ fn drain_deferred() {
         }
         if pending.sync_wallpaper {
             sync_wallpaper();
-        } else if pending.advance_wallpaper {
-            advance_wallpaper_due();
-        } else if pending.wallpaper_check {
-            refresh_wallpaper_ownership();
         }
     }
 }
@@ -1444,6 +1506,37 @@ fn try_with_app<R>(f: impl FnOnce(&mut App) -> R) -> BorrowApp<R> {
         drain_deferred();
     }
     outcome
+}
+
+/// Whether the wallpaper control is open. Explorer may not answer yet when Mistle starts with
+/// Windows.
+fn open_wallpaper() -> bool {
+    let missing = APP.with(|cell| {
+        let mut slot = cell.try_borrow_mut().ok()?;
+        let app = slot.as_mut()?;
+        let missing = app.store.is_saving() && app.wallpaper.is_none() && !app.wallpaper_in_flight;
+        app.wallpaper_in_flight |= missing;
+        Some(missing)
+    });
+    if missing != Some(true) {
+        return false;
+    }
+    let manager = open_wallpaper_manager();
+    let opened = manager.is_some();
+    let _ = try_with_app(|app| {
+        app.wallpaper_in_flight = false;
+        let next = if let Some(manager) = manager {
+            app.wallpaper_scenes = manager.library().scenes().to_vec();
+            app.wallpaper_library = Some(manager.library().clone());
+            app.wallpaper = Some(manager);
+            app.wallpaper_watch = watch_wallpaper(UiWindow::new(app.control_hwnd));
+            Some(USER_TIMER_MIN)
+        } else {
+            wallpaper_open_delay_ms(&mut app.wallpaper_opening)
+        };
+        app.set_timer(TIMER_WALLPAPER_CHANGE, next);
+    });
+    opened
 }
 
 fn open_wallpaper_manager() -> Option<WinManager> {
@@ -1481,7 +1574,7 @@ enum WallpaperCheckout {
     Unavailable,
 }
 
-fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
+fn checkout_wallpaper_inner() -> WallpaperCheckout {
     APP.with(|cell| {
         let Ok(mut slot) = cell.try_borrow_mut() else {
             return WallpaperCheckout::Busy;
@@ -1491,9 +1584,6 @@ fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
         };
         if app.wallpaper_in_flight {
             return WallpaperCheckout::InFlight;
-        }
-        if require_enabled && !app.store.settings.wallpaper {
-            return WallpaperCheckout::Unavailable;
         }
         let Some(manager) = app.wallpaper.take() else {
             return WallpaperCheckout::Unavailable;
@@ -1509,16 +1599,20 @@ fn checkout_wallpaper_inner(require_enabled: bool) -> WallpaperCheckout {
 }
 
 fn checkout_wallpaper() -> WallpaperCheckout {
-    checkout_wallpaper_inner(false)
+    match checkout_wallpaper_inner() {
+        WallpaperCheckout::Unavailable if open_wallpaper() => checkout_wallpaper_inner(),
+        checkout => checkout,
+    }
 }
 
-fn query_job_ownership(job: &WallpaperJob) -> Vec<(String, bool)> {
-    let owned = if job.settings.wallpaper {
-        job.manager.active_ownership(&job.targets)
+/// Where the moving light finds its picture, and whether Windows said so for every monitor.
+fn query_job_ownership(job: &WallpaperJob) -> (Vec<(String, bool)>, bool) {
+    let (owned, read) = if job.settings.wallpaper {
+        job.manager.shows_scene(&job.targets, job.settings.scene())
     } else {
-        vec![false; job.targets.len()]
+        (vec![false; job.targets.len()], true)
     };
-    pair_wallpaper_ownership(&job.targets, &owned)
+    (pair_wallpaper_ownership(&job.targets, &owned), read)
 }
 
 fn persist_wallpaper_from_checkout(snapshot: &Settings) -> Result<(), String> {
@@ -1539,7 +1633,7 @@ fn persist_wallpaper_from_checkout(snapshot: &Settings) -> Result<(), String> {
 
 fn return_wallpaper(
     manager: WinManager,
-    ownership: Option<Vec<(String, bool)>>,
+    (updates, read): (Vec<(String, bool)>, bool),
     timer_result: Option<(Result<Option<u32>, String>, &str)>,
     ack: Option<(&Server, Client, Command)>,
 ) {
@@ -1553,12 +1647,13 @@ fn return_wallpaper(
         };
         app.wallpaper = Some(manager);
         app.wallpaper_in_flight = false;
-        if let Some(updates) = ownership {
-            app.apply_wallpaper_ownership(&updates);
-        }
+        app.apply_wallpaper_ownership(&updates);
         if let Some((result, what)) = timer_result {
             app.finish_wallpaper_timer(result, what);
         }
+        // Where Windows did not say what it shows, the light asks again. The next picture is not to
+        // wait for that.
+        app.set_timer(TIMER_WALLPAPER_CHECK, (!read).then_some(WALLPAPER_RETRY_MS));
         if let Some((server, client, command)) = ack {
             app.acknowledge(server, client, command);
         }
@@ -1575,7 +1670,7 @@ fn return_wallpaper(
 }
 
 fn sync_wallpaper() {
-    let mut job = match checkout_wallpaper() {
+    let job = match checkout_wallpaper() {
         WallpaperCheckout::Ready(job) => job,
         WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
             defer(|d| d.sync_wallpaper = true);
@@ -1583,63 +1678,18 @@ fn sync_wallpaper() {
         }
         WallpaperCheckout::Unavailable => return,
     };
-    let result = sync_wallpaper_with(
+    let mut job = *job;
+    let result = update_wallpaper(
         &mut job.manager,
         &mut job.settings,
-        &job.targets,
+        None,
         wallpaper::local_time_now(),
         job.wallpaper_time,
-        wallpaper::is_restorable_file,
         persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
-    return_wallpaper(
-        job.manager,
-        Some(ownership),
-        Some((result, "Wallpaper sync failed")),
-        None,
-    );
-}
-
-fn advance_wallpaper_due() {
-    let mut job = match checkout_wallpaper() {
-        WallpaperCheckout::Ready(job) => job,
-        WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
-            defer(|d| d.advance_wallpaper = true);
-            return;
-        }
-        WallpaperCheckout::Unavailable => {
-            let _ = try_with_app(|app| app.set_timer(TIMER_WALLPAPER_CHANGE, None));
-            return;
-        }
-    };
-    let result = advance_wallpaper_with(
-        &mut job.manager,
-        &job.settings,
-        &job.targets,
-        wallpaper::local_time_now(),
-        job.wallpaper_time,
-    );
-    let ownership = query_job_ownership(&job);
-    return_wallpaper(
-        job.manager,
-        Some(ownership),
-        Some((result, "Wallpaper scheduled update failed")),
-        None,
-    );
-}
-
-fn refresh_wallpaper_ownership() {
-    let job = match checkout_wallpaper_inner(true) {
-        WallpaperCheckout::Ready(job) => job,
-        WallpaperCheckout::Busy | WallpaperCheckout::InFlight => {
-            defer(|d| d.wallpaper_check = true);
-            return;
-        }
-        WallpaperCheckout::Unavailable => return,
-    };
-    let ownership = query_job_ownership(&job);
-    return_wallpaper(job.manager, Some(ownership), None, None);
+    let result = Some((result, "Wallpaper sync failed"));
+    return_wallpaper(job.manager, ownership, result, None);
 }
 
 fn apply_wallpaper_command_external(
@@ -1656,24 +1706,24 @@ fn apply_wallpaper_command_external(
             return Err("Desktop wallpaper control is unavailable.".into());
         }
     };
-    let result = apply_wallpaper_command_with(
+    let result = update_wallpaper(
         &mut job.manager,
         &mut job.settings,
-        command,
-        &job.targets,
+        Some(command),
         wallpaper::local_time_now(),
         job.wallpaper_time,
-        wallpaper::is_restorable_file,
         persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
     match result {
         Ok(ms) => {
-            return_wallpaper(job.manager, Some(ownership), Some((Ok(ms), "")), ack);
+            return_wallpaper(job.manager, ownership, Some((Ok(ms), "")), ack);
             Ok(())
         }
         Err(err) => {
-            return_wallpaper(job.manager, Some(ownership), None, None);
+            // What the failed change left behind is still to be put right.
+            let retry = after_wallpaper_sync(None, job.manager.retry).map(|ms| (Ok(Some(ms)), ""));
+            return_wallpaper(job.manager, ownership, retry, None);
             Err(err)
         }
     }
@@ -1716,7 +1766,10 @@ fn apply_command_external(
         let result = app.apply_command(command, now, from);
         if result.is_ok()
             && let (Some(server), Some(client)) = (ack_server, from)
-            && matches!(command, Command::SetPaused { paused: true })
+            && matches!(
+                command,
+                Command::SetPaused { paused: true } | Command::ResetTreePositions
+            )
         {
             app.acknowledge(server, client, command.clone());
         }
@@ -1751,7 +1804,7 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
         IpcEvent::Core(ServerEvent::Joined(client))
         | IpcEvent::Core(ServerEvent::Said(client, Command::Refresh)) => {
             let _ = try_with_app(|app| {
-                if app.login_client.is_none() {
+                if app.login.client.is_none() {
                     app.request_login(None);
                 }
                 let time = app.store.wallpaper_time();
@@ -1759,7 +1812,8 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
                     home.listener.set_wallpaper_time(time);
                 }
                 if let Some(state) = app.state(server) {
-                    server.send(client, app.updates.snapshot(state, time));
+                    app.updates.snapshot(&state, time);
+                    server.send(client, &Message::State(Box::new(state)));
                 }
             });
         }
@@ -1810,7 +1864,8 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
 }
 
 fn drain_ipc() {
-    loop {
+    // Yield to the message loop even if readers keep filling the queue.
+    for _ in 0..MAX_QUEUED {
         match next_ipc_event() {
             BorrowApp::Ran(Some((server, event))) => {
                 if matches!(event, IpcEvent::Core(ServerEvent::Said(_, Command::Quit))) {
@@ -1830,6 +1885,7 @@ fn drain_ipc() {
 }
 
 fn drain_render_events() {
+    let mut refusals = Vec::new();
     let outcome = APP.with(|cell| {
         let Ok(mut slot) = cell.try_borrow_mut() else {
             return BorrowApp::Busy;
@@ -1847,6 +1903,9 @@ fn drain_render_events() {
         let mut changed = false;
         for event in events {
             match event {
+                RenderEvent::SurfacesDropped(generation) => {
+                    overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
+                }
                 RenderEvent::CatUnavailable => {
                     if let Some(hit) = app.hit.as_mut() {
                         hit.cancel_cat(None);
@@ -1854,8 +1913,15 @@ fn drain_render_events() {
                     app.desktop.cancel_cat(None);
                     changed = true;
                 }
-                RenderEvent::Hover { key, monitor, area } => {
-                    if let Some(hit) = app.hit.as_mut() {
+                RenderEvent::Hover {
+                    key,
+                    monitor,
+                    area,
+                    active_gate,
+                } => {
+                    if let Some(hit) = app.hit.as_mut()
+                        && (area.is_none() || active_gate.load(Acquire))
+                    {
                         hit.hover(key, monitor, area);
                     }
                 }
@@ -1894,7 +1960,7 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None => eprintln!("Snowball action failed: {reason}"),
+                    None => refusals.push((Action::Make, reason)),
                 },
                 RenderEvent::EventStatusChanged { event, covered } => {
                     app.current_event = event;
@@ -1917,7 +1983,8 @@ fn drain_render_events() {
                             );
                         }
                     }
-                    None => eprintln!("Event {request:?} failed: {reason}"),
+                    None if request == Event::Hesper => refusals.push((Action::Invite, reason)),
+                    None => refusals.push((Action::Plow, reason)),
                 },
                 RenderEvent::HesperStarted => {
                     app.desktop.hesper_started(
@@ -1946,9 +2013,11 @@ fn drain_render_events() {
         BorrowApp::Busy => defer(|d| d.render_events = true),
         BorrowApp::Absent => {}
     }
+    refused(&refusals);
 }
 
 fn poll_hesper_surprise() {
+    let read_at = Instant::now();
     let idle = objects::system_idle_duration();
     let ran = APP.with(|cell| {
         let Ok(slot) = cell.try_borrow() else {
@@ -1964,12 +2033,13 @@ fn poll_hesper_surprise() {
             && app.store.settings.hesper_auto()
             && app.event_available()
             && app.current_event == Event::Idle
+            && app.tracker.has_fresh_snapshot()
             && let Some(preferred) = app.desktop.poll_hesper_ready(
                 Duration::from_secs_f64(stats::since_start()),
                 local_calendar_now(),
                 idle,
                 Activity {
-                    power_allows: !app.system.power.saving(),
+                    power_allows: app.system.power.allows_surprises(),
                     event_running: false,
                     window_held: false,
                     object_held: app.desktop.holding(),
@@ -1979,8 +2049,7 @@ fn poll_hesper_surprise() {
             app.render.send(RenderCommand::StartEvent {
                 request: Event::Hesper,
                 from: None,
-                preferred,
-                surprise: true,
+                surprise: Some(Surprise { preferred, read_at }),
             });
         }
         true
@@ -2016,7 +2085,7 @@ fn drain_login() {
 
 pub(crate) fn on_watcher_change(change: Change) {
     match try_with_app(|app| app.on_system_change(change)) {
-        BorrowApp::Ran(true) => advance_wallpaper_due(),
+        BorrowApp::Ran(true) => sync_wallpaper(),
         BorrowApp::Ran(false) | BorrowApp::Absent => {}
         BorrowApp::Busy => defer(|d| match change {
             Change::State(_) => d.sync_system = true,
@@ -2031,7 +2100,7 @@ fn handle_time_change() {
         app.tray_synced = None;
         app.sync_ambient(true);
     }) {
-        BorrowApp::Ran(()) => advance_wallpaper_due(),
+        BorrowApp::Ran(()) => sync_wallpaper(),
         BorrowApp::Busy => defer(|d| d.time_changed = true),
         BorrowApp::Absent => {}
     }
@@ -2044,7 +2113,7 @@ fn handle_explorer_restarted() {
     }) {
         BorrowApp::Ran(settings) => {
             TASKBAR_HOOK.set(EventHook::taskbar());
-            refresh_wallpaper_ownership();
+            sync_wallpaper();
             // The new one shows the taskbar and the icons, and cannot bring the windows back.
             if hide::active() {
                 show_else();
@@ -2204,10 +2273,30 @@ fn tray_anchor_or_cursor() -> Option<(i32, i32)> {
         .or_else(read_cursor_pos)
 }
 
+/// The displays and the apps' windows as they are. While the graphics card is away, the app can
+/// still hold an older layout.
+struct Desktop {
+    displays: Vec<Rect>,
+    windows: Vec<WindowCandidate>,
+}
+
+impl Desktop {
+    fn now() -> Self {
+        let windows = tracking::app_windows();
+        Self {
+            displays: (displays::monitors().iter())
+                .map(|m| m.frame.into())
+                .collect(),
+            windows: windows.into_iter().map(|(_, app)| app).collect(),
+        }
+    }
+}
+
 fn build_panel() -> Panel {
     // `WM_TIMER` is low-priority in Win32; expire an overdue break before rendering the menu.
     let anchor = tray_anchor_or_cursor();
-    let (settings, status, event, event_available, can_remove, can_undo_remove) =
+    let desktop = Desktop::now();
+    let (settings, status, event, event_available, can_remove, can_undo_remove, can_hide_else) =
         match try_with_app(|app| {
             if app
                 .store
@@ -2229,7 +2318,9 @@ fn build_panel() -> Panel {
                     .monitors
                     .iter()
                     .any(|m| app.desktop.removal_counts(&m.key).is_some());
-            let can_undo_remove = !app.desktop.undo_counts().is_empty();
+            let removed = app.desktop.undo_counts();
+            let can_undo_remove =
+                (app.enabled_screens().iter()).any(|(key, _)| removed.contains_key(key));
             (
                 app.store.settings.clone(),
                 app.status(),
@@ -2237,6 +2328,7 @@ fn build_panel() -> Panel {
                 app.event_available(),
                 can_remove,
                 can_undo_remove,
+                app.on_desktop(&desktop, anchor),
             )
         }) {
             BorrowApp::Ran(state) => state,
@@ -2244,6 +2336,7 @@ fn build_panel() -> Panel {
                 Settings::default(),
                 PanelState::Starting.status(false, false),
                 Event::Idle,
+                false,
                 false,
                 false,
                 false,
@@ -2257,6 +2350,7 @@ fn build_panel() -> Panel {
         can_remove,
         resolve_home_exe_current().is_some(),
         can_undo_remove,
+        can_hide_else,
         hide::active(),
         |ms| LocalTime::resolve(ms, utc_ms_to_local_time).minutes_of_day(),
     )
@@ -2283,7 +2377,7 @@ fn handle_action(action: Action) {
         let anchor = tray_anchor_or_cursor();
         match try_with_app(|app| app.make_snowball_from_tray(anchor)) {
             BorrowApp::Ran(Ok(())) | BorrowApp::Absent => {}
-            BorrowApp::Ran(Err(err)) => eprintln!("Ignoring action {action:?}: {err}"),
+            BorrowApp::Ran(Err(err)) => refused(&[(action, &err)]),
             BorrowApp::Busy => eprintln!("Skipping action {action:?}: UI state busy"),
         }
         return;
@@ -2322,7 +2416,7 @@ fn handle_action(action: Action) {
                     None => SnowballScope::All,
                 };
                 if let Err(err) = desktop.clear(scope, Some(counts)) {
-                    eprintln!("Could not remove snowballs: {err}");
+                    refused(&[(action, &err)]);
                 }
                 let _ = try_with_app(|_| ());
             }
@@ -2338,23 +2432,37 @@ fn handle_action(action: Action) {
         }
     };
     if let Err(err) = apply_command_external(&command, break_clock(), None, None) {
-        eprintln!("Ignoring action {action:?}: {err}");
+        refused(&[(action, &err)]);
+    }
+}
+
+/// Says why actions from the menu did nothing.
+fn refused(refusals: &[(Action, &str)]) {
+    for (action, reason) in refusals {
+        eprintln!("Ignoring action {action:?}: {reason}");
+    }
+    if let Some((title, text)) = refusal_notice(refusals) {
+        with_tls(&TRAY, |tray| tray.notify(title, &text));
     }
 }
 
 fn hide_else() {
-    let BorrowApp::Ran((control, Some(settings))) = try_with_app(|app| {
-        if !hide::active() {
-            app.layout_shown = Some(app.layout.clone());
-            app.taskbar_due = None;
+    let anchor = tray_anchor_or_cursor();
+    let desktop = Desktop::now();
+    let BorrowApp::Ran(Some((control, settings))) = try_with_app(|app| {
+        // A full-screen app can have come up while the menu was open.
+        if hide::active() || !app.on_desktop(&desktop, anchor) {
+            return None;
         }
-        (app.control_hwnd, app.store.path.clone())
+        app.layout_shown = Some(app.layout.clone());
+        app.taskbar_due = None;
+        Some((app.control_hwnd, app.store.path.clone()?))
     }) else {
         return;
     };
-    let esc = hide::start(control, &settings);
+    hide::start(control, &settings);
     if hide::active() {
-        let back = if esc {
+        let back = if hide::hears_esc() {
             "Press Esc to show it again"
         } else {
             "Choose Show Everything from the Mistle icon to bring it back"
@@ -2374,14 +2482,17 @@ fn show_else() {
 }
 
 fn shutdown_app(post_quit: bool, exit: ExitKind) {
-    let app = match APP.with(|cell| cell.try_borrow_mut().map(|mut slot| slot.take())) {
-        Ok(app) => app,
-        Err(_) => {
-            if post_quit {
-                defer(|d| d.record_quit(exit));
-            }
-            return;
+    let app = APP.with(|cell| {
+        let mut slot = cell.try_borrow_mut().ok()?;
+        let changing = slot.as_ref().is_some_and(|app| app.wallpaper_in_flight);
+        // The user's picture can only come back once the call that is changing it is over.
+        (!changing || !exit.restores_wallpaper()).then(|| slot.take())
+    });
+    let Some(app) = app else {
+        if post_quit {
+            defer(|d| d.record_quit(exit));
         }
+        return;
     };
     let exit = DEFERRED
         .with(|cell| cell.get().quit_requested)
@@ -2554,13 +2665,13 @@ fn run_inner(options: Options) -> Result<(), String> {
         is_foreground_game(&mut game_cache, pid, own_pid)
     });
     let initial_config = store.snow_config(initial_system);
-    let initial_decision = pause_decision(
+    let initial_decision = evaluate_pause(&pause_inputs(
         &store.settings,
         &foreground,
         initial_system,
         &built.rects,
         &built.keys,
-    );
+    ));
     // Pre-initialize active gates from the initial pause decision so overlays are never
     // transiently gated off on the first render tick.
     for (i, gate) in built.active_gates.iter().enumerate() {
@@ -2606,7 +2717,6 @@ fn run_inner(options: Options) -> Result<(), String> {
         tracking_base,
         ui_window,
         WM_APP_DEVICE_LOST,
-        WM_APP_SURFACES_DROPPED,
         WM_APP_RENDER_EVENT,
     )
     .map_err(|err| format!("Cannot start Mistle: {err}"))?;
@@ -2614,12 +2724,6 @@ fn run_inner(options: Options) -> Result<(), String> {
     TRACKING_PENDING.with(|cell| *cell.borrow_mut() = Some(tracking_pending));
     let mut pause_events = PauseEventTracker::default();
     pause_events.reset(built.rects.len(), stats::since_start());
-    let initial_wallpaper_time = store.wallpaper_time();
-    let home = if saving {
-        Home::listen(ui_window, initial_wallpaper_time)
-    } else {
-        None
-    };
     let ambient = saving.then(ambient::Controller::new);
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -2646,7 +2750,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             render_events,
             current_event: Event::Idle,
             covered_visit: false,
-            hesper_poll_active: false,
+            hesper_poll_ms: None,
             tracker,
             tracking_base,
             tracking_active: initial_decision.tracking_active,
@@ -2654,6 +2758,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             panel_state: initial_decision.state,
             pause_events,
             last_sent_active: None,
+            fades_until: Instant::now(),
             tray_synced: None,
             recovery_attempts: 0,
             gpu_recovery_attempts: 0,
@@ -2664,6 +2769,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             wallpaper_library: None,
             wallpaper_owned: Vec::new(),
             wallpaper_in_flight: false,
+            wallpaper_opening: WALLPAPER_OPENING,
             wallpaper_scenes: Vec::new(),
             ambient,
             last_motion: None,
@@ -2672,18 +2778,19 @@ fn run_inner(options: Options) -> Result<(), String> {
             motion_cover_paused: Vec::new(),
             login: LoginState::default(),
             login_slot: Arc::new(LoginSlot::new()),
-            login_client: None,
             reports,
-            home,
+            home: None,
+            home_retry: RetryBackoff::REFUSED,
             updates: StateUpdates::default(),
         });
     });
+    let _ = try_with_app(App::listen_for_home);
 
     WATCHER.with(|cell| *cell.borrow_mut() = Some(watcher));
     FOREGROUND_HOOK.set(EventHook::foreground());
     TASKBAR_HOOK.set(EventHook::taskbar());
 
-    let wallpaper = saving.then(open_wallpaper_manager).flatten();
+    let wallpaper_open = open_wallpaper();
     // Poll notification state fresh after COM/shell startup and schedule a short follow-up poll
     // so transient MSIX/Start Menu dismissal settles cleanly.
     with_tls(&WATCHER, Watcher::poll_notification_and_schedule_followup);
@@ -2700,16 +2807,12 @@ fn run_inner(options: Options) -> Result<(), String> {
         // Re-read foreground after installing `FOREGROUND_HOOK` so any switch during startup is
         // never missed.
         app.refresh_foreground_local();
-        if let Some(manager) = wallpaper {
-            app.wallpaper_scenes = manager.library().scenes().to_vec();
-            app.wallpaper_library = Some(manager.library().clone());
-            app.wallpaper = Some(manager);
-            app.wallpaper_watch = watch_wallpaper(ui_window);
-        }
         app.sync_pause_and_tracking();
         app.request_login(None);
     });
-    sync_wallpaper();
+    if wallpaper_open {
+        sync_wallpaper();
+    }
     // Skip tray creation in `--measure` mode so it never collides with a running agent's GUID.
     if saving
         && let BorrowApp::Ran(Some((status, user_paused))) = try_with_app(App::take_tray_update)
@@ -2834,21 +2937,13 @@ unsafe extern "system" fn control_wnd_proc(
                 defer(|d| d.device_lost = true);
             }
         }
-        WM_APP_SURFACES_DROPPED => {
-            let generation = wparam.0;
-            if matches!(
-                try_with_app(|app| {
-                    overlay::replacement::acknowledge(&mut app.retiring_overlays, generation);
-                }),
-                BorrowApp::Busy
-            ) {
-                defer(|d| d.record_surfaces_dropped(generation));
-            }
-        }
         WM_HOTKEY => show_else(),
         WM_APP_LOGIN_RESULT => drain_login(),
-        WM_APP_IPC => drain_ipc(),
-        WM_APP_WALLPAPER_CHECK => refresh_wallpaper_ownership(),
+        WM_APP_IPC => {
+            IPC_PENDING.swap(false, AcqRel);
+            drain_ipc();
+        }
+        WM_APP_WALLPAPER_CHECK => sync_wallpaper(),
         WM_APP_TIME_CHANGE => handle_time_change(),
         WM_APP_EXPLORER_RESTARTED => handle_explorer_restarted(),
         WM_APP_RENDER_EVENT => drain_render_events(),
@@ -2866,11 +2961,15 @@ unsafe extern "system" fn control_wnd_proc(
                     defer(|d| d.check_break = true);
                 }
             }
-            TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
+            TIMER_WALLPAPER_CHANGE | TIMER_WALLPAPER_CHECK => sync_wallpaper(),
+            TIMER_FADE_LOOK => look_during_fade(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
+            TIMER_HOME => {
+                let _ = try_with_app(App::listen_for_home);
+            }
             TIMER_HIDE_FOLLOW => {
                 apply_timer(hwnd, TIMER_HIDE_FOLLOW, None);
-                if hide::follow(TIMER_HIDE_FOLLOW, false) {
+                if hide::follow(TIMER_HIDE_FOLLOW, false, None) {
                     show_else();
                 }
             }
@@ -2893,6 +2992,17 @@ unsafe extern "system" fn control_wnd_proc(
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+/// While the user's pause fades the snow out, an app can still fill the screen, and by then no
+/// window event tells of that.
+fn look_during_fade() {
+    refresh_foreground(false);
+    let _ = try_with_app(|app| {
+        if app.fades_until <= Instant::now() {
+            app.set_timer(TIMER_FADE_LOOK, None);
+        }
+    });
 }
 
 /// Refreshes foreground window rect and game state, notifying `Watcher` outside any `APP` borrow.
@@ -2993,7 +3103,7 @@ fn break_clock() -> Clock {
     )
 }
 
-fn local_calendar_now() -> Calendar {
+pub(super) fn local_calendar_now() -> Calendar {
     let unix_ms = system_time_to_unix_ms(SystemTime::now());
     let local = LocalTime::resolve(unix_ms, utc_ms_to_local_time);
     objects::local_calendar_from_ymd(local.year, local.month, local.day, unix_ms / 1_000)

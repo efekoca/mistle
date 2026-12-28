@@ -2,9 +2,9 @@
 //!
 //! Windows 11 broadcasts nothing when a picture is picked in Settings or set through
 //! `IDesktopWallpaper`, but it always keeps a copy of the new one in the Themes folder. It names it
-//! under `HKCU\Control Panel\Desktop` too, but tells a packaged app nothing about that key.
+//! under `HKCU\Control Panel\Desktop` too, but tells a packaged app nothing about that key. A new
+//! fit alone can leave every file as it is, so its value there is read now and then.
 
-use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -14,11 +14,18 @@ use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
     FindFirstChangeNotificationW, FindNextChangeNotification,
 };
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
-use windows::core::HSTRING;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
+use windows::core::{HSTRING, w};
 
 /// One pick writes several files. Explorer names the new picture about 30 ms after the last.
 const SETTLE_MS: u32 = 200;
+/// How often to read the fit and the desktop ID.
+const LOOK_MS: u32 = 2_000;
+
+/// The chosen fit, a number of a few digits.
+fn read_fit() -> [u16; 8] {
+    super::win::desktop_text(w!("WallpaperStyle"))
+}
 
 struct Event(HANDLE);
 // Win32 events can be waited on and signaled concurrently from any thread.
@@ -47,11 +54,12 @@ struct Changes(HANDLE);
 unsafe impl Send for Changes {}
 
 impl Changes {
-    fn first(folder: &OsStr) -> Result<Self, String> {
+    fn first(folder: Option<&HSTRING>) -> Result<Self, String> {
+        let folder = folder.ok_or("APPDATA is not set")?;
         unsafe {
             FindFirstChangeNotificationW(
-                &HSTRING::from(folder),
-                false,
+                folder,
+                true,
                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
             )
         }
@@ -82,21 +90,26 @@ pub struct Watch {
 impl Watch {
     /// Calls `on_change` from its own thread after the desktop picture may have changed.
     pub fn start(on_change: impl Fn() + Send + 'static) -> Result<Self, String> {
-        let roaming = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
-        Self::start_in(
-            &Path::new(&roaming).join(r"Microsoft\Windows\Themes"),
-            on_change,
-        )
+        // Switching between identical pictures can leave the files alone.
+        let read = || (read_fit(), super::win::desktops());
+        Self::start_in(super::themes_folder().as_deref(), read, on_change)
     }
 
-    fn start_in(folder: &Path, on_change: impl Fn() + Send + 'static) -> Result<Self, String> {
-        let changes = Changes::first(folder.as_os_str())?;
+    fn start_in<T: PartialEq>(
+        folder: Option<&Path>,
+        read: impl Fn() -> T + Send + 'static,
+        on_change: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
+        let folder = folder.map(|folder| HSTRING::from(folder.as_os_str()));
+        let changes = Changes::first(folder.as_ref())
+            .inspect_err(|err| eprintln!("Only the wallpaper's fit is watched for now: {err}"))
+            .ok();
         let stop = Arc::new(Event::new()?);
         let thread_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("mistle-wallpaper-watch".to_owned())
             .spawn(move || {
-                if let Err(err) = run(&changes, &thread_stop, on_change) {
+                if let Err(err) = run(folder.as_ref(), changes, &thread_stop, read, on_change) {
                     eprintln!("Desktop wallpaper watch stopped: {err}");
                 }
             })
@@ -123,22 +136,40 @@ impl Drop for Watch {
     }
 }
 
-fn run(changes: &Changes, stop: &Event, on_change: impl Fn()) -> Result<(), String> {
+/// Without `changes` the folder is tried again at every look.
+fn run<T: PartialEq>(
+    folder: Option<&HSTRING>,
+    mut changes: Option<Changes>,
+    stop: &Event,
+    read: impl Fn() -> T,
+    on_change: impl Fn(),
+) -> Result<(), String> {
     const STOP: WAIT_EVENT = WAIT_OBJECT_0;
     const CHANGED: WAIT_EVENT = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
 
-    let mut wait_ms = INFINITE;
+    let mut last = read();
+    let mut wait_ms = LOOK_MS;
     loop {
-        match unsafe { WaitForMultipleObjects(&[stop.0, changes.0], false, wait_ms) } {
+        let handles: Vec<_> = [stop.0]
+            .into_iter()
+            .chain(changes.as_ref().map(|c| c.0))
+            .collect();
+        match unsafe { WaitForMultipleObjects(&handles, false, wait_ms) } {
             CHANGED => {
-                changes.next()?;
+                changes = changes.filter(|c| c.next().is_ok());
                 wait_ms = SETTLE_MS;
             }
             WAIT_TIMEOUT => {
-                wait_ms = INFINITE;
-                on_change();
+                let now = read();
+                let watched = changes.is_some();
+                changes = changes.or_else(|| Changes::first(folder).ok());
+                if wait_ms == SETTLE_MS || now != last || changes.is_some() != watched {
+                    on_change();
+                }
+                (last, wait_ms) = (now, LOOK_MS);
             }
             STOP => return Ok(()),
+            _ if changes.is_some() => changes = None,
             other => return Err(format!("waiting failed: {:#x}", other.0)),
         }
     }
@@ -148,6 +179,7 @@ fn run(changes: &Changes, stop: &Event, on_change: impl Fn()) -> Result<(), Stri
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
 
@@ -156,9 +188,9 @@ mod tests {
     struct TempFolder(PathBuf);
 
     impl TempFolder {
-        fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(format!("mistle-wallpaper-watch-{}", std::process::id()));
+        fn new(name: &str) -> Self {
+            let name = format!("mistle-wallpaper-watch-{name}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -171,26 +203,72 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_burst_of_writes_once_and_keeps_watching() {
-        let folder = TempFolder::new();
+    fn reports_a_burst_of_writes_or_a_new_fit_once_and_keeps_watching() {
+        let folder = TempFolder::new("burst");
+        fs::create_dir_all(folder.0.join("CachedFiles")).unwrap();
+        let chosen = Arc::new(AtomicU16::new(10));
+        let fit = {
+            let chosen = Arc::clone(&chosen);
+            move || [chosen.load(Relaxed); 8]
+        };
         let (tx, rx) = mpsc::channel();
-        let watch = Watch::start_in(&folder.0, move || tx.send(()).unwrap()).unwrap();
-        for text in ["first", "second"] {
-            fs::write(folder.0.join("slideshow.ini"), text).unwrap();
-            fs::write(folder.0.join("TranscodedWallpaper"), text).unwrap();
+        let watch = Watch::start_in(Some(&folder.0), fit, move || tx.send(()).unwrap()).unwrap();
+        let heard_once = || {
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert_eq!(
-                rx.recv_timeout(Duration::from_millis(500)),
-                Err(RecvTimeoutError::Timeout)
-            );
+            let quiet = Duration::from_millis(u64::from(LOOK_MS) + 500);
+            assert_eq!(rx.recv_timeout(quiet), Err(RecvTimeoutError::Timeout));
+        };
+        for files in [
+            ["slideshow.ini", "TranscodedWallpaper"],
+            [r"CachedFiles\POS2.jpg", r"CachedFiles\POS4.jpg"],
+        ] {
+            for file in files {
+                fs::write(folder.0.join(file), file).unwrap();
+            }
+            heard_once();
         }
+        // A new fit alone.
+        chosen.store(6, Relaxed);
+        heard_once();
         drop(watch);
         assert_eq!(rx.recv(), Err(mpsc::RecvError), "the thread has ended");
     }
 
     #[test]
-    fn a_missing_folder_is_an_error() {
-        let missing = std::env::temp_dir().join("mistle-wallpaper-watch-missing");
-        assert!(Watch::start_in(&missing, || {}).is_err());
+    fn the_fit_is_watched_without_a_folder() {
+        let chosen = Arc::new(AtomicU16::new(4));
+        let fit = {
+            let chosen = Arc::clone(&chosen);
+            move || [chosen.load(Relaxed); 8]
+        };
+        let (tx, rx) = mpsc::channel();
+        let _watch = Watch::start_in(None, fit, move || tx.send(()).unwrap()).unwrap();
+        let look = Duration::from_millis(u64::from(LOOK_MS) + 500);
+        assert_eq!(rx.recv_timeout(look), Err(RecvTimeoutError::Timeout));
+        chosen.store(6, Relaxed);
+        rx.recv_timeout(look).unwrap();
+    }
+
+    #[test]
+    fn the_fit_is_read_from_the_registry() {
+        let fit = read_fit();
+        let digits = fit.iter().take_while(|&&c| c != 0);
+        assert!(digits.clone().count() > 0 && digits.copied().all(|c| (48..58).contains(&c)));
+    }
+
+    #[test]
+    fn a_missing_folder_is_watched_once_it_is_there() {
+        let folder = TempFolder::new("missing");
+        fs::remove_dir(&folder.0).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let fit = || [0u16; 8];
+        let _watch = Watch::start_in(Some(&folder.0), fit, move || tx.send(()).unwrap()).unwrap();
+        let look = Duration::from_millis(u64::from(LOOK_MS) + 500);
+        assert_eq!(rx.recv_timeout(look), Err(RecvTimeoutError::Timeout));
+
+        fs::create_dir(&folder.0).unwrap();
+        rx.recv_timeout(look).unwrap();
+        fs::write(folder.0.join("TranscodedWallpaper"), "new").unwrap();
+        rx.recv_timeout(look).unwrap();
     }
 }

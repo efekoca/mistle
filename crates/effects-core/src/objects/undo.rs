@@ -7,27 +7,26 @@ pub(super) struct Removed {
     /// True for a whole-screen `clear()`, false to add back what broke.
     replace: bool,
     shatters: Vec<u64>,
-    /// The pass of the snowplow that broke them.
-    pass: Option<u64>,
+    /// Broken by the pass still underway.
+    plowing: bool,
 }
 
 impl Desks {
-    /// Only what one run of the snowplow breaks comes back together. It crosses every display,
-    /// and each counts its own passes.
+    /// Only the last vehicle leaving ends a pass. A blade can lose contact mid-run.
+    pub fn finish_plow(&mut self) {
+        for removed in self.removed.values_mut() {
+            removed.plowing = false;
+        }
+    }
+
     pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo) {
-        self.removed.retain(|k, removed| {
-            shatter.pass.is_some()
-                && if k == key {
-                    removed.pass == shatter.pass
-                } else {
-                    removed.pass.is_some()
-                }
-        });
+        self.removed
+            .retain(|_, removed| shatter.plowed && removed.plowing);
         let removed = self.removed.entry(key.to_owned()).or_default();
         removed.saved.push(shatter.saved);
         removed.material.extend(shatter.material);
         removed.shatters.push(shatter.shatter_id);
-        removed.pass = shatter.pass;
+        removed.plowing = shatter.plowed;
     }
 
     /// Apply a removal that has already been saved, without queuing a second write.
@@ -138,7 +137,7 @@ impl Desks {
             }
             let mut restored_saved = removed.saved.clone();
             if !removed.replace && !existing.is_empty() {
-                let probe = Desk::new(size[0], size[1], &existing);
+                let mut probe = Desk::new(size[0], size[1], &existing);
                 for saved in &mut restored_saved {
                     let widest = saved.radii.iter().copied().fold(0.0, f64::max);
                     let height: f64 = saved.radii.iter().map(|r| 2.0 * r).sum();
@@ -151,6 +150,7 @@ impl Desks {
                     {
                         saved.x = x;
                     }
+                    probe.place(vec![Ball::new(saved.x, widest)]);
                 }
             }
             let mut desk = Desk::new(size[0], size[1], &restored_saved);
@@ -189,7 +189,7 @@ impl Desks {
                     desk.undone_shatters.extend(shatters);
                     desk.before_drag = None;
                 }
-                desk.last_dock = None;
+                desk.check_support = true;
                 desk.snowballs_edited = false;
             });
             self.removed.insert(key, Removed::default());
@@ -229,6 +229,41 @@ mod tests {
         desks
             .undo_removal(&[(key.into(), SIZE)], |_| Ok(()))
             .unwrap()
+    }
+
+    #[test]
+    fn undo_makes_room_for_a_dock_that_arrived_while_the_ball_was_gone() {
+        let mut desks = desks();
+        desks.clear(SnowballScope::All);
+        let dock = Some(Rect::new(505., 420., 240., 80.));
+        desks.desk("A", SIZE, |d| d.step_on_desktop(0., dock, &[]));
+        undo(&mut desks, "A");
+        desks.desk("A", SIZE, |d| {
+            d.step_on_desktop(1. / 30., dock, &[]);
+            assert_eq!(d.balls().find(|b| b.r == 12.).unwrap().x, 493.);
+        });
+    }
+
+    #[test]
+    fn undo_while_paused_does_not_leave_a_survivor_on_a_missing_dock() {
+        let mut desks = desks();
+        desks.desk("A", SIZE, |d| {
+            d.step_on_desktop(0., Some(Rect::new(200., 420., 500., 80.)), &[]);
+            d.plow(
+                Some(Blade {
+                    path: [288., 303.],
+                    on_dock: true,
+                }),
+                1. / 30.,
+            );
+        });
+        assert_eq!(undo(&mut desks, "A").loose, 1);
+        desks.desk("A", SIZE, |d| {
+            for _ in 0..60 {
+                d.step_on_desktop(1. / 30., None, &[]);
+            }
+            assert_eq!(d.balls().find(|b| b.x == 500.).unwrap().y, 488.);
+        });
     }
 
     #[test]

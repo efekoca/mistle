@@ -114,6 +114,25 @@ fn a_ball_stuck_at_a_wall_passes_behind_her() {
 }
 
 #[test]
+fn the_taskbar_leaves_no_way_through_the_wall() {
+    for gap in [0f64, 12., 30.] {
+        let mut d = desk(&[(gap + 20., &[20.])]);
+        let dock = Some(Rect::new(gap, 430., 1000. - gap, 70.));
+        let body = cat(gap + 52., 430.);
+        settle(&mut d, &body, dock);
+        assert!(overlap(&d, &body) <= FUR);
+    }
+}
+
+#[test]
+fn the_taskbar_on_the_side_stops_a_pushed_ball() {
+    let mut d = desk(&[(100., &[20.])]);
+    let body = cat(100., FLOOR);
+    settle(&mut d, &body, Some(Rect::new(0., 0., 64., 500.)));
+    assert!(overlap(&d, &body) <= FUR);
+}
+
+#[test]
 fn a_snowman_stays_and_stops_the_ball_that_is_pushed_at_it() {
     let mut desk = desk(&[(560., &[24., 16.]), (518., &[8.])]);
     let (man, ball) = (desk.saved()[0].x, 8.);
@@ -163,7 +182,7 @@ fn on_the_dock_she_pushes_a_ball_off_the_open_end_and_it_rolls_over_the_corner()
 fn a_ball_let_go_over_the_corner_of_the_dock_comes_down_beside_it() {
     let dock = Some(Rect::new(200., 430., 600., 70.));
     for r in [8., 20., 45.] {
-        for past in [0.5, 5., 15.] {
+        for past in [0., 0.5, 5., 15.] {
             let mut desk = desk(&[(900., &[r])]);
             desk.step_on_desktop(DT, dock, &[]);
             assert!(desk.grab([900., FLOOR - r], 0.));
@@ -173,10 +192,83 @@ fn a_ball_let_go_over_the_corner_of_the_dock_comes_down_beside_it() {
                 desk.step_on_desktop(DT, dock, &[]);
             }
             let b = desk.balls().next().unwrap();
+            assert!(!desk.has_flights(), "{r} {past}: {b:?}");
             assert_eq!(b.y, FLOOR - r);
             assert!(b.x >= 800. + r - 0.01, "{r} {past}: {b:?}");
         }
     }
+}
+
+#[test]
+fn a_ball_too_wide_for_the_gap_settles_on_the_dock() {
+    for edge in [961., 965., 968., 980.] {
+        let dock = Some(Rect::new(200., 430., edge - 200., 70.));
+        let mut desk = desk(&[(100., &[20.])]);
+        desk.step_on_desktop(DT, dock, &[]);
+        assert!(desk.grab([100., FLOOR - 20.], 0.));
+        desk.drag([980., 300.], 0.1);
+        desk.release(0.5);
+        let mut x = 980.;
+        for _ in 0..600 {
+            desk.step_on_desktop(DT, dock, &[]);
+            let next = desk.balls().next().unwrap().x;
+            assert!((next - x).abs() < 5., "{x} to {next}");
+            x = next;
+        }
+        let b = desk.balls().next().unwrap();
+        assert!(!desk.has_flights(), "{edge}: {b:?}");
+        if edge >= 968. {
+            assert!(b.x < edge && b.y == 410.);
+        } else {
+            assert_eq!(b.y, FLOOR - b.r);
+        }
+    }
+}
+
+#[test]
+fn a_growing_dock_clears_every_ball_of_the_row() {
+    // The small one first, then between two wide ones.
+    for (end, balls) in [
+        (800., &[(796., &[8.][..]), (841., &[60.][..])][..]),
+        (
+            620.,
+            &[(665., &[60.][..]), (709., &[8.][..]), (786., &[60.][..])][..],
+        ),
+    ] {
+        let mut d = desk(balls);
+        for right in [end - 20., end, end] {
+            d.step_on_desktop(DT, Some(Rect::new(200., 430., right - 200., 70.)), &[]);
+        }
+        let row: Vec<_> = d.balls().collect();
+        assert_eq!(row.len(), balls.len());
+        for (i, a) in row.iter().enumerate() {
+            assert!(a.x - a.r >= end, "{a:?} in the glass");
+            for b in &row[..i] {
+                let apart = (a.x - b.x).abs();
+                assert!(apart >= touch(*a, *b) - 0.001, "{a:?} in {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_growing_dock_cannot_push_two_balls_into_the_same_spot() {
+    for end in [950., 970.] {
+        let mut d = desk(&[(920., &[20.]), (960., &[20.])]);
+        for right in [900., end] {
+            d.step_on_desktop(DT, Some(Rect::new(200., 430., right - 200., 70.)), &[]);
+        }
+        let mut balls = d.balls();
+        let (a, b) = (balls.next().unwrap(), balls.next().unwrap());
+        assert!((a.x - b.x).abs() >= 40., "{} {}", a.x, b.x);
+    }
+    let mut d = desk(&[(800., &[20.])]);
+    d.step_on_desktop(DT, Some(Rect::new(200., 430., 600., 70.)), &[]);
+    assert_eq!(d.balls().next().unwrap().x, 820.);
+
+    let mut d = desk(&[(965., &[20.])]);
+    d.step_on_desktop(DT, Some(Rect::new(200., 430., 765., 70.)), &[]);
+    assert_eq!(d.balls().next().unwrap().x, 980.);
 }
 
 #[test]
@@ -227,12 +319,7 @@ fn a_ball_changes_sides_only_clear_of_her() {
 fn a_ball_before_the_cat_is_the_one_under_the_pointer() {
     let at = [320., 480.];
     let mut desk = desk(&[(700., &[20.])]);
-    let mut target = CatTarget::new([320., FLOOR], [1000., FLOOR]);
-    target.push_part(CatPart {
-        center: at,
-        axes: [14., 14.],
-        rotation: [1., 0.],
-    });
+    let target = crate::objects::cat::tests::target([320., FLOOR], [1000., FLOOR], |_, _| true);
     let kind = |desk: &Desk| {
         desk.hit_area(at, &[], None, ObjectLayer::Front, false)
             .unwrap()

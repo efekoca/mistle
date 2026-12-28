@@ -18,6 +18,7 @@ pub use effects_core::objects::{HitArea, SnowballScope};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -27,7 +28,7 @@ use effects_core::Window;
 use effects_core::hesper_schedule::{self, Calendar, Visits};
 use effects_core::ipc::{self, Snowballs};
 use effects_core::memory::Memories;
-use effects_core::objects::{Desk, Desks, Objects};
+use effects_core::objects::{Desk, Desks, Objects, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 #[cfg(test)]
@@ -121,12 +122,16 @@ pub fn snowball_screen_for_monitors(
     Ok((m.key.clone(), x))
 }
 
-/// Returns true when the hover hit region changed, or again every second while an object remains
-/// under the pointer so a display that paused in between re-arms the hit window.
-pub fn hover_due(last: Option<(HitArea, f64)>, area: Option<HitArea>, now: f64) -> bool {
+/// A click can hide the hit window between frames without changing the object under the pointer.
+pub fn hover_due(
+    last: Option<(HitArea, f64)>,
+    area: Option<HitArea>,
+    now: f64,
+    hidden_at: f64,
+) -> bool {
     match (last, area) {
         (None, None) => false,
-        (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
+        (Some((was, at)), Some(area)) => was != area || at <= hidden_at || now - at > 1.0,
         _ => true,
     }
 }
@@ -221,10 +226,7 @@ struct HesperState {
     schedule: Option<hesper_schedule::Schedule>,
 }
 
-enum WriteJob {
-    Run(Box<dyn FnOnce() + Send>),
-    Flush(mpsc::Sender<()>),
-}
+type WriteJob = Box<dyn FnOnce() + Send>;
 
 struct WriterHandle {
     tx: mpsc::Sender<WriteJob>,
@@ -238,13 +240,52 @@ struct StoreInner {
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
+impl StoreInner {
+    fn save(&self) {
+        let pending = self.desktop.lock().unwrap().desks.take_write();
+        let Some(snapshot) = pending else { return };
+        let result = write_objects(snapshot);
+        let changed = {
+            let mut state = self.desktop.lock().unwrap();
+            let next_error = result.as_ref().err();
+            if next_error.is_some() {
+                state.desks.write_failed();
+            }
+            if state.objects_error.as_ref() != next_error {
+                state.objects_error = next_error.cloned();
+                true
+            } else {
+                false
+            }
+        };
+        if let Err(message) = result {
+            eprintln!("{message}");
+        }
+        if changed {
+            (self.on_change)();
+        }
+    }
+
+    /// The last release, or an edit whose write failed.
+    fn save_pending(&self) {
+        if self.desktop.lock().unwrap().desks.has_unsaved_changes() {
+            self.save();
+        }
+    }
+}
+
 /// Owned desktop objects, memory card, and Hesper schedule store backed by a serial writer thread.
 pub struct DesktopStore {
+    hidden_at: AtomicU64,
     inner: Arc<StoreInner>,
     writer: Mutex<Option<WriterHandle>>,
 }
 
 impl DesktopStore {
+    pub fn hidden_at(&self) -> f64 {
+        f64::from_bits(self.hidden_at.load(Relaxed))
+    }
+
     /// Opens the desktop object, memory, and Hesper visit profiles beside `settings_path` and
     /// starts the serial `"mistle-objects"` background writer thread.
     pub fn open(
@@ -347,18 +388,14 @@ impl DesktopStore {
             .name("mistle-objects".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    match job {
-                        WriteJob::Run(run) => run(),
-                        WriteJob::Flush(done) => {
-                            let _ = done.send(());
-                        }
-                    }
+                    job();
                 }
             })
             .expect("spawn mistle-objects thread");
 
         Self {
             inner,
+            hidden_at: AtomicU64::new(0),
             writer: Mutex::new(Some(WriterHandle { tx, thread })),
         }
     }
@@ -368,7 +405,7 @@ impl DesktopStore {
             return false;
         };
         let inner = Arc::clone(&self.inner);
-        tx.send(WriteJob::Run(Box::new(move || f(&inner)))).is_ok()
+        tx.send(Box::new(move || f(&inner))).is_ok()
     }
 
     fn run_sync<T: Send + 'static>(
@@ -378,10 +415,10 @@ impl DesktopStore {
         let tx = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone())?;
         let inner = Arc::clone(&self.inner);
         let (reply_tx, reply_rx) = mpsc::channel();
-        tx.send(WriteJob::Run(Box::new(move || {
+        tx.send(Box::new(move || {
             let value = f(&inner);
             let _ = reply_tx.send(value);
-        })))
+        }))
         .ok()?;
         reply_rx.recv().ok()
     }
@@ -496,24 +533,29 @@ impl DesktopStore {
         })
     }
 
+    pub fn finish_plow(&self) {
+        self.inner.desktop.lock().unwrap().desks.finish_plow();
+    }
+
     pub fn holding(&self) -> bool {
         self.inner.desktop.lock().unwrap().desks.holding()
+    }
+
+    pub fn hide_cozy_box(&self) -> bool {
+        self.inner.desktop.lock().unwrap().desks.hide_cozy_box()
     }
 
     pub fn cancel_cat(&self, key: Option<&str>) -> bool {
         self.inner.desktop.lock().unwrap().desks.cancel_cat(key)
     }
 
-    pub fn snowballs(&self, keys: &[String]) -> (Vec<(String, Snowballs)>, Snowballs) {
-        let state = self.inner.desktop.lock().unwrap();
-        let per_screen = keys
-            .iter()
-            .map(|key| {
-                let counts = SnowballScope::Screen(key).counts(&state.desks);
-                (key.clone(), counts)
-            })
-            .collect();
-        (per_screen, SnowballScope::All.counts(&state.desks))
+    pub fn snowballs(&self, keys: Vec<String>) -> SnowballState {
+        self.inner
+            .desktop
+            .lock()
+            .unwrap()
+            .desks
+            .snowball_state(keys)
     }
 
     pub fn undo_counts(&self) -> BTreeMap<String, Snowballs> {
@@ -531,12 +573,6 @@ impl DesktopStore {
             .unwrap()
             .desks
             .discard_edited_removal()
-    }
-
-    pub fn snowman(&self, keys: &[String]) -> Option<Vec<f32>> {
-        let state = self.inner.desktop.lock().unwrap();
-        let radii = state.desks.snowman_on(keys.iter().map(String::as_str))?;
-        Some(radii.into_iter().map(|r| r as f32).collect())
     }
 
     /// Reads both the local display and total snowball counts under one lock.
@@ -561,44 +597,20 @@ impl DesktopStore {
 
     /// Queues an asynchronous save of every display's desktop objects on `"mistle-objects"`.
     pub fn save_async(&self) {
-        self.send_async(|inner| {
-            let pending = inner.desktop.lock().unwrap().desks.to_save();
-            let Some(snapshot) = pending else { return };
-            let result = write_objects(snapshot);
-            let changed = {
-                let mut state = inner.desktop.lock().unwrap();
-                let next_error = result.as_ref().err();
-                if state.objects_error.as_ref() != next_error {
-                    state.objects_error = next_error.cloned();
-                    true
-                } else {
-                    false
-                }
-            };
-            if let Err(message) = result {
-                eprintln!("{message}");
-            }
-            if changed {
-                (inner.on_change)();
-            }
-        });
+        self.send_async(StoreInner::save);
     }
 
-    /// Waits for every previously queued write job to finish. No-op if already shut down.
+    /// Waits for the queued writes and saves what they left, before answering a sign-out request.
     pub fn flush(&self) {
-        let Some(tx) = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone()) else {
-            return;
-        };
-        let (done_tx, done_rx) = mpsc::channel();
-        if tx.send(WriteJob::Flush(done_tx)).is_ok() {
-            let _ = done_rx.recv();
-        }
+        self.run_sync(StoreInner::save_pending);
     }
 
     /// Drains queued writes, stops the `"mistle-objects"` thread, and joins it.
     pub fn shutdown(&self) {
         let handle = self.writer.lock().unwrap().take();
         if let Some(WriterHandle { tx, thread }) = handle {
+            let inner = Arc::clone(&self.inner);
+            let _ = tx.send(Box::new(move || inner.save_pending()));
             drop(tx);
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
@@ -631,9 +643,13 @@ impl DesktopStore {
         self.save_objects(
             move |desks| {
                 let snapshot = scope.as_scope().prepare_removal(desks, confirmed)?;
-                Ok((snapshot, scope))
+                let expected = scope.as_scope().counts(desks);
+                Ok((snapshot, (scope, expected)))
             },
-            |desks, scope| {
+            |desks, (scope, expected)| {
+                if scope.as_scope().counts(desks) != expected {
+                    return Err("The snowballs changed. Please try again.".into());
+                }
                 desks.clear(scope.as_scope());
                 Ok(())
             },
@@ -741,7 +757,6 @@ impl DesktopStore {
         }
     }
 
-    #[cfg(test)]
     pub fn hesper_due(&self, now: Duration, day: i32) -> bool {
         self.inner
             .hesper
@@ -808,7 +823,7 @@ mod tests {
 
     use effects_core::hesper_schedule::Activity;
     use effects_core::ipc::Light;
-    use effects_core::objects::{CatPart, CatTarget, Saved};
+    use effects_core::objects::{CatTarget, Outline, PICTURE, Saved};
     use effects_core::screens::Display;
     use effects_core::tree::TreeGift;
     use effects_core::{DENSITIES, WINDS};
@@ -1027,6 +1042,9 @@ mod tests {
             kind: HitKind::Object { front: true },
             ..a
         };
+        assert!(hover_due(Some((a, 1.0)), Some(a), 1.1, 1.05));
+        assert!(!hover_due(Some((a, 1.1)), Some(a), 1.2, 1.05));
+        let hover_due = |last, area, now| hover_due(last, area, now, 0.);
         assert!(!hover_due(None, None, 0.0));
         assert!(hover_due(None, Some(a), 0.0));
         assert!(hover_due(Some((a, 0.0)), None, 0.1));
@@ -1121,6 +1139,81 @@ mod tests {
             }),
             "Remove 1 snowball and 4 snowmen from this display?"
         );
+    }
+
+    #[test]
+    fn shutdown_saves_a_box_released_either_side_of_the_last_frame() {
+        for (stepped, sign_out) in [(true, false), (false, false), (false, true)] {
+            let dir = TempDir::new("last-release");
+            let store =
+                DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+            store.desk("A", [800., 500.], |desk, _, _, _| {
+                desk.set_cozy_box(true);
+                desk.step_on_desktop(1. / 30., None, &[]);
+                let [x, y] = desk.cozy_box_base().unwrap();
+                assert!(desk.grab([x, y - 12.], 0.));
+                desk.drag([300., y - 12.], 0.1);
+                desk.release(0.2);
+                if stepped {
+                    assert!(desk.step_on_desktop(1. / 30., None, &[]));
+                }
+            });
+            if sign_out {
+                store.flush();
+            } else {
+                store.shutdown();
+            }
+            let saved = Objects::load(&dir.path().join("objects.json"));
+            assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
+        }
+    }
+
+    #[test]
+    fn shutdown_retries_an_edit_that_could_not_be_written() {
+        let dir = TempDir::new("retry-write");
+        let path = dir.path().join("objects.json");
+        let store =
+            DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+        store.desk("A", [800., 500.], |desk, _, _, _| {
+            desk.add(300.);
+            assert!(desk.step_on_desktop(1. / 30., None, &[]));
+        });
+        let partial = path.with_extension("partial");
+        std::fs::create_dir(&partial).unwrap();
+        store.save_async();
+        store.flush();
+        assert!(store.objects_error().is_some());
+        std::fs::remove_dir(&partial).unwrap();
+        store.shutdown();
+        assert_eq!(Objects::load(&path).screens["A"][0].x, 300.);
+    }
+
+    #[test]
+    fn quitting_retries_a_write_that_fails_while_it_waits() {
+        for sign_out in [true, false] {
+            let dir = TempDir::new("retry-late");
+            let store =
+                DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+            store.desk("A", [800., 500.], |desk, _, _, _| {
+                desk.add(300.);
+                assert!(desk.step_on_desktop(1. / 30., None, &[]));
+            });
+            let (writing, started) = mpsc::channel();
+            store.send_async(move |inner| {
+                inner.desktop.lock().unwrap().desks.take_write().unwrap();
+                writing.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                inner.desktop.lock().unwrap().desks.write_failed();
+            });
+            started.recv().unwrap();
+            if sign_out {
+                store.flush();
+            } else {
+                store.shutdown();
+            }
+            let saved = Objects::load(&dir.path().join("objects.json"));
+            assert_eq!(saved.screens["A"][0].x, 300.);
+        }
     }
 
     #[test]
@@ -1310,33 +1403,32 @@ mod tests {
             loose: 1,
             snowmen: 1,
         };
+        let snapshot = store.snowballs(keys);
+        assert_eq!(snapshot.total, both_total);
+        assert_eq!(snapshot.snowman, Some(vec![24.0, 16.0]));
         assert_eq!(
-            store.snowballs(&keys),
-            (
-                vec![
-                    (
-                        "A".into(),
-                        Snowballs {
-                            loose: 0,
-                            snowmen: 1
-                        }
-                    ),
-                    (
-                        "B".into(),
-                        Snowballs {
-                            loose: 1,
-                            snowmen: 0
-                        }
-                    ),
-                ],
-                both_total,
-            )
+            snapshot.per_screen,
+            vec![
+                (
+                    "A".into(),
+                    Snowballs {
+                        loose: 0,
+                        snowmen: 1
+                    }
+                ),
+                (
+                    "B".into(),
+                    Snowballs {
+                        loose: 1,
+                        snowmen: 0
+                    }
+                ),
+            ]
         );
-        assert_eq!(
-            store.snowballs(&["C".to_owned()]),
-            (vec![("C".into(), Snowballs::default())], both_total)
-        );
-        assert_eq!(store.snowman(&keys), Some(vec![24.0, 16.0]));
+        let other = store.snowballs(vec!["C".to_owned()]);
+        assert_eq!(other.per_screen, [("C".into(), Snowballs::default())]);
+        assert_eq!(other.total, both_total);
+        assert!(other.snowman.is_none());
 
         let here = SnowballScope::Screen("A");
         let (local, total) = store.removal_counts("A").unwrap();
@@ -1410,12 +1502,12 @@ mod tests {
         let scale_b = store.desk("B", [800.0, 250.0], |desk, _, _, _| desk.tree_scale());
         assert_eq!(scale_b, 1.25);
 
-        let mut target = CatTarget::new([300.0, 480.0], [800.0, 500.0]);
-        target.push_part(CatPart {
-            center: [300.0, 448.0],
-            axes: [12.0, 12.0],
-            rotation: [1.0, 0.0],
-        });
+        let outline = Outline {
+            rows: [u128::MAX; PICTURE[1]],
+            corner: [244.0, 425.0],
+            axes: [[1.0, 0.0], [0.0, 1.0]],
+        };
+        let target = CatTarget::new([300.0, 480.0], [800.0, 500.0], outline);
         store.desk("A", [800.0, 500.0], |desk, _, _, _| {
             desk.set_cat(Some(target));
             assert!(desk.grab([300.0, 448.0], 1.0));

@@ -10,7 +10,7 @@ pub(crate) const TOY: f64 = 10.;
 /// How far a paw's toes reach past its socket to touch a larger one.
 pub(crate) const TOES: f64 = 3.5;
 /// From this radius up a ball doesn't roll along ahead of her, and never touches her face.
-pub(crate) const HEAVY: f64 = 13.;
+pub const HEAVY: f64 = 13.;
 /// The room she leaves between her face and a ball she walks up to.
 pub(crate) const CLEAR: f64 = 7.;
 
@@ -49,6 +49,8 @@ pub struct CatBody<'a> {
     /// Captures have a head socket and can rebound a fast incoming ball.
     /// Vector art only has spine sockets and keeps its original hit response.
     pub rebound_speed: Option<f64>,
+    /// In the Cozy Box, the front of which keeps off what rolls past.
+    pub boxed: bool,
     pub view: View<'a>,
     pub hit: Option<Event>,
     pub splat: Option<Splat>,
@@ -89,6 +91,9 @@ impl CatBody<'_> {
         let id = object.id;
         let next = object.flight.as_mut().unwrap();
         next.touching_cat = false;
+        if self.boxed && flight.rolling {
+            return false;
+        }
         let [vx, vy] = flight.vel;
         let position = |t: f64| {
             if flight.rolling {
@@ -196,6 +201,66 @@ impl CatBody<'_> {
 }
 
 impl Desk {
+    /// The first object on either side has to be the snowman itself. No rolling a
+    /// loose ball into the stack to make room for the last step.
+    pub fn snowman(&self, [x, ground]: [f64; 2], view: View<'_>) -> Option<cat::Snowman> {
+        let distance = |o: &Object| (o.bottom().x - x).abs();
+        [-1., 1.]
+            .into_iter()
+            .filter_map(|sign| {
+                self.objects
+                    .iter()
+                    .filter(|o| {
+                        let b = o.bottom();
+                        (b.y + b.r - ground).abs() < 0.5 && (b.x - x) * sign > 0.
+                    })
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            })
+            .filter(|o| {
+                o.balls.len() >= 2
+                    && o.widest() == o.bottom().r
+                    // A wall can pinch off the spread, a hard landing can flatten the base.
+                    && (0.35..=0.85).contains(&o.bottom().spread)
+                    && !o.near
+                    && o.flight.is_none()
+                    && !self.holding_balls(o.id)
+                    && !view.windows.iter().any(|w| o.meets(&w.frame))
+                    && !view.fade.is_some_and(|r| o.meets(&r))
+            })
+            .map(|o| {
+                let b = o.bottom();
+                cat::Snowman {
+                    id: o.id,
+                    x: b.x,
+                    radius: b.r,
+                    ground,
+                }
+            })
+            .filter(|m| m.fits(x))
+            .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+    }
+
+    pub fn held_snowman(&self) -> Option<Ball> {
+        let Hold::Balls { id, .. } = self.hold.as_ref()? else {
+            return None;
+        };
+        self.objects
+            .iter()
+            .find(|o| o.id == *id && o.balls.len() > 1)
+            .map(Object::bottom)
+    }
+
+    /// A large ball that will break on this lane is no toy to spring at on its way down.
+    pub fn breaking_landing(&self, id: u64, view: View<'_>) -> Option<(f64, ShatterSurface)> {
+        let i = self.objects.iter().position(|o| o.id == id)?;
+        let flight = self.objects[i]
+            .flight
+            .filter(|f| f.user_released && !f.rolling)?;
+        let ledge = shelf(view.dock, self.floor);
+        let impact = self.breaking_impact(i, f64::INFINITY, flight, ledge, view.windows)?;
+        Some((impact.x, impact.surface))
+    }
+
     /// Impacts on the cat since the last call.
     pub fn take_splats(&mut self) -> Vec<Splat> {
         std::mem::take(&mut self.splats)

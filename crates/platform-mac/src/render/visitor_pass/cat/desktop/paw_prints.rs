@@ -331,7 +331,7 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
     stage.snow.set_pointer(0.0, [148.0, 216.0]);
     tick_cat(&mut stage, &mut desk, &[], 0.0, &[]);
     let target = stage.cat_target();
-    let head = target.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.0));
     desk.drag([head[0] + 150.0 - target.anchor[0], head[1] - 132.0], 0.1);
@@ -410,6 +410,40 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
         reopened[band.clone()] == expected[band],
         "closed window left ghost prints on reused slot"
     );
+}
+
+#[test]
+fn a_pile_from_another_display_does_not_inherit_old_paw_prints() {
+    let mut stage = Stage::new([480, 240], 2, 30, None);
+    let old = Window {
+        id: 7,
+        frame: Rect::new(40., 108., 360., 110.),
+        seen: 0.,
+    };
+    let incoming = Window { id: 8, ..old };
+    render_once(&mut stage, &[old], &[]);
+    let pile = flat_pile(&stage, 1, 360, 6.);
+    render_once(&mut stage, &[old], &[pile]);
+    let plain = stage.target.front_pixels().1;
+    stage.snow.set_paw_prints([PawPrint {
+        x: 180.,
+        slot: PawSlot::Window(old.id),
+        shape: Impression::Paw { near: true },
+    }]);
+    for _ in 0..5 {
+        render_once(&mut stage, &[old], &[]);
+    }
+    assert!(pixel_diff(&plain, &stage.target.front_pixels().1) > 0);
+
+    // The two windows trade screens in the same frame, reusing the slot.
+    stage.snow.hand_over(old.id);
+    stage.snow.adopt(incoming.id);
+    let fresh = flat_pile(&stage, 1, 360, 6.);
+    render_once(&mut stage, &[incoming], &[fresh]);
+    assert_eq!(stage.snow.adopted(), &[(incoming.id, 1)]);
+    assert_eq!(pixel_diff(&plain, &stage.target.front_pixels().1), 0);
+    render_once(&mut stage, &[incoming], &[]);
+    assert_eq!(pixel_diff(&plain, &stage.target.front_pixels().1), 0);
 }
 
 #[test]

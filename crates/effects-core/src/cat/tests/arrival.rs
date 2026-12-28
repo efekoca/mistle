@@ -27,7 +27,7 @@ fn a_new_cat_walks_in_past_a_busy_user_and_sits_down() {
         (None, false, false),
         (None, true, false),
         (Some([400., 1100.]), false, false),
-        (Some([200., 1300.]), false, false),
+        (Some([255., 1300.]), false, false),
         // A Windows taskbar is as wide as the screen.
         (Some([0., WIDTH]), false, true),
     ] {
@@ -61,10 +61,52 @@ fn a_new_cat_walks_in_past_a_busy_user_and_sits_down() {
 }
 
 #[test]
-fn a_dock_that_leaves_no_room_to_stroll_is_not_walked_past() {
-    let mut cat = CatSchedule::new(17, 400., CatTiming::default());
-    assert_eq!(cat.arrive(screen(Some([140., 1372.]), false).surface), None);
-    assert_eq!(cat.update(0, WORK, &[]).state, Sit);
+fn a_dock_that_leaves_no_room_for_strolls_and_a_visitor_is_not_walked_past() {
+    for left in [140., 250.] {
+        let mut cat = CatSchedule::new(17, 400., CatTiming::default());
+        let surface = screen(Some([left, WIDTH - left]), false).surface;
+        assert_eq!(cat.arrive(surface), None);
+        assert_eq!(cat.update(0, WORK, &[]).state, Sit);
+    }
+}
+
+#[test]
+fn strolls_end_where_a_visitor_can_come_to_her() {
+    for (dock, nearest, furthest) in [
+        (None, ENTRANCE, WIDTH - REACH),
+        (Some([335., 1177.]), ENTRANCE, 335. - REACH),
+        // There Hesper comes without a gate.
+        (Some([256., 1256.]), MEETING, 256. - REACH),
+    ] {
+        for facing in [Facing::Left, Facing::Right] {
+            let input = Input {
+                idle: IDLE.idle,
+                ..screen(dock, false)
+            };
+            let timing = CatTiming {
+                rise_percent: 100,
+                stroll_percent: 100,
+                ..CatTiming::desktop()
+            };
+            // Put down next to the side of the screen.
+            let mut cat = CatSchedule::new(17, 60., timing);
+            cat.facing = facing;
+            cat.set_on_lane(true);
+            let mut rests = vec![60.];
+            for now in (0..12 * 3_600_000).step_by(500) {
+                let f = cat.update(now, input, &[]);
+                if f.state == Sit && rests.last() != Some(&f.x) {
+                    rests.push(f.x);
+                }
+            }
+            let reached = rests.iter().position(|&x| x >= nearest).unwrap();
+            assert!(rests[..=reached].is_sorted() && reached < 4, "{rests:?}");
+            for x in &rests[reached..] {
+                assert!((nearest..=furthest).contains(x), "{dock:?} {rests:?}");
+            }
+            assert!(cat.travel > 3000., "{dock:?} {}", cat.travel);
+        }
+    }
 }
 
 #[test]

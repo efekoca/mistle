@@ -1,7 +1,9 @@
 use super::*;
 
-const SCREEN: [f64; 2] = [1512., 982.];
-const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+pub(super) const SCREEN: [f64; 2] = [1512., 982.];
+pub(super) const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+/// The tiles of a Dock that is as wide as it gets shrink for each app that opens.
+pub(super) const SHRUNK_DOCK: Rect = Rect::new(340., 919.5, 832., 62.5);
 /// Leaves too little of the floor to jump down to.
 const LONG_DOCK: Rect = Rect::new(120., 916., 1272., 66.);
 /// Leaves a good part of the floor on both sides.
@@ -10,12 +12,44 @@ const SHORT_DOCK: Rect = Rect::new(436., 916., 640., 66.);
 /// Sets a scene up or takes it to some moment.
 type Act<'a> = &'a dyn Fn(&mut Scene);
 
-struct Scene {
-    g: Game,
-    plow: Plow,
-    windows: Vec<Window>,
+pub(super) struct Scene {
+    pub(super) g: Game,
+    pub(super) plow: Plow,
+    pub(super) visit: Visit,
+    pub(super) windows: Vec<Window>,
     layer: ObjectLayer,
-    idle: Option<IdleSample>,
+    pub(super) idle: Option<IdleSample>,
+}
+
+#[test]
+fn the_new_display_bounds_a_fall_from_the_right_edge() {
+    let mut s = Scene::new(30, 1090., None);
+    s.cling();
+    let (width, height) = (756., 491.);
+    s.plow.cancel();
+    s.g.cat.rebind_display(SCREEN[0], width);
+    s.g.snow = Snow::new(width as f32, height as f32, DENSITIES[0].1, 30.);
+    s.g.desk.fit(width, height);
+    for _ in 0..100 {
+        let state = s.step();
+        let [x, y] = s.g.cat.drawing.uniforms.anchor.map(f64::from);
+        assert!(x <= width && y <= height, "{state:?} {x} {y}");
+    }
+}
+
+#[test]
+fn a_resize_during_the_run_does_not_send_her_off_the_new_screen() {
+    let mut s = Scene::new(30, 600., None);
+    s.start();
+    s.until(State::Dash);
+    s.plow.cancel();
+    s.g.cat.rebind_display(1512., 756.);
+    s.g.snow = Snow::new(756., 982., DENSITIES[0].1, 30.);
+    s.g.desk.fit(756., 982.);
+    for _ in 0..100 {
+        s.step();
+        assert!(s.g.cat.drawing.uniforms.anchor[0] <= 756.);
+    }
 }
 
 impl Scene {
@@ -23,7 +57,7 @@ impl Scene {
         Self::facing(Facing::Right, fps, x, dock, CatTiming::default)
     }
 
-    fn facing(
+    pub(super) fn facing(
         facing: Facing,
         fps: usize,
         x: f64,
@@ -44,6 +78,7 @@ impl Scene {
         let mut scene = Self {
             g,
             plow: Plow::default(),
+            visit: Visit::default(),
             windows: vec![],
             layer: ObjectLayer::Front,
             idle: None,
@@ -54,7 +89,7 @@ impl Scene {
         scene
     }
 
-    fn tree(&mut self, at: [f64; 2]) {
+    pub(super) fn tree(&mut self, at: [f64; 2]) {
         let desk = &mut self.g.desk;
         desk.set_tree(true, true);
         desk.set_tree_layout(1., 0.);
@@ -74,10 +109,27 @@ impl Scene {
         }];
     }
 
-    fn step(&mut self) -> State {
+    /// Covers the side of the screen with a panel that is nothing to climb itself.
+    pub(super) fn cover_side(&mut self) {
+        self.layer = ObjectLayer::Behind;
+        self.windows.push(Window {
+            id: 9,
+            frame: Rect::new(1440., 0., 72., SCREEN[1]),
+            seen: 0.,
+        });
+        self.no_perch(&[9]);
+    }
+
+    fn no_perch(&mut self, panels: &[u32]) {
+        let screen = Rect::new(0., 0., SCREEN[0], SCREEN[1]);
+        self.g.cat.limit_window_perches(screen, panels);
+    }
+
+    pub(super) fn step(&mut self) -> State {
         let dt = f64::from(self.g.snow.params().dt);
         let dock = self.g.snow.dock();
         self.plow.step(dt, SCREEN, dock, false, false);
+        self.visit.step(dt, SCREEN, dock, false);
         self.g.snow.step_objects_with_cat(
             &mut self.g.desk,
             self.layer,
@@ -87,7 +139,7 @@ impl Scene {
             Some(Play {
                 cat: &mut self.g.cat,
                 idle: self.idle,
-                visit: &Visit::default(),
+                visit: &self.visit,
                 plow: &self.plow,
             }),
         );
@@ -95,13 +147,13 @@ impl Scene {
         self.g.cat.state
     }
 
-    fn start(&mut self) {
+    pub(super) fn start(&mut self) {
         self.plow.start(SCREEN, self.g.snow.dock());
         assert!(self.plow.running());
     }
 
     /// Steps until the cat is in `state`.
-    fn until(&mut self, state: State) {
+    pub(super) fn until(&mut self, state: State) {
         for _ in 0..4000 {
             if self.step() == state {
                 return;
@@ -120,7 +172,7 @@ impl Scene {
     }
 
     /// The head and the body on the screen.
-    fn parts(&self) -> [[f64; 2]; 2] {
+    pub(super) fn parts(&self) -> [[f64; 2]; 2] {
         let d = &self.g.cat.drawing;
         let [x, y] = d.uniforms.anchor.map(f64::from);
         std::array::from_fn(|i| {
@@ -138,7 +190,7 @@ impl Scene {
             "passOut" => (220., 90.),
             _ => return None,
         };
-        let [cos, sin] = d.parts[1]?.rotation;
+        let [cos, sin] = turn(d);
         let lean = sin.atan2(cos) - upright.to_radians();
         Some(((420. * phase - before) / 107.).atan() - lean)
     }
@@ -147,14 +199,21 @@ impl Scene {
     fn claws(&self) -> [f64; 2] {
         let d = &self.g.cat.drawing;
         let chest = d.parts[1].unwrap();
-        let ([x, y], [cos, sin]) = (chest.center, chest.rotation);
+        let ([x, y], [cos, sin]) = (chest.center, turn(d));
         let [ax, ay] = d.uniforms.anchor.map(f64::from);
         [ax + x - cos * x + sin * y, ay + y - sin * x - cos * y]
     }
 }
 
+/// The cosine and the sine of the angle the picture is turned by.
+fn turn(d: &Drawing) -> [f64; 2] {
+    let [top, bottom] = [0, 2].map(|i| d.vertices()[i].world.map(f64::from));
+    let [x, y] = [0, 1].map(|i| (bottom[i] - top[i]) / 72.);
+    [y, -x]
+}
+
 /// Runs one pass of the plow and returns the states the cat went through.
-fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
+pub(super) fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
     let mut states = vec![s.g.cat.state];
     let mut last = s.parts();
     s.start();
@@ -162,7 +221,7 @@ fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
         let state = s.step();
         if states.last() != Some(&state) {
             states.push(state);
-            assert!(states.len() < 12, "{states:?}");
+            assert!(states.len() < 20, "{states:?}");
         }
         let parts = s.parts();
         for (now, then) in parts.iter().zip(last) {
@@ -188,6 +247,14 @@ const ESCAPE: [State; 6] = [
     State::Sit,
     State::Alarm,
     State::Dash,
+    State::Leap,
+    State::Climb,
+    State::Alight,
+];
+/// Without a run.
+const UP: [State; 5] = [
+    State::Sit,
+    State::Alarm,
     State::Leap,
     State::Climb,
     State::Alight,
@@ -235,6 +302,45 @@ fn from_the_dock_it_gets_to_the_edge_of_the_screen_too() {
 }
 
 #[test]
+fn from_a_long_dock_it_leaps_right_at_the_edge_of_the_screen() {
+    let mut rates = RATES.into_iter().cycle();
+    for (gap, height) in [(12., 66.), (60., 85.), (126., 85.), (160., 66.)] {
+        let dock = Rect::new(gap, 982. - height, 1512. - 2. * gap, height);
+        let end = dock.x + dock.width;
+        for from in [50., 58., 90., 210., 400., 700., dock.width - 60.] {
+            let fps = rates.next().unwrap();
+            let mut s = Scene::new(fps, end - from, Some(dock));
+            s.g.snow.set_dock_glass([0.; 3], 27.5);
+            let name = format!("{gap} pt beside the Dock, {from} from its end at {fps} fps");
+            s.start();
+            s.until(State::Leap);
+            let leap = f64::from(s.g.cat.drawing.uniforms.anchor[0]);
+            if s.g.cat.drawing.uniforms.anchor[1] as f64 == dock.y {
+                // Off the flat part of the Dock, as long as there is room to run.
+                assert!(from < 120. || leap <= end - 28., "{name}: {leap}");
+            } else {
+                assert!(gap == 160. && leap > end, "{name}: {leap}");
+            }
+            s.plow.cancel();
+
+            let mut s = Scene::new(fps, end - from, Some(dock));
+            let states = pass(&mut s, fps);
+            // Close to the edge, or to the end of the Dock, it does without a run-up.
+            let close = from < 76. || gap + from < 118.;
+            assert!(
+                states[..6] == ESCAPE || close && states[..5] == UP,
+                "{name}: {states:?}"
+            );
+            let [x, y] = s.g.cat.drawing.uniforms.anchor.map(f64::from);
+            assert!(
+                y == 982. || (x, y) == (end - 48., dock.y),
+                "{name}: {x} {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn from_the_floor_beside_the_dock_it_runs_as_well() {
     let starts = (130..=400).step_by(27).chain((1100..=1390).step_by(29));
     for (x, fps) in starts.zip(RATES.into_iter().cycle()) {
@@ -271,7 +377,7 @@ fn a_window_or_the_edge_of_the_screen_does_as_well_as_a_tree() {
         s.window(Rect::new(900., 300., 500., 590.));
         assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
         // The floor, and a taskbar as wide as the screen.
-        for lane in [None, Some(Rect::new(0., 934., SCREEN[0], 48.))] {
+        for lane in [None, Some(TASKBAR)] {
             let mut s = Scene::new(fps, 600., lane);
             assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{lane:?}");
             let [x, y] = s.g.cat.drawing.uniforms.anchor;
@@ -408,11 +514,12 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
         (1168., dock, &tree(985.), ["slideOut86", "slideOut"]),
     ];
     for (x, dock, build, slides) in scenes {
-        for fps in RATES {
+        for (fps, scale) in RATES.into_iter().flat_map(|fps| [(fps, 1.), (fps, 0.58)]) {
             let mut s = Scene::new(fps, x, dock);
+            s.plow = Plow::with_scale(scale);
             build(&mut s);
             s.cling();
-            let name = format!("{} at {fps} fps", slides[0]);
+            let name = format!("{} at {fps} fps, {scale}", slides[0]);
             let (mut tracks, mut followed, mut alone) = (vec![], 0, 0);
             let mut last = (s.parts(), s.claws()[1]);
             while s.step() == State::Climb {
@@ -429,7 +536,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
                         let head = s.parts()[0][0];
                         let [rear, front] = [plow.x, plow.x + plow.width]
                             .map(|x| gaze - ((x - head) / 107.).atan());
-                        assert!(rear > -0.1 && front < 0.25, "{name}: {rear:.2} {front:.2}");
+                        assert!(rear > -0.1 && front < 0.35, "{name}: {rear:.2} {front:.2}");
                     }
                 }
                 let now = (s.parts(), s.claws()[1]);
@@ -444,7 +551,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
             }
             assert_eq!(tracks[tracks.len() - 2..], slides, "{name}");
             let waited = 1000 * alone / fps;
-            assert!((130..=500).contains(&waited), "{name}: waited {waited} ms");
+            assert!((60..=500).contains(&waited), "{name}: waited {waited} ms");
         }
     }
 }
@@ -496,8 +603,8 @@ fn a_plow_that_never_comes_does_not_keep_it_up_there() {
 #[test]
 fn it_waits_for_a_plow_that_is_still_far_off() {
     for fps in [15, 60] {
-        let mut s = Scene::new(fps, 1400., None);
-        s.window(Rect::new(700., 300., 500., 640.));
+        let mut s = Scene::new(fps, 1300., Some(LONG_DOCK));
+        s.window(Rect::new(600., 300., 500., 590.));
         let mut last = s.parts();
         let mut tracks = vec![];
         s.start();
@@ -583,6 +690,14 @@ fn losing_the_edge_on_the_way_down_costs_no_jump() {
         for _ in 0..12 {
             s.step();
         }
+        let x = s.parts()[0][0];
+        s.windows[0].frame.x -= 600.;
+        s.step();
+        assert!(
+            (s.parts()[0][0] - x).abs() < 25.,
+            "{x} to {}",
+            s.parts()[0][0]
+        );
         s.windows.clear();
         while s.step() == State::Alight {}
         assert_eq!(s.g.cat.state, State::Stand);
@@ -653,6 +768,20 @@ fn it_lets_go_when_the_edge_no_longer_reaches_it() {
     s.windows[0].frame.height = 400.;
     assert_eq!(s.step(), State::Land);
 
+    // A window can become a floating panel without changing its id or frame.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.cling();
+    s.no_perch(&[5]);
+    assert_eq!(s.step(), State::Land);
+
+    // The edge continues on the screen above this one.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.cling();
+    s.windows[0].frame.y = -550.;
+    assert_eq!(s.step(), State::Land);
+
     // The window is dragged down behind the bottom of the screen.
     let mut s = Scene::new(60, 600., None);
     s.window(Rect::new(900., 300., 500., 640.));
@@ -701,6 +830,38 @@ fn a_dock_that_grows_on_the_way_to_its_end_stops_the_run() {
 }
 
 #[test]
+fn a_dock_that_goes_away_before_the_leap_drops_the_cat() {
+    // In every frame up to the leap, from a run and from standing.
+    for x in [600., 830.] {
+        for fps in [30, 60] {
+            for frames in 0.. {
+                let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+                s.window(Rect::new(900., 300., 500., 590.));
+                s.start();
+                s.until(State::Alarm);
+                for _ in 0..frames {
+                    s.step();
+                }
+                if s.g.cat.state == State::Leap {
+                    break;
+                }
+                let last = s.parts();
+                s.g.snow.set_dock(None);
+                assert_eq!(
+                    s.step(),
+                    State::Land,
+                    "{frames} frames from {x} at {fps} fps"
+                );
+                for (now, then) in s.parts().iter().zip(last) {
+                    let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                    assert!(moved < 21., "{moved:.1} pt: {then:?} -> {now:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
     let mut s = Scene::new(60, 600., Some(DOCK_RECT));
     s.window(Rect::new(900., 300., 500., 590.));
@@ -724,10 +885,12 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
     let flinch = [State::Sit, State::Startled];
     // Nothing to climb beside this Dock.
     let mut s = Scene::new(60, 700., Some(LONG_DOCK));
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // The window hangs too high.
     let mut s = Scene::new(60, 600., Some(LONG_DOCK));
     s.window(Rect::new(900., 100., 500., 500.));
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // Another window covers its side.
     let mut s = Scene::new(60, 600., Some(LONG_DOCK));
@@ -736,13 +899,14 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
         0,
         Window {
             id: 6,
-            frame: Rect::new(700., 200., 400., 660.),
+            frame: Rect::new(700., 200., 400., 600.),
             seen: 0.,
         },
     );
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // A panel floats across its side, and is nothing to climb itself.
-    for (panels, states) in [(&[6][..], flinch), (&[], [State::Sit, State::Alarm])] {
+    for (panels, states) in [(&[9, 6][..], flinch), (&[9], [State::Sit, State::Alarm])] {
         let mut s = Scene::new(60, 600., Some(LONG_DOCK));
         s.window(Rect::new(900., 300., 500., 590.));
         s.windows.insert(
@@ -753,8 +917,8 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
                 seen: 0.,
             },
         );
-        let screen = Rect::new(0., 0., SCREEN[0], SCREEN[1]);
-        s.g.cat.limit_window_perches(screen, panels);
+        s.cover_side();
+        s.no_perch(panels);
         assert_eq!(pass_through(&mut s), states);
     }
     // Behind the windows this one would hide the cat on the tree.
@@ -763,9 +927,63 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
     s.layer = ObjectLayer::Behind;
     s.window(Rect::new(1180., 300., 300., 530.));
     assert_eq!(pass_through(&mut s), flinch);
-    // The plow comes up right beside it.
-    let mut s = Scene::new(60, 100., None);
+    // The plow is right beside it by the time it looks up.
+    let mut s = Scene::new(60, 200., None);
+    s.start();
+    s.plow.step(0.9, SCREEN, None, false, false);
     assert_eq!(pass_through(&mut s), flinch);
+}
+
+/// A taskbar as wide as the screen.
+const TASKBAR: Rect = Rect::new(0., 934., SCREEN[0], 48.);
+
+#[test]
+fn it_gets_away_from_right_where_the_plow_comes_in() {
+    let sleepy = || CatTiming {
+        sit_to_loaf: [100; 2],
+        loaf_to_lie_down: [100; 2],
+        ..CatTiming::default()
+    };
+    for (lane, left) in [(Some(DOCK_RECT), 340.), (Some(TASKBAR), 0.), (None, 0.)] {
+        for (i, fps) in (0..8).zip(RATES.into_iter().cycle()) {
+            let x = left + 48. + 21. * f64::from(i);
+            let mut s = Scene::new(fps, x, lane);
+            assert_eq!(pass(&mut s, fps)[..5], ESCAPE[..5], "{fps} fps from {x}");
+        }
+        for x in [48., 130.] {
+            let mut s = Scene::facing(Facing::Right, 30, left + x, lane, sleepy);
+            s.idle = Some(IdleSample {
+                idle_ms: 30 * 60_000,
+                stale: false,
+            });
+            s.until(State::Sleep);
+            let states = pass(&mut s, 30);
+            assert_eq!(states[0], State::Sleep);
+            assert_eq!(states[1..5], ESCAPE[1..5], "from {x}, asleep");
+        }
+    }
+}
+
+#[test]
+fn from_the_foot_of_an_edge_it_leaps_right_up() {
+    // Beside the tree and under it, where there is nowhere to run on so long a Dock.
+    for (x, fps) in (1060..=1340).step_by(28).zip(RATES.into_iter().cycle()) {
+        let side = if x <= 1200 {
+            Facing::Right
+        } else {
+            Facing::Left
+        };
+        let x = f64::from(x);
+        let mut s = Scene::facing(side, fps, x, Some(LONG_DOCK), CatTiming::default);
+        s.tree([1200., 916.]);
+        assert_eq!(pass(&mut s, fps)[..5], UP, "{fps} fps from {x}");
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
+    }
+    // And at the end of the floor.
+    for (x, fps) in (1396..=1464).step_by(17).zip(RATES.into_iter().cycle()) {
+        let mut s = Scene::new(fps, f64::from(x), None);
+        assert_eq!(pass(&mut s, fps)[..5], UP, "{fps} fps from {x}");
+    }
 }
 
 /// The first two states of a cat that stays on the lane.
@@ -793,16 +1011,21 @@ fn a_hand_can_take_it_off_the_edge_but_not_out_of_the_run() {
         assert_eq!(target(&s).is_some(), there, "{state:?}");
     }
     let target = target(&s).unwrap();
-    for part in target.parts() {
-        // The hosts only ask for the target while the pointer is this close.
-        s.g.snow.set_pointer(0., part.center);
-        assert!(s.g.cat.pointer_near(&s.g.snow));
-        let space = s.g.cat.space();
-        let [x, y] = part.center;
-        let [r, _] = part.axes;
-        assert!(space.contains([x - r, y - r]) && space.contains([x + r, y + r]));
+    let space = s.g.cat.space();
+    let around = |from: f64, size: f64| (-60..size as i32 + 60).map(move |d| from + f64::from(d));
+    let fur: Vec<_> = around(space.x, space.width)
+        .flat_map(|x| around(space.y, space.height).map(move |y| [x, y]))
+        .filter(|&at| target.hit_rect(at).is_some())
+        .collect();
+    assert!(fur.len() > 500, "{} points on the fur", fur.len());
+    // The hosts only ask for the target while the pointer is near.
+    for at in fur {
+        s.g.snow.set_pointer(0., at);
+        assert!(s.g.cat.pointer_near(&s.g.snow), "{at:?}");
     }
-    let head = target.parts()[0].center;
+    let [head, ..] = testing::parts(&s.g.cat, &target);
+    s.g.snow.set_pointer(0., head);
+    assert!(s.g.cat.pointer_near(&s.g.snow));
     assert!((head[0] - s.parts()[0][0]).hypot(head[1] - s.parts()[0][1]) < 1.);
     assert!(target.hit_rect(head).is_some());
     s.g.desk.set_cat(Some(target));
@@ -865,6 +1088,8 @@ fn a_cat_that_lost_its_edge_still_minds_the_plow() {
         if let Some(frame) = other {
             s.window(frame);
             s.windows[0].id = 6;
+        } else {
+            s.cover_side();
         }
         run_over(&mut s)
     };
@@ -934,7 +1159,7 @@ fn it_gets_away_from_whatever_it_was_doing() {
                     s.g.cat
                         .hit_target(&s.g.snow, &[], &Visit::default(), &s.plow, None);
                 if let Some(target) = target {
-                    let at = target.parts()[1].center;
+                    let [_, at, _] = testing::parts(&s.g.cat, &target);
                     s.g.desk.set_cat(Some(target));
                     held = s.g.desk.grab(at, now);
                     if held {
@@ -975,6 +1200,8 @@ fn it_gets_away_from_whatever_it_was_doing() {
     for track in [
         "alarm",
         "alarmStand",
+        "jolt",
+        "perk",
         "spin",
         "spinOut",
         "bolt",

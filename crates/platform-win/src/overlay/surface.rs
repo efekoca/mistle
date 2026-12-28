@@ -23,7 +23,9 @@ use windows::Win32::Foundation::{
     CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D};
-use windows::Win32::Graphics::DirectComposition::{IDCompositionTarget, IDCompositionVisual};
+use windows::Win32::Graphics::DirectComposition::{
+    IDCompositionEffect, IDCompositionTarget, IDCompositionVisual,
+};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
@@ -37,7 +39,7 @@ use windows::core::{HRESULT, Interface};
 
 use super::window::OverlayWindow;
 use super::{
-    BUFFER_COUNT, BeginAction, Error, HRESULT_STATUS_OCCLUDED, HRESULT_WAS_STILL_DRAWING,
+    BUFFER_COUNT, BeginAction, Error, Fade, HRESULT_STATUS_OCCLUDED, HRESULT_WAS_STILL_DRAWING,
     LatencyGate, MAX_FRAME_LATENCY, PixelRect, PresentOutcome, PresentStatus, SYNC_INTERVAL,
     SurfaceSize, classify_overlay_device_loss, classify_present_hresult, needs_resize,
     resolve_overlay_device_loss,
@@ -131,11 +133,12 @@ impl CompositionSwapChain {
                 "swap chain returned an invalid latency waitable handle",
             ));
         }
+        let waitable = OwnedWaitable(waitable);
         let back_buffer = create_back_buffer(&swap_chain, device, None)?;
         Ok(Self {
             back_buffer: Some(back_buffer),
             swap_chain,
-            waitable: OwnedWaitable(waitable),
+            waitable,
             size,
             gate: LatencyGate::new(),
             _not_sync: PhantomData,
@@ -372,6 +375,7 @@ pub struct Surface {
     target: RawTarget,
     swap_chain: CompositionSwapChain,
     dcomp: DCompDevice,
+    fade: Option<Fade>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -398,6 +402,7 @@ impl Surface {
             target: RawTarget(target),
             swap_chain,
             dcomp: gpu.dcomp().clone(),
+            fade: None,
             _not_sync: PhantomData,
         })
     }
@@ -447,19 +452,80 @@ impl Surface {
         Ok(())
     }
 
-    /// Restores the overlay visual after [`Self::hide`] by re-attaching the swap chain and
-    /// committing DirectComposition.
-    pub fn show(&mut self) -> Result<(), Error> {
-        if !self.swap_chain.gate.is_hidden() {
-            return Ok(());
+    /// Fades the overlay out. It can go on presenting frames meanwhile.
+    pub fn fade_out(&mut self, now_ns: u64) -> Result<(), Error> {
+        let fade = self.fade_to(0.0, now_ns);
+        self.attach(fade)?;
+        self.put_up(Some(fade))
+    }
+
+    /// Brings the overlay back after [`Self::hide`] or [`Self::fade_out`]. Call it before every
+    /// frame, so that the effect goes once the fade is over: the compositor has to blend an
+    /// overlay with an effect by itself.
+    pub fn show(&mut self, now_ns: u64) -> Result<(), Error> {
+        let shown = !self.is_hidden();
+        match self.fade {
+            None if shown => Ok(()),
+            Some(fade) if shown && fade.to == 1.0 => {
+                if fade.is_over(now_ns) {
+                    self.put_up(None)?;
+                }
+                Ok(())
+            }
+            _ => {
+                let fade = self.fade_to(1.0, now_ns);
+                match self.attach(fade) {
+                    Ok(()) => self.put_up(Some(fade)),
+                    Err(err) if err.device_loss().is_some() => Err(err),
+                    Err(err) => {
+                        eprintln!("The overlay comes back without a fade: {err}");
+                        self.put_up(None)
+                    }
+                }
+            }
         }
+    }
+
+    fn fade_to(&self, to: f32, now_ns: u64) -> Fade {
+        let from = if self.is_hidden() {
+            0.0
+        } else {
+            self.fade.map_or(1.0, |fade| fade.opacity(now_ns))
+        };
+        Fade {
+            from,
+            to,
+            start_ns: now_ns,
+        }
+    }
+
+    /// Gives the overlay the effect that runs the fade once it is put up.
+    fn attach(&self, Fade { from, to, .. }: Fade) -> Result<(), Error> {
         self.dcomp
             .with(|dcomp| unsafe {
+                let animation = dcomp.CreateAnimation()?;
+                animation.AddCubic(0.0, from, (to - from) / Fade::SECONDS, 0.0, 0.0)?;
+                animation.End(Fade::SECONDS.into(), to)?;
+                let effect = dcomp.CreateEffectGroup()?;
+                effect.SetOpacity(&animation)?;
+                self.visual.0.SetEffect(&effect)
+            })
+            .map_err(|err| map_dcomp_error("DirectComposition fade", err))
+    }
+
+    /// Shows the overlay, with the fade that is attached or without one.
+    fn put_up(&mut self, fade: Option<Fade>) -> Result<(), Error> {
+        self.dcomp
+            .with(|dcomp| unsafe {
+                if fade.is_none() {
+                    self.visual.0.SetEffect(None::<&IDCompositionEffect>)?;
+                }
                 self.visual.0.SetContent(self.swap_chain.raw())?;
                 dcomp.Commit()
             })
             .map_err(|err| map_dcomp_error("DirectComposition show", err))?;
         self.swap_chain.gate.note_show();
+        self.fade = fade;
         Ok(())
     }
 }
@@ -538,8 +604,8 @@ impl Overlay {
     }
 
     /// Shows the overlay again after [`Self::hide`].
-    pub fn show(&mut self) -> Result<(), Error> {
-        self.surface.show()
+    pub fn show(&mut self, now_ns: u64) -> Result<(), Error> {
+        self.surface.show(now_ns)
     }
 }
 
@@ -708,7 +774,7 @@ mod tests {
         assert!(overlay.begin(&gpu).expect("begin while hidden").is_none());
 
         // Cancelling a frame after resuming must not deadlock the latency waitable.
-        overlay.show().expect("show");
+        overlay.show(0).expect("show");
         assert!(!overlay.is_hidden());
         {
             let _cancelled = overlay
@@ -721,6 +787,22 @@ mod tests {
             .expect("begin after cancel")
             .expect("held token reused without deadlock");
         let _ = reused.present().expect("present after cancel");
+
+        // The effect stays for a fade only, whichever way it went.
+        let surface = &mut overlay.surface;
+        surface.show(Fade::NS - 1).expect("still fading in");
+        assert!(surface.fade.is_some());
+        surface.show(Fade::NS).expect("faded in");
+        assert_eq!(surface.fade, None);
+        surface.fade_out(Fade::NS).expect("fade out");
+        assert!(!surface.is_hidden());
+        surface.show(Fade::NS * 3 / 2).expect("turn round");
+        let back = surface.fade.expect("fading back in");
+        assert!((back.from - 0.5).abs() < 1e-6 && back.to == 1.0);
+        surface.fade_out(Fade::NS * 2).expect("fade out again");
+        surface.hide().expect("hide");
+        surface.show(Fade::NS * 4).expect("show");
+        assert_eq!(surface.fade.map(|fade| fade.from), Some(0.0));
 
         let moved = PixelRect::new(10, 20, 80, 40).unwrap();
         overlay.move_to(moved).expect("move_to");

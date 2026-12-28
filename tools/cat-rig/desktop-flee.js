@@ -33,7 +33,7 @@ function step(p, [on, off], [ahead, behind], lift, throwBack) {
   return { z: hermite(behind, -throwBack, ahead, -throwBack, u), y: lift * sin(pi * u ** 0.86), load: 0, u, air: sin(pi * u) };
 }
 
-function gallop(p) {
+export function gallop(p) {
   const wave = (at) => cos(tau * (p - at));
   // The back opens in the long flight and folds when the hind paws swing past the forepaws.
   const fold = -wave(0.34);
@@ -70,11 +70,12 @@ const pair = (paw, other = {}) => [paw, Object.assign([...paw], other)];
 const plume = (...pitch) => [...pitch, 0.12, 0.12, 0.12];
 
 // The hind paws are under the chest and the weight is over them.
-const coil = {
+export const coil = {
   hip: [0.6, -0.36, -0.06], chest: [0.66, 0.42, 0.16], arch: 0.13,
   fore: pair([0.353, 0, 0.579, 0, 0.35]), hind: pair([0.403, 0, 0.096, 0, 0.42]),
   head: [-0.06, 0.38, 0.42], look: look(0, -0.42, 0.04),
-  fright: 1, flutter: 0, bell: [0, 0], tail: plume(-0.12, 0.02, 0.16, 0.3, 0.42),
+  // The tail is over the rim of the Cozy Box if that is where it is.
+  fright: 1, flutter: 0, bell: [0, 0], tail: plume(0.34, 0.34, 0.36, 0.42, 0.5),
 };
 
 // Seated, the flinch at the noise turns straight into the coil.

@@ -86,6 +86,21 @@ final class PictureTests: XCTestCase {
         }
     }
 
+    func testCozyBox() throws {
+        var state = Self.state
+        state.catCoat = .ginger
+        try Self.addCatName(to: &state)
+        for enabled in [true, false] {
+            state.catEnabled = enabled
+            state.cozyBox = true
+            state.catPurr = true
+            if !enabled { state.catName = String(repeating: "W", count: try XCTUnwrap(state.catNameLimit)) }
+            let view = CatSection(state: state, send: { _ in XCTFail() })
+                .padding(16).frame(width: 520).homeStyle()
+            try draw(view, "cozy_box_\(enabled ? "on" : "disabled")", scheme: enabled ? .light : .dark)
+        }
+    }
+
     func testHomeCards() throws {
         for scheme in [ColorScheme.light, .dark] {
             let dark = scheme == .dark
@@ -122,6 +137,8 @@ final class PictureTests: XCTestCase {
                                   light: .evening, kept: dark)
             try Self.addCatName(to: &state, name: dark ? "Pati 🐾" : nil)
             state.catEnabled = true
+            state.cozyBox = dark
+            state.catPurr = dark
             state.catCoat = dark ? .grey : .ginger
             state.hesperRunning = dark
             state.hesperAvailable = true

@@ -88,20 +88,42 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
         return vec4f(0.0);
     }
     var edge = 1.0;
+    let walks = params.boots.w > 0.0;
+    let slot = select(DOCK, u32(params.boots.w) - 1u, walks);
     if in.feather < 0.0 {
-        let cut = gate_cut(in.world.y - params.surface[DOCK].y);
+        let cut = gate_cut(in.world.y - params.surface[slot].y);
         let d = min(in.world.x - in.clip.x, in.clip.y - in.world.x);
         edge = saturate(0.5 + (d - cut) * (3.0 / VISITOR_SCALE) / pixel);
     } else if in.feather > 0.0 {
         edge = dock_edge(in.world.x, in.clip, in.feather);
     }
     // The boots sink into a pile that is already drawn.
-    if params.boots.w > 0.0 {
-        let slot = u32(params.boots.w) - 1u;
+    if walks {
         let buried = bank(slot, in.world, px).cover;
         edge *= 1.0 - buried * uncovered(in.world, params.surface[slot].order, params.window_corner.x, px);
     }
     return tree_sample(in.atlas, pixel) * (in.opacity * edge * shown);
+}
+
+// A fading visitor is first drawn by itself, then laid on the screen as one picture.
+@vertex
+fn visitor_layer_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
+    let layer = visitor_sprites[0];
+    let world = layer.origin + vec2f(f32(v & 1u), f32(v >> 1u)) * layer.size;
+    return VisitorOut(ndc(world), world, layer.tile, layer.clip, layer.opacity, layer.feather);
+}
+
+// Pixel for pixel, `atlas` being the first one on the screen. What the cat is drawn over lies
+// `feather` further right. It must not show through what comes over both as that fades.
+@fragment
+fn visitor_layer_fs(in: VisitorOut) -> @location(0) vec4f {
+    let at = vec2i(in.pos.xy - in.atlas);
+    let front = textureLoad(tree_atlas, at, 0);
+    if in.feather == 0.0 {
+        return front * in.opacity;
+    }
+    let behind = textureLoad(tree_atlas, at + vec2i(i32(in.feather), 0), 0);
+    return behind * (in.opacity * (1.0 - front.a) / (1.0 - in.opacity * front.a));
 }
 
 struct Cat {
@@ -280,6 +302,10 @@ fn in_snow(color: vec4f, world: vec2f, px: f32, piles: u32) -> vec4f {
 
 // One bit for each pile that can reach her, so that a pixel doesn't have to test them all.
 fn piles_near_cat() -> u32 {
+    // SLOTS + 2 is the Cozy Box, the front of which is before her there.
+    if cat.slot == SLOTS + 2u {
+        return 0u;
+    }
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     let at = cat.anchor;
     var piles = 0u;

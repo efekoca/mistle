@@ -107,6 +107,17 @@ pub struct PixelRect {
     pub bottom: i32,
 }
 
+impl From<PixelRect> for Rect {
+    fn from(r: PixelRect) -> Self {
+        Self::new(
+            f64::from(r.left),
+            f64::from(r.top),
+            f64::from(r.width()),
+            f64::from(r.height()),
+        )
+    }
+}
+
 impl PixelRect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self {
@@ -1029,6 +1040,11 @@ impl Coalescer {
             self.recheck_at = Some(event.at + MINIMISE_RECHECK_DELAY);
         }
         self.pending_full = true;
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn retry_enumeration(&mut self, at: f64) {
+        self.recheck_at.get_or_insert(at + 1.);
     }
 
     #[cfg(any(windows, test))]
@@ -2081,6 +2097,20 @@ pub(crate) mod tests {
         assert_eq!(coalescer.tick(deadline), Action::EnumerateAll);
         assert_eq!(coalescer.next_deadline(), None);
         assert_eq!(coalescer.tick(deadline + 1.0), Action::None);
+    }
+
+    #[test]
+    fn a_failed_enumeration_retries_even_on_a_quiet_desktop() {
+        let mut c = Coalescer::new();
+        c.note_full_enumeration(1.);
+        c.retry_enumeration(1.);
+        assert_eq!(c.next_deadline(), Some(2.));
+        assert_eq!(c.tick(1.5), Action::None);
+        assert_eq!(c.tick(2.), Action::EnumerateAll);
+        assert_eq!(c.next_deadline(), None);
+        c.retry_enumeration(2.);
+        c.reset();
+        assert_eq!(c.next_deadline(), None);
     }
 
     #[test]

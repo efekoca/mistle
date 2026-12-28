@@ -17,6 +17,7 @@ pub mod power;
 pub mod preview;
 pub mod profile;
 pub mod recipe;
+pub mod retry;
 pub mod rig;
 pub mod screens;
 pub mod star_path;
@@ -25,6 +26,8 @@ pub mod visit;
 pub mod visitor;
 pub mod wallpaper;
 pub mod weather;
+
+pub use persistence::{replace as replace_file, write_beside};
 
 /// A rectangle in points, origin top-left, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -415,6 +418,16 @@ pub struct Settings {
         deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
+    pub cozy_box: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cat_purr: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cat_coat: Option<CatCoat>,
     #[serde(
         deserialize_with = "saved_preference",
@@ -507,6 +520,14 @@ impl Settings {
 
     pub fn cat_enabled(&self) -> bool {
         self.cat_enabled.unwrap_or(true)
+    }
+
+    pub fn cozy_box(&self) -> bool {
+        self.cozy_box.unwrap_or(false)
+    }
+
+    pub fn cat_purr(&self) -> bool {
+        self.cat_purr.unwrap_or(false)
     }
 
     pub fn cat_coat(&self) -> CatCoat {

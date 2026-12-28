@@ -1,4 +1,8 @@
-use super::{BTreeMap, Deserialize, Desk, Hold, Rect, Window, settle, shelf};
+use super::{
+    BTreeMap, Desk, Hold, Rect, Window,
+    placement::{Motion, saved_positions},
+    shelf,
+};
 use crate::tree::{TreeGift, TreeGifts};
 
 // assets/art/tree.svg is anchored at (65, 200).
@@ -9,8 +13,6 @@ const TOPPER: f64 = 19.0;
 const MIN_SCALE: f64 = 0.60;
 const MAX_SCALE: f64 = 1.50;
 const SNAP: f64 = 8.0;
-/// The tree glides to a new place like a critically damped spring that pulls this hard.
-const PULL: f64 = 12.0;
 /// Where the lowest branches end, above the base.
 const SKIRT: f64 = 38.0;
 
@@ -38,15 +40,7 @@ pub(super) struct Placement {
     pub(super) saved_y: Option<f64>,
     /// Where a Dock that has left had pushed it to: it doesn't jump back.
     left_at: Option<f64>,
-    /// None until it is first shown.
-    astray: Option<Astray>,
-}
-
-/// How far to the right of its place and below it the tree still is, and how fast it moves.
-#[derive(Clone, Copy, Default)]
-struct Astray {
-    by: [f64; 2],
-    speed: [f64; 2],
+    motion: Motion,
 }
 
 impl Default for Placement {
@@ -61,15 +55,8 @@ impl Default for Placement {
             saved_x: None,
             saved_y: None,
             left_at: None,
-            astray: None,
+            motion: Motion::default(),
         }
-    }
-}
-
-impl Placement {
-    fn shown(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [aside, below] = self.astray.unwrap_or_default().by;
-        [x + aside, y + below]
     }
 }
 
@@ -97,15 +84,6 @@ fn foot(gifts: &[TreeGift]) -> [f64; 2] {
     })
 }
 
-fn glide(off: &mut f64, speed: &mut f64, dt: f64) {
-    let pulled = (*speed + PULL * *off) * dt;
-    let left = (-PULL * dt).exp();
-    (*off, *speed) = ((*off + pulled) * left, (*speed - PULL * pulled) * left);
-    if off.abs() < 0.1 && speed.abs() < 1.0 {
-        (*off, *speed) = (0.0, 0.0);
-    }
-}
-
 fn fit(available: f64, length: f64) -> f64 {
     let scale = available / length;
     // Rounding the quotient up can make an exact fit fail a bounds check.
@@ -114,23 +92,6 @@ fn fit(available: f64, length: f64) -> f64 {
     } else {
         scale
     }
-}
-
-// Ignore a bad position without losing the balls or other screens' trees.
-fn saved_positions<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-    minimum: f64,
-) -> Result<BTreeMap<String, f64>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    let mut positions = BTreeMap::new();
-    if let Some(map) = value.as_object() {
-        for (key, value) in map {
-            if let Some(coord) = value.as_f64().filter(|&v| v >= minimum) {
-                positions.insert(key.clone(), coord);
-            }
-        }
-    }
-    Ok(positions)
 }
 
 pub(super) fn saved_x<'de, D: serde::Deserializer<'de>>(
@@ -201,11 +162,24 @@ impl Desk {
         self.tree.foot.map(|v| v.max(HALF) * self.tree_scale())
     }
 
+    /// The outermost places for its middle. On a screen too narrow for all its boxes they hang
+    /// over the sides, the branches never do.
+    fn tree_limits(&self) -> [f64; 2] {
+        let [left, right] = self.tree_reach();
+        let half = HALF * self.tree_scale();
+        // The sum of both can fit exactly while the difference rounds to less.
+        if left <= self.width - right {
+            [left, self.width - right]
+        } else {
+            [half, self.width - half]
+        }
+    }
+
     pub(super) fn reset_tree_position(&mut self) {
         self.tree.initial_x = None;
         self.unsaved |= self.tree.saved_x.take().is_some();
         self.tree.saved_y = None;
-        (self.tree.left_at, self.tree.astray) = (None, None);
+        (self.tree.left_at, self.tree.motion) = (None, Motion::default());
         if matches!(self.hold, Some(Hold::Tree(_))) {
             self.hold = None;
         }
@@ -256,42 +230,24 @@ impl Desk {
         self.tree_moved(stood, [aside, up.max(0.0)]);
     }
 
-    /// The place of a tree shown at `from` has changed. What moved it by up to `push` takes the
-    /// tree along. It glides to a place farther off, and falls to a lower one.
     fn tree_moved(&mut self, from: Option<[f64; 2]>, push: [f64; 2]) {
-        let Some(((from, to), Astray { by, speed })) =
-            from.zip(self.tree_place()).zip(self.tree.astray.take())
-        else {
-            return;
-        };
-        let by = std::array::from_fn(|i| {
-            let (off, was) = (from[i] - to[i], by[i].abs());
-            if off.abs() > was + push[i] {
-                off
-            } else {
-                off.clamp(-was, was)
-            }
-        });
-        let speed = std::array::from_fn(|i| if by[i] == 0.0 { 0.0 } else { speed[i] });
-        self.tree.astray = Some(Astray { by, speed });
+        self.tree.motion.moved(from, self.tree_place(), push);
     }
 
     pub(super) fn settle_tree(&mut self, dt: f64) {
-        let Astray {
-            by: [aside, below],
-            speed: [across, down],
-        } = self.tree.astray.get_or_insert_default();
-        glide(aside, across, dt);
-        if *below < 0.0 {
-            *below = settle(*below, down, 0.0, dt);
-        } else {
-            glide(below, down, dt);
-        }
+        self.tree.motion.step(dt);
+    }
+
+    pub(super) fn tree_bounds(&self) -> Option<Rect> {
+        let [x, y] = self.tree_base()?;
+        let [left, right] = self.tree_reach();
+        let height = self.art_height() * self.tree_scale();
+        Some(Rect::new(x - left, y - height, left + right, height))
     }
 
     /// Bottom centre in screen points.
     pub fn tree_base(&self) -> Option<[f64; 2]> {
-        self.tree_place().map(|place| self.tree.shown(place))
+        self.tree_place().map(|place| self.tree.motion.shown(place))
     }
 
     /// Where it belongs. Apply temporary constraints only to what is shown.
@@ -307,6 +263,17 @@ impl Desk {
         let tree = &self.tree;
         let x = tree.left_at.or(tree.saved_x).or(tree.initial_x)?;
         self.tree_position(x, tree.saved_y)
+    }
+
+    pub fn trunk(&self) -> Option<Rect> {
+        let [x, y] = self.tree_base()?;
+        let scale = self.tree_scale();
+        Some(Rect::new(
+            x - TRUNK * scale,
+            y - HEIGHT * scale,
+            2. * TRUNK * scale,
+            HEIGHT * scale,
+        ))
     }
 
     pub fn tree_flank(&self) -> Option<Flank> {
@@ -341,7 +308,7 @@ impl Desk {
         let scale = self.tree_scale();
         // A quarter of its height in, a round end is only a point lower than the top.
         let [left, right] = self.tree.foot.map(|v| v * scale + 0.25 * d.height);
-        let (mut lo, mut hi) = (HALF * scale, self.width - HALF * scale);
+        let [mut lo, mut hi] = self.tree_limits();
         // Nothing falls off an end at the edge of the screen.
         if d.x > 0.0 {
             lo = lo.max(d.x + left);
@@ -362,7 +329,8 @@ impl Desk {
         if half > right || self.floor < top || !x.is_finite() {
             return None;
         }
-        let x = x.clamp(half, right);
+        let [lo, hi] = self.tree_limits();
+        let x = x.clamp(lo, hi);
         let bottom = y.unwrap_or(self.floor).clamp(top, self.floor);
         let [to_left, to_right] = self.tree_reach();
         let bounds = Rect::new(x - to_left, bottom - height, to_left + to_right, height);
@@ -374,8 +342,10 @@ impl Desk {
         let candidate = |lo: f64, hi: f64, base: f64| {
             (lo <= hi && (top..=self.floor).contains(&base)).then(|| [x.clamp(lo, hi), base])
         };
-        let left = candidate(half, d.x - to_right, bottom);
-        let beside = candidate(d.x + d.width + to_left, right, bottom);
+        // In a gap too narrow for all its boxes it stands against the Dock.
+        let (before, after) = (d.x - to_right, d.x + d.width + to_left);
+        let left = candidate(lo.min(before).max(half), before, bottom);
+        let beside = candidate(after, hi.max(after).min(right), bottom);
         let on_dock = self.tree_on_dock(x);
         if y.is_none()
             && let Some(base) = [left, beside, on_dock]
@@ -387,8 +357,8 @@ impl Desk {
         }
         // It only hangs over the ends of a Dock too short for it where there is no room beside.
         let room = shelf(Some(d), self.floor).and(left.or(beside));
-        let above = on_dock.or_else(|| candidate(half, right, d.y).filter(|_| room.is_none()));
-        let below = candidate(half, right, d.y + d.height + height);
+        let above = on_dock.or_else(|| candidate(lo, hi, d.y).filter(|_| room.is_none()));
+        let below = candidate(lo, hi, d.y + d.height + height);
         let distance = |[cx, cy]: [f64; 2]| (cx - x).abs() + (cy - bottom).abs();
         [left, beside, above, below]
             .into_iter()
@@ -410,7 +380,7 @@ impl Desk {
             42, 48, 40, 42, 39, 42, 43, 48, 54, 60, // 120..160
             47, 31, 11, 11, 11, 11, 11, 11, 11, 10, // 160..200
         ];
-        let [x, bottom] = self.tree_base()?;
+        let [x, bottom] = self.tree_base().filter(|_| !self.unseen.tree)?;
         let scale = self.tree_scale();
         // Use the same screen coordinate for each shared edge. Fractional scales can
         // otherwise leave a dead row when the pointer falls exactly between two bands.
@@ -448,7 +418,7 @@ impl Desk {
         };
         if drag.target.is_none() {
             // It was grabbed where it was shown.
-            self.tree.astray = Some(Astray::default());
+            self.tree.motion = Motion::at_rest();
         }
         let was = drag.target.or(shown);
         drag.move_to(at);
@@ -463,7 +433,7 @@ impl Desk {
         let Some([x, y]) = base.filter(|_| base != self.tree_place()) else {
             return;
         };
-        let shown = self.tree.shown([x, y]);
+        let shown = self.tree.motion.shown([x, y]);
         // It floats where it was let go, but doesn't hang at the end of a Dock at the bottom.
         let [left, right] = self.tree_reach();
         let hangs = shelf(self.last_dock, self.floor).is_some_and(|d| {
@@ -556,6 +526,40 @@ mod tests {
     }
 
     #[test]
+    fn the_sides_of_the_screen_stop_the_outermost_box() {
+        let drag_to = |desk: &mut Desk, x: f64, dock| {
+            let [from, y] = desk.tree_base().unwrap();
+            assert!(desk.grab([from, y - 10.0], 0.0));
+            desk.drag([x, y - 10.0], 0.1);
+            desk.release(0.2);
+            desk.step_on_desktop(1.0, dock, &[]);
+            desk.tree_base().unwrap()[0]
+        };
+        for (gift, to, stands) in [(-12.0, 0.0, 97.0), (142.0, 800.0, 703.0)] {
+            let mut desk = Desk::new(800.0, 500.0, &[]);
+            desk.set_tree_gifts(&boxes(&[gift]));
+            show(&mut desk);
+            assert_eq!(drag_to(&mut desk, to, None), stands);
+        }
+        // Beside the Dock there is room for the branches, but not for the whole box.
+        let dock = Some(Rect::new(150.0, 420.0, 500.0, 80.0));
+        let mut desk = Desk::new(800.0, 500.0, &[]);
+        desk.set_tree_gifts(&boxes(&[-12.0]));
+        show(&mut desk);
+        assert_eq!(drag_to(&mut desk, 0.0, dock), 85.0);
+        // Exactly as much room as they take, where the difference rounds to less.
+        let mut desk = Desk::new(216.0, 384.0, &[]);
+        desk.set_tree_layout(1.35, 0.0);
+        desk.set_tree_gifts(&boxes(&[-9.0, 111.0]));
+        show(&mut desk);
+        // And on a screen narrower than the boxes stand apart, the branches stay on it.
+        let mut desk = Desk::new(150.0, 500.0, &[]);
+        desk.set_tree_gifts(&boxes(&[-12.0, 142.0]));
+        show(&mut desk);
+        assert_eq!(drag_to(&mut desk, 0.0, None), 65.0);
+    }
+
+    #[test]
     fn a_tree_let_go_over_the_end_of_the_dock_finds_a_place() {
         let dock = Rect::new(300.0, 520.0, 600.0, 80.0);
         for (at, stands) in [
@@ -582,6 +586,21 @@ mod tests {
             assert!(desk.step_on_desktop(1.0, Some(dock), &[]));
             assert_eq!(desk.tree_base(), Some(stands));
             assert_eq!(desk.tree.saved_y.is_some(), stands == at);
+        }
+    }
+
+    #[test]
+    fn the_returning_dock_stops_a_fall_before_the_tree_sinks_below_the_screen() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.tree.saved_x = Some(400.);
+        desk.set_tree(true, true);
+        desk.step_on_desktop(DT, Some(Rect::new(200., 359., 400., 141.)), &[]);
+        for _ in 0..11 {
+            desk.step_on_desktop(DT, None, &[]);
+        }
+        for _ in 0..30 {
+            desk.step_on_desktop(DT, Some(Rect::new(200., 475., 400., 25.)), &[]);
+            assert!(desk.tree_base().unwrap()[1] <= 500.);
         }
     }
 

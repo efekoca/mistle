@@ -15,6 +15,8 @@ mod surface;
 #[cfg(windows)]
 mod window;
 
+use effects_core::retry::RetryBackoff;
+
 use crate::gpu::{DeviceLoss, classify_device_loss, device_loss_from_reason};
 
 /// Triple-buffered flip-discard swap chain: one buffer on screen, one DWM may still be reading
@@ -184,6 +186,29 @@ impl LatencyGate {
     }
 }
 
+/// A fade of the whole overlay, which the compositor runs between our frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub from: f32,
+    pub to: f32,
+    pub start_ns: u64,
+}
+
+impl Fade {
+    /// As long as on the Mac.
+    pub const NS: u64 = 300_000_000;
+    pub const SECONDS: f32 = Self::NS as f32 * 1e-9;
+
+    pub fn opacity(self, now_ns: u64) -> f32 {
+        let passed = now_ns.saturating_sub(self.start_ns) as f32 * 1e-9;
+        self.from + (self.to - self.from) * (passed / Self::SECONDS).min(1.0)
+    }
+
+    pub const fn is_over(self, now_ns: u64) -> bool {
+        now_ns.saturating_sub(self.start_ns) >= Self::NS
+    }
+}
+
 /// Per-monitor frame checkpoint decision against its active state and shared pause gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GateDecision {
@@ -208,88 +233,12 @@ pub const fn evaluate_frame_gate(active: bool, gate_open: bool) -> GateDecision 
     }
 }
 
-/// Initial backoff after a transient non-device-loss `Scene::new` failure (1 s).
-pub const SCENE_RETRY_INITIAL_NS: u64 = 1_000_000_000;
-/// Maximum backoff for repeated `Scene::new` failures (30 s).
-pub const SCENE_RETRY_MAX_NS: u64 = 30_000_000_000;
+/// After a transient non-device-loss `Scene::new` failure: one second, then up to thirty.
+pub const SCENE_RETRY: RetryBackoff = RetryBackoff::new(1_000_000_000, 30_000_000_000);
 
-/// Exponential backoff schedule for retrying transient per-monitor `Scene::new` failures.
-///
-/// Timestamps are monotonic nanoseconds matching `Clock::now_ns`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryBackoff {
-    initial_ns: u64,
-    max_ns: u64,
-    failures: u32,
-    next_retry_ns: Option<u64>,
-}
-
-impl RetryBackoff {
-    pub const fn new(initial_ns: u64, max_ns: u64) -> Self {
-        Self {
-            initial_ns,
-            max_ns,
-            failures: 0,
-            next_retry_ns: None,
-        }
-    }
-
-    pub const fn scene_default() -> Self {
-        Self::new(SCENE_RETRY_INITIAL_NS, SCENE_RETRY_MAX_NS)
-    }
-
-    pub const fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    pub const fn next_retry_ns(&self) -> Option<u64> {
-        self.next_retry_ns
-    }
-
-    /// Backoff delay (ns) for `failure_index` (`0` = first failure): `initial * 2^index`, capped
-    /// at `max_ns`.
-    pub const fn delay_for(&self, failure_index: u32) -> u64 {
-        let shift = if failure_index < 63 {
-            failure_index
-        } else {
-            63
-        };
-        let delay = self.initial_ns.saturating_mul(1u64 << shift);
-        if delay > self.max_ns {
-            self.max_ns
-        } else {
-            delay
-        }
-    }
-
-    /// Whether an attempt is due at monotonic `now_ns` (always `true` before the first failure).
-    pub const fn is_due(&self, now_ns: u64) -> bool {
-        match self.next_retry_ns {
-            None => true,
-            Some(deadline) => now_ns >= deadline,
-        }
-    }
-
-    /// Records a failed attempt at `now_ns`, schedules the next retry, and returns the delay (ns).
-    pub fn record_failure(&mut self, now_ns: u64) -> u64 {
-        let delay = self.delay_for(self.failures);
-        self.failures = self.failures.saturating_add(1);
-        self.next_retry_ns = Some(now_ns.saturating_add(delay));
-        delay
-    }
-
-    /// Clears accumulated failures after a successful attempt.
-    pub fn reset(&mut self) {
-        self.failures = 0;
-        self.next_retry_ns = None;
-    }
-}
-
-impl Default for RetryBackoff {
-    fn default() -> Self {
-        Self::scene_default()
-    }
-}
+/// After an overlay could not be shown or hidden. A failed hide leaves the last frame over whatever
+/// paused the monitor.
+pub const SURFACE_RETRY: RetryBackoff = RetryBackoff::new(100_000_000, 5_000_000_000);
 
 /// Per-monitor readiness snapshot used by [`plan_render_wait`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,6 +246,8 @@ pub struct MonitorWaitState {
     pub active: bool,
     pub gate_open: bool,
     pub has_scene: bool,
+    /// Its last frame could not be hidden yet.
+    pub lingers: bool,
     pub next_retry_ns: Option<u64>,
 }
 
@@ -308,10 +259,10 @@ pub enum RenderWait {
     /// At least one active monitor has a scene ready, or a surface check is pending: run the
     /// fixed-rate frame clock.
     FrameClock,
-    /// No active monitor has a scene ready (and no surface check is pending), but at least one
-    /// active monitor needs scene creation now (`wait_ns == 0`) or at a backoff deadline
+    /// No active monitor has a scene ready (and no surface check is pending), but a surface, a
+    /// scene or a hide is to be tried now (`wait_ns == 0`) or at a backoff deadline
     /// (`wait_ns > 0`).
-    RetryScene { wait_ns: u64 },
+    Retry { wait_ns: u64 },
 }
 
 /// Chooses how the render thread sleeps so monitors without a scene wake only at their retry
@@ -323,10 +274,11 @@ pub fn plan_render_wait(
 ) -> RenderWait {
     let mut earliest_retry: Option<u64> = None;
     for mon in monitors {
-        if evaluate_frame_gate(mon.active, mon.gate_open) != GateDecision::Proceed {
+        let proceeds = evaluate_frame_gate(mon.active, mon.gate_open) == GateDecision::Proceed;
+        if !proceeds && !mon.lingers {
             continue;
         }
-        if mon.has_scene {
+        if proceeds && mon.has_scene {
             return RenderWait::FrameClock;
         }
         let deadline = mon.next_retry_ns.unwrap_or(now_ns);
@@ -339,7 +291,7 @@ pub fn plan_render_wait(
         return RenderWait::FrameClock;
     }
     match earliest_retry {
-        Some(deadline) => RenderWait::RetryScene {
+        Some(deadline) => RenderWait::Retry {
             wait_ns: deadline.saturating_sub(now_ns),
         },
         None => RenderWait::SleepUntilCommand,
@@ -793,6 +745,30 @@ mod tests {
     }
 
     #[test]
+    fn a_fade_turned_round_goes_on_from_where_it_was() {
+        let start_ns = 5_000_000_000;
+        let out = Fade {
+            from: 1.0,
+            to: 0.0,
+            start_ns,
+        };
+        let half = start_ns + Fade::NS / 2;
+        assert!((out.opacity(half) - 0.5).abs() < 1e-6 && !out.is_over(half));
+        let back = Fade {
+            from: out.opacity(half),
+            to: 1.0,
+            start_ns: half,
+        };
+        assert!((back.opacity(half) - 0.5).abs() < 1e-6);
+        for fade in [out, back] {
+            let end = fade.start_ns + Fade::NS;
+            assert!(!fade.is_over(end - 1) && fade.is_over(end));
+            assert_eq!(fade.opacity(end), fade.to);
+            assert_eq!(fade.opacity(end + 1_000_000_000), fade.to);
+        }
+    }
+
+    #[test]
     fn frame_gate_cancels_paused_monitors_before_acquire_and_present() {
         assert_eq!(
             evaluate_frame_gate(false, false),
@@ -869,85 +845,55 @@ mod tests {
     }
 
     #[test]
-    fn scene_retry_backoff_doubles_caps_resets_and_saturates() {
-        let mut backoff = RetryBackoff::scene_default();
-        assert_eq!(backoff.failures(), 0);
-        assert_eq!(backoff.next_retry_ns(), None);
-        assert!(backoff.is_due(0));
-
-        // 1 s, 2 s, 4 s, 8 s, 16 s, 30 s (capped), 30 s...
-        let expected_secs = [1, 2, 4, 8, 16, 30, 30, 30];
-        let mut now = 10_000_000_000_u64;
-        for (i, &secs) in expected_secs.iter().enumerate() {
-            let expected_ns = secs * 1_000_000_000;
-            assert_eq!(backoff.delay_for(i as u32), expected_ns);
-            assert_eq!(backoff.record_failure(now), expected_ns);
-            assert_eq!(backoff.failures(), (i + 1) as u32);
-            let deadline = now + expected_ns;
-            assert_eq!(backoff.next_retry_ns(), Some(deadline));
-            assert!(!backoff.is_due(deadline - 1));
-            assert!(backoff.is_due(deadline));
-            now = deadline;
-        }
-
-        // Huge failure count and near-u64::MAX timestamps never overflow.
-        assert_eq!(backoff.delay_for(u32::MAX), SCENE_RETRY_MAX_NS);
-        let mut near_max = RetryBackoff::scene_default();
-        near_max.record_failure(u64::MAX - 5);
-        assert_eq!(near_max.next_retry_ns(), Some(u64::MAX));
-        assert!(near_max.is_due(u64::MAX));
-
-        // Reset returns to immediate retry and 1 s initial delay.
-        backoff.reset();
-        assert_eq!(backoff.failures(), 0);
-        assert_eq!(backoff.next_retry_ns(), None);
-        assert!(backoff.is_due(0));
-        assert_eq!(backoff.record_failure(500), SCENE_RETRY_INITIAL_NS);
-    }
-
-    #[test]
     fn render_wait_sleeps_until_scene_retry_deadline_instead_of_frame_rate() {
         let now = 5_000_000_000_u64;
         let idle = MonitorWaitState {
             active: false,
             gate_open: false,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let paused_gate = MonitorWaitState {
             active: true,
             gate_open: false,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let needs_initial = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: None,
         };
         let retry_in_4s = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now + 4_000_000_000),
         };
         let retry_in_1s = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now + 1_000_000_000),
         };
         let retry_overdue = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: false,
+            lingers: false,
             next_retry_ns: Some(now - 10),
         };
         let ready = MonitorWaitState {
             active: true,
             gate_open: true,
             has_scene: true,
+            lingers: false,
             next_retry_ns: None,
         };
 
@@ -962,17 +908,34 @@ mod tests {
         assert_eq!(plan_render_wait([idle], true, now), RenderWait::FrameClock);
         assert_eq!(
             plan_render_wait([needs_initial], false, now),
-            RenderWait::RetryScene { wait_ns: 0 }
+            RenderWait::Retry { wait_ns: 0 }
         );
         assert_eq!(
             plan_render_wait([retry_in_4s, retry_in_1s], false, now),
-            RenderWait::RetryScene {
+            RenderWait::Retry {
                 wait_ns: 1_000_000_000,
             }
         );
         assert_eq!(
             plan_render_wait([retry_overdue], false, now),
-            RenderWait::RetryScene { wait_ns: 0 }
+            RenderWait::Retry { wait_ns: 0 }
+        );
+        // A frame that could not be hidden is tried again although its monitor is paused.
+        let lingering = MonitorWaitState {
+            has_scene: true,
+            lingers: true,
+            next_retry_ns: Some(now + 100_000_000),
+            ..idle
+        };
+        assert_eq!(
+            plan_render_wait([idle, lingering], false, now),
+            RenderWait::Retry {
+                wait_ns: 100_000_000,
+            }
+        );
+        assert_eq!(
+            plan_render_wait([lingering, ready], false, now),
+            RenderWait::FrameClock
         );
         // Any active monitor with a scene keeps the frame clock running.
         assert_eq!(
@@ -989,7 +952,7 @@ mod tests {
         assert_eq!(wait_ns_to_timeout_ms(1), 1);
         assert_eq!(wait_ns_to_timeout_ms(1_000_000), 1);
         assert_eq!(wait_ns_to_timeout_ms(1_000_001), 2);
-        assert_eq!(wait_ns_to_timeout_ms(SCENE_RETRY_MAX_NS), 30_000);
+        assert_eq!(wait_ns_to_timeout_ms(30_000_000_000), 30_000);
         assert_eq!(wait_ns_to_timeout_ms(u64::MAX), u32::MAX - 1);
     }
 

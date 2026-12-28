@@ -106,7 +106,16 @@ impl Bed {
     }
 
     pub(super) fn fresh(&self, snow: &Snow, slot: usize) -> bool {
-        self.matches(snow.params(), snow.frame(), slot, 2, |id| {
+        self.shows(snow, slot, 2)
+    }
+
+    /// The last copy of this surface, however late the next one is.
+    fn known(&self, snow: &Snow, slot: usize) -> bool {
+        self.shows(snow, slot, u64::MAX)
+    }
+
+    fn shows(&self, snow: &Snow, slot: usize, max_age: u64) -> bool {
+        self.matches(snow.params(), snow.frame(), slot, max_age, |id| {
             snow.piles().any(|owner| owner == (id, slot, true))
         })
     }
@@ -143,7 +152,7 @@ impl Bed {
         }
         let p = snow.params();
         if slot == DOCK as u32 && self.frame.is_some_and(|frame| frame.window.is_some())
-            || (1..DOCK as u32).contains(&slot) && !self.fresh(snow, slot as usize)
+            || (1..DOCK as u32).contains(&slot) && !self.known(snow, slot as usize)
         {
             return 0.;
         }
@@ -181,6 +190,19 @@ impl Bed {
         }
     }
 
+    /// How far the snow lifts a visitor, as the shader does it, and how far it would at `x`.
+    pub(super) fn visitor_lifts(&self, snow: &Snow, x: f32) -> Option<[f32; 2]> {
+        let p = snow.params();
+        let [left, right, weight, slot] = p.boots;
+        let slot = (slot as usize).checked_sub(1)?;
+        if !self.fresh(snow, slot) {
+            return None;
+        }
+        let row = self.row(slot, p.surface[slot], p);
+        let [left, right, there] = [left, right, x].map(|x| row.sole_height(x));
+        Some([left + (right - left) * weight, there].map(|h| (h - 0.35).max(0.)))
+    }
+
     pub(super) fn snow_top(&self, p: &Params, slot: usize, x: f32) -> f32 {
         self.row(slot, p.surface[slot], p).snow_top(x)
     }
@@ -191,7 +213,7 @@ impl Bed {
         let step = width / SNOW_BINS as f64;
         for slot in self.slots() {
             let surface = p.surface[slot];
-            if surface.width <= 0. || !self.fresh(snow, slot) {
+            if surface.width <= 0. || !self.known(snow, slot) {
                 continue;
             }
             let row = self.row(slot, surface, p);

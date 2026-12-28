@@ -6,6 +6,9 @@ use effects_core::{
 };
 
 mod escape;
+mod nap;
+mod retreat;
+mod rub;
 mod snowball;
 mod windows;
 
@@ -83,6 +86,7 @@ impl Game {
 
     fn throw(&mut self, dx: f64, height: f64, vx: f64, vy: f64) {
         let x = self.cat.drawing.uniforms.anchor[0] as f64 + dx;
+        self.desk.set_cat(None);
         self.desk.add(x);
         assert!(self.desk.grab([x, 316.], 0.));
         let y = 316. - height;
@@ -143,6 +147,27 @@ impl Game {
 }
 
 #[test]
+fn a_ball_pinned_against_a_snowman_cannot_keep_the_cat_off_screen() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.cat = g.cat.arriving(&g.snow);
+    let saved = [
+        Saved {
+            x: 10.,
+            radii: vec![8.],
+        },
+        Saved {
+            x: 34.,
+            radii: vec![8., 8.],
+        },
+    ];
+    g.desk = Desk::new(576., 324., &saved);
+    for _ in 0..30 * 30 {
+        g.step();
+    }
+    assert!(g.cat.drawing.uniforms.anchor[0] >= REACH as f32);
+}
+
+#[test]
 fn no_capture_leaves_the_snowball_in_motion_without_a_hit_target() {
     let mut g = Game::empty(30, CatTiming::default());
     g.throw(50., 30., -150., -30.);
@@ -164,18 +189,19 @@ fn captured_paws_stay_on_one_snow_column_for_each_stance() {
     });
     for (fps, facing) in cases() {
         for reduced in [false, true] {
-            let mut g = Game::empty(
-                fps,
-                CatTiming {
-                    sit_to_loaf: [500; 2],
-                    loaf_to_lie_down: [50; 2],
-                    sleep_to_wake: [100; 2],
-                    walk_stroll: [2200; 2],
-                    rise_percent: 100,
-                    stroll_percent: 100,
-                    ..Default::default()
-                },
-            );
+            let timing = || CatTiming {
+                sit_to_loaf: [500; 2],
+                loaf_to_lie_down: [50; 2],
+                sleep_to_wake: [100; 2],
+                walk_stroll: [2200; 2],
+                rise_percent: 100,
+                stroll_percent: 100,
+                ..Default::default()
+            };
+            let mut g = Game::empty(fps, timing());
+            // Room for the walk on either side.
+            g.cat.schedule = CatSchedule::new(17, 288., timing());
+            g.cat.drawing.uniforms.anchor[0] = 288.;
             g.snow.set_reduce_motion(reduced);
             g.cat
                 .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
@@ -614,7 +640,7 @@ impl Game {
             .cat
             .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
             .unwrap();
-        let head = target.parts()[0].center;
+        let [head, ..] = testing::parts(&self.cat, &target);
         self.desk.set_cat(Some(target));
         assert!(self.desk.grab(head, self.cat.elapsed_ms / 1000.));
         assert!(self.desk.holding_cat());
@@ -646,6 +672,69 @@ impl Game {
             }
         }
         panic!("never settled");
+    }
+}
+
+#[test]
+fn only_a_visible_resident_can_purr() {
+    let mut g = purring(testing::fixture_frames());
+    assert_eq!(g.cat.purr().gain, 1.);
+    // A moving ball can split one frame into several steps.
+    g.throw(180., 100., 0., 0.);
+    let wall = [Window {
+        id: 1,
+        frame: Rect::new(0., 0., 576., 324.),
+        seen: 0.,
+    }];
+    // A window that comes or goes takes a moment to muffle her.
+    for (windows, end) in [(&wall[..], 0.), (&[], 1.)] {
+        let mut last = g.cat.purr().gain;
+        for _ in 0..5 {
+            g.tick(windows, None);
+            let gain = g.cat.purr().gain;
+            assert!((gain - last).abs() < 0.23);
+            last = gain;
+        }
+        assert_eq!(last, end);
+    }
+    // In front of the windows she is seen, so she is heard too.
+    for _ in 0..5 {
+        snowball::step_layer(&mut g, ObjectLayer::Front, &wall, None);
+    }
+    assert_eq!(g.cat.purr().gain, 1.);
+    g.cat.set_frames(None);
+    assert_eq!(g.cat.purr().gain, 0.);
+}
+
+/// A cat that has been stroked and purrs in full voice.
+fn purring(frames: FrameSet) -> Game {
+    let mut g = Game::with_frames(30, CatTiming::default(), frames);
+    g.cat.set_purr(true);
+    g.step();
+    g.press();
+    g.desk.release(0.1);
+    for _ in 0..60 {
+        g.step();
+        let drawn = g.cat.drawing.current_track() == Some("purr");
+        assert!(drawn || g.cat.purr().gain == 0.);
+    }
+    g
+}
+
+#[test]
+fn a_purring_cat_still_plays_and_flinches() {
+    for (dx, height, vx, answer) in [
+        (150., 10., -60., [State::Crouch, State::Bat]),
+        (90., 30., -420., [State::Startled; 2]),
+    ] {
+        let mut g = purring(testing::ginger_or_fixture());
+        g.throw(dx, height, vx, 0.);
+        let answers = (0..60).any(|_| answer.contains(&g.step()));
+        assert!(answers, "{vx} {:?}", g.cat.state);
+        for _ in 0..5 {
+            g.step();
+        }
+        assert_eq!(g.cat.purr().gain, 0.);
     }
 }
 
@@ -1009,6 +1098,42 @@ fn dusting_tracks_the_live_count_without_resampling_a_held_pose() {
             }
         }
     }
+}
+
+#[test]
+fn a_window_behind_the_front_cat_keeps_no_snow_off_her() {
+    let coat = |layer, windows: &[Window]| {
+        let mut g = dusting_game(30);
+        for _ in 0..300 {
+            let now = g.cat.elapsed_ms / 1000.;
+            g.snow.step_objects_with_cat(
+                &mut g.desk,
+                layer,
+                windows,
+                now,
+                Some(0),
+                Some(Play {
+                    cat: &mut g.cat,
+                    idle: None,
+                    visit: &Visit::default(),
+                    plow: &Plow::default(),
+                }),
+            );
+            g.snow.step(windows, &[]);
+        }
+        assert_eq!(g.cat.state, State::Sit);
+        g.cat.dusting.fraction()
+    };
+    let window = [Window {
+        id: 1,
+        frame: Rect::new(1., 100., 427., 220.),
+        seen: 0.,
+    }];
+    let clear = coat(ObjectLayer::Front, &[]);
+    assert!(clear > 0.15);
+    // The layer is known from the second frame on.
+    assert!((coat(ObjectLayer::Front, &window) - clear).abs() < 0.001);
+    assert_eq!(coat(ObjectLayer::Moving, &window), 0.);
 }
 
 #[test]

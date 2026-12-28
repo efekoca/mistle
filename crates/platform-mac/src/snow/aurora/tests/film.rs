@@ -20,6 +20,8 @@ fn scene_film() {
         number("MISTLE_SCENE_FROM", "10"),
         number("MISTLE_SCENE_STEP", "0.06666667"),
     );
+    let frames = (seconds / every).round();
+    assert!((1. ..=3600.).contains(&frames), "{frames} frames");
     let (only, hours) = (
         var("MISTLE_SCENE", ""),
         var("MISTLE_SCENE_HOURS", "day dusk night"),
@@ -42,7 +44,7 @@ fn scene_film() {
             });
             let mut file = std::fs::File::create(folder.join(format!("{id}-{hour}.raw"))).unwrap();
             let mut clock = None;
-            for frame in 0..(seconds / every) as usize {
+            for frame in 0..frames as usize {
                 let now = from + frame as f64 * every;
                 let next = MotionClock {
                     arrival: number("MISTLE_SCENE_AIR", "1"),
@@ -68,7 +70,11 @@ fn skein_film() {
     let size = var("MISTLE_SKEIN_SIZE", "3024x1890");
     let (w, h) = size.split_once('x').unwrap();
     let screen = [w.parse::<f32>().unwrap(), h.parse::<f32>().unwrap()];
-    let step: f64 = var("MISTLE_SKEIN_STEP", "0.0333333333").parse().unwrap();
+    let step = std::env::var("MISTLE_SKEIN_STEP").map_or(1.0 / 30.0, |s| s.parse::<f64>().unwrap());
+    assert!(
+        step >= 1.0 / 30.0,
+        "the geese have no more than 30 frames a second"
+    );
     let daylight: f32 = var("MISTLE_SKEIN_DAYLIGHT", "1").parse().unwrap();
     let artwork = [0.0, 0.0, 3840.0, 2400.0, 3840.0, 2400.0];
     for number in var("MISTLE_SKEIN", "0 1 2 3").split(' ') {

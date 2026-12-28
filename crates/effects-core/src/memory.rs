@@ -19,7 +19,15 @@ pub struct Memories {
 
 impl Memories {
     pub fn recover(path: &Path) -> std::io::Result<Self> {
-        persistence::load(path, true)
+        let mut cards: Self = persistence::load(path, true)?;
+        // Forget acts on the slot. Home must ask for confirmation for that same slot.
+        if let Some(card) = &mut cards.offered {
+            card.kept = false;
+        }
+        if let Some(card) = &mut cards.kept {
+            card.kept = true;
+        }
+        Ok(cards)
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -188,6 +196,25 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_kept_slot_recovers_the_saved_card() {
+        let dir = std::env::temp_dir().join(format!("mistle-kept-{}", std::process::id()));
+        let path = dir.join("memory.json");
+        let mut cards = Memories::default();
+        assert!(offer(&mut cards, 23));
+        assert!(cards.keep());
+        cards.save(&path).unwrap();
+        for half in [
+            r#"{"schema":1,"offered":null,"offered_on":0}"#,
+            r#"{"offered":null}"#,
+        ] {
+            std::fs::write(&path, half).unwrap();
+            let cards = Memories::recover(&path).unwrap();
+            assert!(cards.visible().unwrap().kept, "{half}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recovery_preserves_the_daily_limit_and_cannot_resurrect_a_forgotten_card() {
         let dir = std::env::temp_dir().join(format!("mistle-memory-{}", std::process::id()));
         let path = dir.join("memory.json");
@@ -196,14 +223,18 @@ mod tests {
         assert!(cards.keep());
         assert!(offer(&mut cards, 32));
         cards.save(&path).unwrap();
-        let mut cards = Memories::recover(&path).unwrap();
-        assert!(!cards.visible().unwrap().kept);
-        let json: serde_json::Value =
+        let mut json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json.as_object().unwrap().len(), 4);
         assert_eq!(json["offered_on"], 1);
         assert_eq!(json["offered"].as_object().unwrap().len(), 6);
+        json["offered"]["kept"] = true.into();
+        json["kept"]["kept"] = false.into();
+        std::fs::write(&path, json.to_string()).unwrap();
+        let mut cards = Memories::recover(&path).unwrap();
+        assert!(!cards.visible().unwrap().kept);
         assert!(cards.forget());
+        assert!(cards.visible().unwrap().kept);
         std::fs::create_dir(path.with_extension("partial")).unwrap();
         assert!(cards.save(&path).is_err());
         assert!(!Memories::recover(&path).unwrap().visible().unwrap().kept);

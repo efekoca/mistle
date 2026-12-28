@@ -533,10 +533,12 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     }
     var p = particles[i];
     let last = f32(i) >= params.supply.x;
-    if p.size == 0.0 {
-        if last {
-            return;
-        }
+    // As a preview fades in it fetches the flakes that still wait above the screen.
+    let fetched = params.supply.z > 0.0 && params.supply.w != 0.0 && p.pos.y < -50.0;
+    if last && p.size == 0.0 {
+        return;
+    }
+    if !last && (p.size == 0.0 || fetched) {
         p = arrive(i, p.seed);
     } else if last {
         let shown = select(1.0, 1.0 - params.supply.z, p.size < 0.0);
@@ -547,7 +549,8 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     let t = params.time;
     let gust = 0.6 + 0.4 * sin(t * 0.07 + 1.3);
     let wind = swirl(p.pos, t) * params.wind + vec2f(params.drift * gust, 0.0);
-    let sway = vec2f(cos(t * mix(0.6, 1.4, fract(p.phase)) + p.phase) * mix(4.0, 12.0, p.z), 0.0);
+    let rate = round(mix(0.6, 1.4, fract(p.phase)) * CLOCK_TURNS) / CLOCK_TURNS;
+    let sway = vec2f(cos(t * rate + p.phase) * mix(4.0, 12.0, p.z), 0.0);
     let target_vel = vec2f(0.0, fall_speed(p.z)) + (wind + sway) * mix(0.4, 1.0, p.z);
     p.vel = mix(p.vel, target_vel, 1.0 - exp(-3.0 * params.dt));
     let prev = p.pos;
@@ -607,8 +610,8 @@ fn fly(i: u32) {
     p.vel.y += GRAVITY * params.dt;
     let prev = p.pos;
     p.pos += p.vel * params.dt;
-    let gone = p.pos.y > params.screen.y + 12.0 || abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
-    if gone || land(prev, p, PI * p.size * p.size) {
+    let outside = abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
+    if outside || land(prev, p, PI * p.size * p.size) || p.pos.y > params.screen.y + 12.0 {
         p.size = 0.0;
     }
     particles[i] = p;
@@ -796,6 +799,10 @@ const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
 
 fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
+    if (params.clear_mask & (1u << (SLOTS + s))) != 0u {
+        tracks[j] = 0u;
+        return;
+    }
     let surf = params.surface[s];
     let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
     if s == params.tire_slot && x >= params.tire.x && x < params.tire.y {
@@ -859,6 +866,10 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     if (params.hold_mask & (1u << s)) != 0u {
         let height = atomicLoad(&heights[idx]);
         atomicStore(&relaxed[idx], height);
+        if s == DOCK || params.heap[s / 4u][s % 4u] > 0.0 {
+            let slope = SLOTS * COLS + idx;
+            atomicStore(&relaxed[slope], atomicLoad(&heights[slope]));
+        }
         record_peak(s, height);
         return;
     }
@@ -964,13 +975,14 @@ fn gather() {
     let last = params.gather_columns.y;
     let step = select(-1, 1, b.x > a.x);
     let offset = slot * COLS;
+    let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     for (var c = first; ; c += step) {
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
         let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
         let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
         let top = surf.y - h * floor_end(slot, x).x;
         if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
-            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu, 0.0) == 0.0 {
+            || snow_hidden(pt, surf.order) || object_visibility(pt, front, 0.0) == 0.0 {
             return;
         }
         if c == last { break; }

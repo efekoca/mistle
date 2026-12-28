@@ -100,19 +100,18 @@ impl Desk {
         let free = start.x + sign * distance;
         let mut end = free.clamp(r, (width - r).max(r));
         let mut falls = false;
-        if let Some(d) = ledge {
+        let wall = self.wall(start, sign);
+        if let Some(d) = ledge.filter(|_| wall.is_infinite()) {
             let right = d.x + d.width;
-            if base < floor {
-                if end < d.x {
-                    (end, falls) = (d.x - 1e-4, true);
-                } else if end >= right {
-                    (end, falls) = (right, true);
-                }
-            } else if sign > 0.0 && start.x <= d.x {
-                end = end.min((d.x - r).max(start.x));
-            } else if sign < 0.0 && start.x >= right {
-                end = end.max((right + r).min(start.x));
+            if end < d.x {
+                (end, falls) = (d.x - 1e-4, true);
+            } else if end >= right {
+                (end, falls) = (right, true);
             }
+        } else if sign > 0.0 {
+            end = end.min((wall - r).max(start.x));
+        } else {
+            end = end.max((wall + r).min(start.x));
         }
         for (k, o) in self.objects.iter().enumerate() {
             let other = o.bottom();

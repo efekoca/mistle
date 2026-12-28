@@ -9,6 +9,10 @@ const FUR: f64 = 1.;
 const AIR: f64 = 4.;
 /// A ball with less than this left to go is against the wall.
 const STUCK: f64 = 0.5;
+/// Between the Dock and the screen edge a ball gets down through this many of its radii.
+const SQUEEZE: f64 = 1.7;
+/// Where it doesn't, it rolls back onto the Dock this fast, in points per second.
+const BACK: f64 = 120.;
 
 /// The cat as the balls on her lane feel her: a centre and a radius for each round part.
 pub struct Body {
@@ -46,15 +50,22 @@ impl Desk {
         o.balls.len() == 1 && !self.holding_balls(o.id) && o.flight.is_none_or(|f| f.rolling)
     }
 
-    /// What stops a ball on its way from `b` to the side of `sign`. The Dock's top has open ends.
+    /// What stops a ball on its way from `b` to the side of `sign`. An open end of the Dock lets it fall.
     pub(super) fn wall(&self, b: Ball, sign: f64) -> f64 {
         let edge = if sign > 0. { self.width } else { 0. };
-        let Some(d) = shelf(self.last_dock, self.floor) else {
+        let Some(d) = self.last_dock.filter(|d| d.y + d.height >= b.y) else {
             return edge;
         };
         let right = d.x + d.width;
-        if b.y + b.r <= d.y + STUCK {
-            sign * f64::INFINITY
+        if b.y + b.r <= d.y + STUCK && shelf(Some(d), self.floor).is_some() {
+            let gap = if sign > 0. { self.width - right } else { d.x };
+            if gap > STUCK && gap >= SQUEEZE * b.r {
+                sign * f64::INFINITY
+            } else if sign > 0. {
+                right.min(edge)
+            } else {
+                d.x.max(edge)
+            }
         } else if sign > 0. && b.x < d.x {
             d.x
         } else if sign < 0. && b.x >= right {
@@ -102,6 +113,15 @@ impl Desk {
         flight.nudged = true;
         flight.touching_cat = true;
         true
+    }
+
+    /// Whether a loose ball lies behind her body.
+    pub fn behind(&self, cat: &Body) -> bool {
+        self.objects.iter().any(|o| {
+            let b = o.bottom();
+            let span = cat.span(b, 0.).filter(|_| self.loose(o));
+            cat.paws != Some(o.id) && span.is_some_and(|[left, right]| left < b.x && b.x < right)
+        })
     }
 
     /// Loose balls roll out of her body by the shorter way, or by the other if that is closed.
@@ -183,7 +203,7 @@ impl Desk {
     }
 
     /// A Dock that grows from `was` to `d` pushes along what stands beside it.
-    pub(super) fn yield_to(&mut self, d: Rect, was: Option<Rect>) {
+    pub(super) fn yield_to(&mut self, d: Rect, was: Option<Rect>, windows: &[Window]) {
         let sides = |r: Rect| [(r.x, -1.), (r.x + r.width, 1.)];
         for (k, (side, sign)) in sides(d).into_iter().enumerate() {
             let before = was.map_or(side, |r| sides(r)[k].0);
@@ -191,23 +211,35 @@ impl Desk {
                 .filter(|&i| {
                     let o = &self.objects[i];
                     let b = o.bottom();
-                    let out = |side: f64| (b.x - side) * sign;
+                    let outside = |side: f64| (b.x < side) == (sign < 0.);
                     (b.y + b.r - self.floor).abs() < STUCK
                         && !self.holding_balls(o.id)
-                        && out(side).max(out(before)) > 0.
+                        && (outside(side) || outside(before))
                 })
                 .collect();
             row.sort_by(|&a, &b| {
                 let x = |i: usize| self.objects[i].bottom().x * sign;
                 x(a).total_cmp(&x(b))
             });
-            let mut last: Option<Ball> = None;
+            let gap = if sign < 0. { side } else { self.width - side };
+            // A small ball that stays put proves nothing for the wider ones behind it.
+            let mut pushed: Vec<Ball> = Vec::new();
             for i in row {
                 let o = &self.objects[i];
                 let (b, wide) = (o.bottom(), o.widest());
-                let x = last.map_or(side + sign * wide, |last| last.x + sign * touch(last, b));
-                if (b.x - x) * sign >= 0. || !(wide..=self.width - wide).contains(&x) {
-                    break;
+                let out = if gap >= SQUEEZE * wide {
+                    wide.min(gap - wide)
+                } else {
+                    wide
+                };
+                let x = pushed.iter().map(|p| p.x + sign * touch(*p, b));
+                let x = x.fold(side + sign * out, |a, x| sign * (sign * a).max(sign * x));
+                if (b.x - x) * sign >= 0. {
+                    continue;
+                }
+                if !(wide..=self.width - wide).contains(&x) {
+                    self.reposition(i, windows, true);
+                    continue;
                 }
                 let o = &mut self.objects[i];
                 o.balls[0].x = x;
@@ -215,23 +247,32 @@ impl Desk {
                     o.balls[0].spin += (x - b.x) / b.r;
                 }
                 o.stack();
-                last = Some(o.bottom());
+                pushed.push(o.bottom());
                 self.unsaved = true;
             }
         }
     }
 
     /// The Dock's sides and corners turn away what comes down beside it.
-    pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, vel: &mut [f64; 2]) {
+    pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, width: f64, vel: &mut [f64; 2]) {
         let right = d.x + d.width;
-        let (corner, sign) = if b.x < d.x {
-            (d.x, -1.)
+        let (corner, sign, gap) = if b.x < d.x {
+            (d.x, -1., d.x)
         } else if b.x >= right {
-            (right, 1.)
+            (right, 1., width - right)
         } else {
             return;
         };
         let out = (b.x - corner) * sign;
+        if gap < SQUEEZE * wide {
+            let top = d.y - (b.r * b.r - out * out).max(0.).sqrt();
+            if b.y > top {
+                b.y = top;
+                *vel = [-sign * BACK, 0.];
+            }
+            return;
+        }
+        let wide = wide.min(gap - wide);
         let above = d.y - b.y;
         if above <= 0. {
             // Beside the glass.
@@ -239,11 +280,12 @@ impl Desk {
                 b.x = corner + sign * wide;
                 vel[0] = sign * (vel[0] * sign).max(0.);
             }
-        } else if out.hypot(above) < b.r {
-            // Over the corner, about which it rolls.
+        } else if out < wide && out.hypot(above) < b.r {
+            // Over the corner, about which it rolls. Right above it, it would stand there for ever.
+            let out = out.max(0.01);
             let long = out.hypot(above);
             let normal = [sign * out / long, -above / long];
-            b.x = corner + normal[0] * b.r;
+            b.x = corner + sign * (out / long * b.r).min(wide);
             b.y = d.y + normal[1] * b.r;
             let into = (vel[0] * normal[0] + vel[1] * normal[1]).min(0.);
             vel[0] -= into * normal[0];

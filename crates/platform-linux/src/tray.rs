@@ -35,6 +35,7 @@ impl Choice {
             Self::Panel(Action::Remove) => Some(Command::RemoveSnowballs {
                 all: false,
                 screen: None,
+                confirmed: None,
             }),
             Self::Panel(action) => action.command(settings),
             Self::Cat => Some(Command::SetCatEnabled {

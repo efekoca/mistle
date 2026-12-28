@@ -23,6 +23,16 @@ impl DisplayKeys {
         self.0.is_empty()
     }
 
+    /// Notes where the screen is that goes by `key` without a serial.
+    pub fn note_place(&mut self, key: &str, id: u32) {
+        self.0.insert(format!("{key}/at"), id);
+    }
+
+    /// Where that screen was last.
+    pub fn place(&self, key: &str) -> Option<u32> {
+        self.0.get(&format!("{key}/at")).copied()
+    }
+
     pub fn resolve(&mut self, before: &[Display], now: &[Display]) -> Vec<String> {
         let mut keys = Vec::with_capacity(now.len());
         for (i, &d) in now.iter().enumerate() {

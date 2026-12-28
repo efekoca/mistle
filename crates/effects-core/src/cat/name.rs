@@ -24,7 +24,8 @@ impl TryFrom<String> for CatName {
             return Err("Use a single line without control characters.".into());
         }
         let name = value.trim();
-        if name.graphemes(true).nth(CAT_NAME_LIMIT).is_some() {
+        // A single grapheme can fill the entire state message with combining marks.
+        if name.len() > 4096 || name.graphemes(true).nth(CAT_NAME_LIMIT).is_some() {
             return Err(format!("Use up to {CAT_NAME_LIMIT} characters."));
         }
         Ok(Self(
@@ -71,6 +72,7 @@ mod tests {
             "a\u{2028}",
             "\u{2029}",
             &"🐈".repeat(25),
+            &format!("a{}", "\u{301}".repeat(32_700)),
         ] {
             let cmd = serde_json::json!({"type":"set_cat_name","name":name});
             assert!(Command::parse(&cmd.to_string()).is_err());

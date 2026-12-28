@@ -493,7 +493,8 @@ impl Tray {
             on_action: Box::new(on_action),
         });
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(inner.clone()) as isize) };
-        if !inner.icon.borrow_mut().add(hwnd) {
+        // Keep listening for TaskbarCreated when we start before Explorer.
+        if !inner.icon.borrow_mut().add(hwnd) && taskbar_created == 0 {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(io::Error::other("Shell_NotifyIconW(NIM_ADD) failed"));
         }
@@ -561,7 +562,7 @@ impl Drop for Tray {
 }
 
 fn show_native_menu(owner: HWND, anchor: Anchor, panel: &Panel) -> Option<Action> {
-    let model = MenuModel::from_panel(panel);
+    let model = MenuModel::from_panel(panel, crate::hide::hears_esc());
     let Ok(menu) = build_menu(&model).inspect_err(|e| eprintln!("build tray menu failed: {e}"))
     else {
         return None;
@@ -918,7 +919,7 @@ mod tests {
             },
             |_| 0,
         );
-        let model = MenuModel::from_panel(&panel);
+        let model = MenuModel::from_panel(&panel, true);
         assert!(model.default_command_id().is_some());
         let menu = build_menu(&model).expect("build native popup menu");
         assert_hmenu_matches(menu.0, model.entries(), model.default_command_id());
@@ -937,7 +938,7 @@ mod tests {
             },
             |_| 0,
         );
-        let no_home_model = MenuModel::from_panel(&no_home_panel);
+        let no_home_model = MenuModel::from_panel(&no_home_panel, true);
         assert_eq!(no_home_model.default_command_id(), None);
         let no_home_menu = build_menu(&no_home_model).expect("build native popup menu");
         assert_hmenu_matches(no_home_menu.0, no_home_model.entries(), None);

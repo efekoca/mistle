@@ -107,7 +107,7 @@ impl Scene {
                     FORMAT, width, height, false,
                 )
             };
-            let texture = allocate_atlas(&self.library, &desc);
+            let texture = allocate_atlas(&self.library, &desc).expect("cat quad texture");
             let vertices = device
                 .newBufferWithLength_options(
                     CAT_MAX_VERTICES * size_of::<Vertex>(),
@@ -174,7 +174,8 @@ impl Scene {
     ) {
         let pipeline = self
             .cat_pipeline
-            .get_or_init(|| render_pipeline(&self.library, "cat_vs", "cat_fs"));
+            .get_or(|| render_pipeline(&self.library, "cat_vs", "cat_fs"))
+            .expect("cat pipeline");
         enc.setRenderPipelineState(pipeline);
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);

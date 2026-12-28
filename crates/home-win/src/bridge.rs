@@ -307,7 +307,7 @@ mod win {
 
     use super::{
         MAX_PNG_BYTES, SaveOutcome, decode_base64_bounded, png_to_cf_dib, read_crash_report_text,
-        sanitize_suggested_filename, strip_win32_verbatim_prefix, validate_png_bytes,
+        strip_win32_verbatim_prefix,
     };
     use crate::paths;
 
@@ -576,32 +576,6 @@ mod win {
         set_clipboard_bytes(u32::from(CF_DIB.0), &dib_bytes)
     }
 
-    /// Prompts with `IFileSaveDialog` (`*.png`) and atomically saves decoded PNG bytes.
-    pub fn save_png(
-        hwnd: HWND,
-        suggested_name: &str,
-        png_base64: &str,
-    ) -> Result<SaveOutcome, String> {
-        let png_bytes = decode_base64_bounded(png_base64, MAX_PNG_BYTES)?;
-        let _ = validate_png_bytes(&png_bytes)?;
-        let safe_name = sanitize_suggested_filename(suggested_name, ".png", "Postcard.png");
-        match pick_save_path(
-            hwnd,
-            "Save Postcard",
-            "PNG Image",
-            "*.png",
-            "png",
-            &safe_name,
-        )? {
-            SaveOutcome::Cancelled => Ok(SaveOutcome::Cancelled),
-            SaveOutcome::Saved(path) => {
-                paths::atomic_write(&path, &png_bytes)
-                    .map_err(|e| format!("Could not save PNG file: {e}"))?;
-                Ok(SaveOutcome::Saved(path))
-            }
-        }
-    }
-
     /// Displays the native Win32 `IFileSaveDialog` on the STA UI thread.
     ///
     /// Must only be invoked from the main Win32 message loop (outside WebView2 COM callbacks and
@@ -665,8 +639,8 @@ mod win {
 #[cfg(windows)]
 pub use win::{
     copy_crash_report, copy_png, copy_text, open_external_url, open_saved_file,
-    open_startup_settings, pick_save_path, read_clipboard_text, save_png, show_crash_report,
-    show_saved_file, start_agent,
+    open_startup_settings, pick_save_path, read_clipboard_text, show_crash_report, show_saved_file,
+    start_agent,
 };
 
 #[cfg(test)]
@@ -849,6 +823,12 @@ mod tests {
         let text = read_crash_report_text(&dir, 1_797_345_000_000).unwrap();
         assert!(text.contains("Thread: render"));
         assert!(read_crash_report_text(&dir, 999).is_err());
+
+        let huge = vec![b'x'; MAX_CRASH_REPORT_BYTES as usize + 1];
+        fs::write(&report, &huge[1..]).unwrap();
+        assert!(read_crash_report_text(&dir, 1_797_345_000_000).is_ok());
+        fs::write(&report, &huge).unwrap();
+        assert!(read_crash_report_text(&dir, 1_797_345_000_000).is_err());
 
         fs::remove_dir_all(&dir).unwrap();
     }

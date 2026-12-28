@@ -70,7 +70,7 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
         stage.draw(&[]);
         if shot == "window" {
             let target = stage.cat_target();
-            let head = target.parts()[0].center;
+            let [head, ..] = stage.cat_parts(&target);
             desk.set_cat(Some(target));
             assert!(desk.grab(head, 0.));
             desk.drag([head[0] + 92. - target.anchor[0], head[1] - 74.], 0.1);
@@ -124,7 +124,7 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
             if shot == "pickup" && i >= 5 {
                 if i == 5 {
                     let target = stage.cat_target();
-                    grip = target.parts()[0].center;
+                    [grip, ..] = stage.cat_parts(&target);
                     desk.set_cat(Some(target));
                     assert!(desk.grab(grip, now));
                 }

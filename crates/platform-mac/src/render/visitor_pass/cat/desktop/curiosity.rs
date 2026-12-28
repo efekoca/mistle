@@ -19,10 +19,9 @@ fn draw_ok(s: &mut Stage) -> Vec<u8> {
 
 fn head_of(s: &Stage) -> [f64; 2] {
     s.scene.with_cat(|c| {
-        let t = c
-            .unwrap()
-            .hit_target(&s.snow, &[], &s.visit, &Plow::default(), None);
-        t.unwrap().parts()[0].center
+        let cat = c.unwrap();
+        let t = cat.hit_target(&s.snow, &[], &s.visit, &Plow::default(), None);
+        testing::parts(cat, &t.unwrap())[0]
     })
 }
 

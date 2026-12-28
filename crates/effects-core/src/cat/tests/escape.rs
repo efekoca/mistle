@@ -10,6 +10,34 @@ const SCREEN: Input = Input {
     ..IDLE
 };
 
+/// An edge to leap at from there, for a cat at `from`.
+fn at(from: f64, leap: f64, strokes: u8) -> Refuge {
+    Refuge {
+        leap,
+        reach: 90.,
+        side: if leap < from {
+            Facing::Left
+        } else {
+            Facing::Right
+        },
+        strokes,
+        drop: None,
+        boxed: false,
+    }
+}
+
+#[test]
+fn a_full_coat_still_needs_a_shake_if_the_edge_goes_before_she_runs() {
+    let mut c = CatSchedule::new(17, 400., CatTiming::default());
+    c.update(0, WORK, &[Event::SnowAccumulated]);
+    let plow = [Event::PlowPassing(true), Event::Flee(at(400., 700., 2))];
+    assert_eq!(c.update(100, SCREEN, &plow).state, Alarm);
+    c.leave_edge(400., SCREEN.surface, [0.; 2]);
+    c.update(120, SCREEN, &[Event::PlowPassing(false)]);
+    let mut now = 120;
+    until(&mut c, &mut now, Shake);
+}
+
 /// A cat at `x` that has just heard the plow.
 fn alarmed(x: f64, refuge: Refuge) -> CatSchedule {
     let mut cat = CatSchedule::new(17, x, CatTiming::default());
@@ -45,13 +73,12 @@ fn a_run_takes_whole_bounds_and_as_long_as_it_said() {
     for way in (60..900).step_by(7).map(f64::from) {
         for sign in [1., -1.] {
             let from = if sign > 0. { 300. } else { 1200. };
-            let refuge = Refuge {
-                leap: from + sign * way,
-                strokes: 3,
-                drop: None,
-            };
+            let refuge = at(from, from + sign * way, 3);
             if refuge.strain(from).is_none() {
-                assert!(way < 62. || (112. ..131.).contains(&way), "{way}");
+                assert!(
+                    (6. ..62.).contains(&way) || (112. ..131.).contains(&way),
+                    "{way}"
+                );
                 continue;
             }
             let mut probe = CatSchedule::new(17, from, CatTiming::default());
@@ -76,14 +103,59 @@ fn a_run_takes_whole_bounds_and_as_long_as_it_said() {
     }
 }
 
+#[test]
+fn beside_the_edge_it_springs_from_its_coil() {
+    for (side, turn) in [(Facing::Right, 0), (Facing::Left, 400)] {
+        let refuge = Refuge {
+            side,
+            ..at(400., 400., 2)
+        };
+        let mut probe = CatSchedule::new(17, 400., CatTiming::default());
+        probe.update(0, SCREEN, &[]);
+        let up = 400 + 2 * STROKE_MS;
+        assert_eq!(probe.escape_ms(refuge), Some([500 + turn, up]));
+
+        let mut cat = alarmed(400., refuge);
+        let mut now = 100;
+        assert_eq!(until(&mut cat, &mut now, Leap), (400., 0.));
+        assert_eq!((now, cat.facing), (600 + turn, side));
+        assert!(cat.update(now, SCREEN, &[]).close);
+        until(&mut cat, &mut now, Climb);
+        assert_eq!(now, 1000 + turn);
+    }
+    // One that has run there leaps on the run.
+    let mut cat = alarmed(400., at(400., 700., 2));
+    let mut now = 100;
+    until(&mut cat, &mut now, Leap);
+    assert!(!cat.update(now, SCREEN, &[]).close);
+}
+
+#[test]
+fn pushing_a_nearby_ball_does_not_shorten_the_next_running_leap() {
+    let (mut cat, mut now) = shoving(100);
+    assert!(cat.update(now, WORK, &[]).close);
+    now += 6000;
+    cat.update(
+        now,
+        SCREEN,
+        &[Event::PlowPassing(true), Event::Flee(at(500., 800., 2))],
+    );
+    until(&mut cat, &mut now, Dash);
+    until(&mut cat, &mut now, Leap);
+    assert!(!cat.update(now, SCREEN, &[]).close);
+}
+
 /// The run off the end of a Dock at 900, `ahead` of the cat, to an edge `beyond` that end.
 fn dive(ahead: f64, beyond: f64, height: f64) -> (Input, CatSchedule, Refuge) {
     let mut docked = SCREEN;
     docked.surface.dock = Some([100., 900.]);
     let refuge = Refuge {
         leap: 900. + beyond,
+        reach: 90.,
+        side: Facing::Right,
         strokes: 2,
         drop: Some(Drop { end: 900., height }),
+        boxed: false,
     };
     let mut cat = CatSchedule::new(17, 900. - ahead, CatTiming::default());
     assert!(cat.update(0, docked, &[]).on_dock);
@@ -182,11 +254,7 @@ fn descending(cat: &mut CatSchedule, now: &mut Ms, refuge: Refuge) -> f64 {
 fn it_slides_down_and_lands_on_its_feet_facing_away_from_the_edge() {
     for strokes in 1..=3 {
         for (from, leap) in [(400., 800.), (900., 500.)] {
-            let refuge = Refuge {
-                leap,
-                strokes,
-                drop: None,
-            };
+            let refuge = at(from, leap, strokes);
             let mut cat = alarmed(from, refuge);
             let mut now = 100;
             let edge = descending(&mut cat, &mut now, refuge);
@@ -224,30 +292,60 @@ fn it_slides_down_and_lands_on_its_feet_facing_away_from_the_edge() {
     }
 }
 
+/// How long after the start of its state the cat gets to these points of the clip.
+fn reaches<const N: usize>(cat: &mut CatSchedule, now: &mut Ms, clip: [Ms; N]) -> [Ms; N] {
+    let (state, start) = (cat.state, *now);
+    clip.map(|ms| {
+        while cat.state == state && cat.local_ms() < ms as f64 {
+            *now += 1;
+            cat.update(*now, SCREEN, &[]);
+        }
+        *now - start
+    })
+}
+
+#[test]
+fn a_leap_at_an_edge_further_off_takes_longer_in_the_air_only() {
+    for reach in [24., 85., 99., 112., 140., 180., 220.] {
+        let refuge = Refuge {
+            reach,
+            ..at(400., 800., 1)
+        };
+        let mut cat = alarmed(400., refuge);
+        let mut now = 100;
+        until(&mut cat, &mut now, Leap);
+        let start = now;
+        let [push, grab, end] = reaches(&mut cat, &mut now, [120, 300, 400]);
+        assert_eq!((push, cat.state), (120, Climb));
+        let air = 180. * leap_airtime(reach);
+        assert!((grab as f64 - 120. - air).abs() < 1.5, "{reach}: {grab}");
+        assert!((end - grab).abs_diff(100) < 2, "{reach}: {grab} {end}");
+        // Never faster than a cat leaps, and no slower than before to an edge close by.
+        let speed = (reach - PUSH) / air * 1000.;
+        assert!(speed < 450.1 && (reach > 99. || air == 180.), "{reach}");
+        assert!(reach < 99. || speed > 449.9, "{reach}: {speed}");
+
+        // It knows that before it runs.
+        let mut probe = CatSchedule::new(17, 400., CatTiming::default());
+        probe.update(0, SCREEN, &[]);
+        let [alarm, run] = probe.escape_ms(refuge).unwrap();
+        let run_up = start - 100 - alarm;
+        assert_eq!(run, run_up + end + STROKE_MS, "{reach}");
+    }
+}
+
 #[test]
 fn a_jump_to_a_lane_further_off_takes_longer_in_the_air_only() {
-    let refuge = Refuge {
-        leap: 800.,
-        strokes: 1,
-        drop: None,
-    };
-    for far in [20., 52., 80., 116., 146.] {
+    let refuge = at(400., 800., 1);
+    for far in [20., 52., 80., 116., 146., 208.] {
         let mut cat = alarmed(400., refuge);
         let mut now = 100;
         let edge = descending(&mut cat, &mut now, refuge);
         cat.climb_down(edge, edge - far, SCREEN.surface);
         until(&mut cat, &mut now, Alight);
-        let start = now;
-        let mut at = |phase: f64| {
-            while cat.state == Alight && cat.local_ms() < phase {
-                now += 1;
-                cat.update(now, SCREEN, &[]);
-            }
-            now - start
-        };
-        let [push, land, end] = [150., 420., 920.].map(&mut at);
+        let [push, land, end] = reaches(&mut cat, &mut now, [150, 420, 920]);
         assert_eq!(push, 150);
-        let air = 270. * airtime(far);
+        let air = 270. * jump_airtime(far);
         assert!((land as f64 - 150. - air).abs() < 1.5, "{far}: {land}");
         assert!((end - land).abs_diff(500) < 2, "{far}: {land} {end}");
         // Never faster than a cat jumps: 450 points are four metres to this one.
@@ -257,11 +355,7 @@ fn a_jump_to_a_lane_further_off_takes_longer_in_the_air_only() {
 
 #[test]
 fn only_a_cat_that_hangs_on_climbs_down() {
-    let refuge = Refuge {
-        leap: 800.,
-        strokes: 2,
-        drop: None,
-    };
+    let refuge = at(400., 800., 2);
     let mut cat = alarmed(400., refuge);
     let mut now = 100;
     for state in [Alarm, Dash, Leap, Climb] {
@@ -277,14 +371,7 @@ fn only_a_cat_that_hangs_on_climbs_down() {
 
 #[test]
 fn the_run_never_stutters() {
-    let mut cat = alarmed(
-        300.,
-        Refuge {
-            leap: 1000.,
-            strokes: 2,
-            drop: None,
-        },
-    );
+    let mut cat = alarmed(300., at(300., 1000., 2));
     let mut now = 100;
     until(&mut cat, &mut now, Dash);
     let [mut x, mut speed] = [300., 0.];
@@ -303,11 +390,7 @@ fn the_run_never_stutters() {
 
 #[test]
 fn a_cat_that_was_asleep_takes_longer_to_get_going() {
-    let refuge = Refuge {
-        leap: 800.,
-        strokes: 1,
-        drop: None,
-    };
+    let refuge = at(400., 800., 1);
     let alarm = |cat: &CatSchedule| cat.escape_ms(refuge).map(|[alarm, _]| alarm);
     let timing = CatTiming {
         sit_to_loaf: [100; 2],
@@ -316,28 +399,28 @@ fn a_cat_that_was_asleep_takes_longer_to_get_going() {
     };
     let mut cat = CatSchedule::new(17, 400., timing);
     cat.update(0, WORK, &[]);
-    assert_eq!(alarm(&cat), Some(500));
-    let mut now = 0;
+    let (mut now, mut last) = (0, 500);
+    assert_eq!(alarm(&cat), Some(last));
     while cat.state != Sleep {
         now += 10;
         cat.update(now, WORK, &[]);
+        let ms = alarm(&cat).unwrap();
+        assert!(ms.abs_diff(last) <= 80, "{:?} {last} -> {ms}", cat.state);
+        assert!((cat.state, cat.stage) != (Loaf, Stage::Hold) || ms == 650);
+        last = ms;
     }
-    assert_eq!(alarm(&cat), Some(500 + 1056));
+    assert_eq!(last, 1000);
     let f = cat.update(now + 10, WORK, &[Event::Flee(refuge)]);
     assert_eq!((f.state, f.local_ms), (Alarm, 0.));
     // The pose keeps its place in the clip however long that takes.
-    let f = cat.update(now + 10 + 778, WORK, &[]);
+    let f = cat.update(now + 10 + 500, WORK, &[]);
     assert_eq!((f.state, f.local_ms), (Alarm, 250.));
-    assert_eq!(cat.update(now + 10 + 1556, WORK, &[]).state, Dash);
+    assert_eq!(cat.update(now + 10 + 1000, WORK, &[]).state, Dash);
 }
 
 #[test]
 fn only_a_cat_with_its_paws_on_the_lane_and_motion_allowed_runs() {
-    let refuge = Refuge {
-        leap: 800.,
-        strokes: 2,
-        drop: None,
-    };
+    let refuge = at(400., 800., 2);
     let flee = &[Event::Flee(refuge), Event::PlowNear];
 
     // Without motion it flinches as ever.
@@ -377,11 +460,7 @@ fn only_a_cat_with_its_paws_on_the_lane_and_motion_allowed_runs() {
 
 #[test]
 fn a_hand_or_a_lost_edge_ends_the_escape_anywhere() {
-    let refuge = Refuge {
-        leap: 400.,
-        strokes: 3,
-        drop: None,
-    };
+    let refuge = at(700., 400., 3);
     let on_the_run = [Alarm, Spin, Dash, Leap, Climb].map(|state| (state, Stage::Clip));
     let down = [(Climb, Stage::Exit), (Alight, Stage::Clip)];
     for (state, stage) in on_the_run.into_iter().chain(down) {
@@ -418,11 +497,7 @@ fn a_hand_or_a_lost_edge_ends_the_escape_anywhere() {
 
 #[test]
 fn an_escape_under_way_survives_a_pause_and_reduced_motion() {
-    let refuge = Refuge {
-        leap: 700.,
-        strokes: 3,
-        drop: None,
-    };
+    let refuge = at(400., 700., 3);
     for reduce in [false, true] {
         let mut cat = alarmed(400., refuge);
         let mut now = 100;
@@ -471,11 +546,7 @@ fn an_escape_under_way_survives_a_pause_and_reduced_motion() {
 fn losing_the_dock_drops_a_running_cat_but_not_one_on_the_edge() {
     let mut docked = SCREEN;
     docked.surface.dock = Some([200., 1200.]);
-    let refuge = Refuge {
-        leap: 1100.,
-        strokes: 2,
-        drop: None,
-    };
+    let refuge = at(700., 1100., 2);
     for (state, expected) in [
         (Alarm, Land),
         (Dash, Land),

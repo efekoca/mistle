@@ -8,6 +8,7 @@ await withCanvas(async (page, load) => {
     import { MeshBasicMaterial } from 'three';
     import { createStage } from './scene.js';
     import { captureStage, height, tracks, width } from './desktop.js';
+    import { fallEntry, fallTracks } from './desktop-fall.js';
     const stage = createStage(document.querySelector('canvas'), 'black');
     const frame = captureStage(stage);
     stage.renderer.shadowMap.enabled = false;
@@ -34,6 +35,14 @@ await withCanvas(async (page, load) => {
     }
     window.measure = track => Array.from({ length: tracks[track] },
       (_, i) => [area(track, i, true), area(track, i, false)]);
+    // The thigh in every pose from which a cat lying down can fall, and as the fall begins.
+    window.measureFalls = () => {
+      paint('ThighR');
+      return Array.from({ length: fallTracks.reachRest / 15 }, (_, row) => {
+        const { id, phase } = fallEntry('reachRest', 15 * row);
+        return [area(id, Math.round(phase * (tracks[id] - 1)), false), area('reachRest', 15 * row, false)];
+      });
+    };
     window.measureContinuity = (track, target, scale = 5) => {
       if (!stage.cat.root.getObjectByName(target)) throw Error('Missing mesh: ' + target);
       const w = width * scale, h = height * scale;
@@ -97,6 +106,13 @@ await withCanvas(async (page, load) => {
     underTail: min(0),
     withoutTail: min(1),
   });
+
+  // The lying coat hides the thigh. It must not cut through the stripes as soon as the ground is gone.
+  const falls = await page.evaluate(() => window.measureFalls());
+  const seatedThigh = falls[0][0];
+  for (const [row, [lying, falling]] of falls.entries())
+    assert(Math.abs(falling - lying) < 0.05 * seatedThigh, `reachRest row ${row} thigh: ${lying} to ${falling}`);
+  console.log('Thigh in a fall', { poses: falls.length, seated: seatedThigh });
 
   // Raising the foreground foreleg must not fold SleeveR through the chest
   // so its upper shoulder breaks off as a separate visible island on screen.

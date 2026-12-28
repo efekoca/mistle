@@ -1,7 +1,10 @@
 //! Media Foundation H.264 `.mp4` postcard exporter with pure parameter validation and
 //! RGBA-to-bottom-up-BGRA conversion tested on all hosts.
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::bridge::decode_base64_bounded;
 
@@ -173,22 +176,109 @@ pub fn rgba_to_bgra_bottom_up(
     Ok(())
 }
 
-/// Builds a sibling temporary `.mp4` path beside `target` so a cancelled or failed encode never
-/// overwrites an existing file and `MFCreateSinkWriterFromURL` selects the MP4 container.
-pub fn temp_mp4_path(target: &Path, job_id: u64) -> PathBuf {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let stem = target
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Postcard");
-    parent.join(format!(
-        ".{stem}.mistle-{}-{job_id}.mp4",
-        std::process::id()
-    ))
+/// The clip while it is encoded, in a new folder of its own beside `target`: a cancelled or failed
+/// encode can then remove only what it wrote.
+#[derive(Debug)]
+pub struct UnfinishedClip {
+    folder: PathBuf,
+    /// `MFCreateSinkWriterFromURL` takes the container from the extension.
+    pub file: PathBuf,
+}
+
+impl UnfinishedClip {
+    pub fn beside(target: &Path, job_id: u64) -> io::Result<Self> {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let stem = target
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Postcard");
+        let name = format!(".{stem}.mistle-{}-{job_id}", std::process::id());
+        let mut folder = parent.join(&name);
+        let mut n = 0;
+        loop {
+            match fs::create_dir(&folder) {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    folder = parent.join(format!("{name}-{n}"));
+                    n += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Self {
+            file: folder.join("Postcard.mp4"),
+            folder,
+        })
+    }
+}
+
+impl Drop for UnfinishedClip {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir(&self.folder);
+    }
+}
+
+pub const NAME_TAKEN: &str =
+    "Another file has taken this name meanwhile. Save the postcard under another name.";
+
+/// Where a postcard goes, and the file the save dialog has asked about replacing there.
+#[derive(Clone, Debug)]
+pub struct Destination {
+    pub path: PathBuf,
+    replaces: Option<Standing>,
+}
+
+type Standing = (u64, Option<SystemTime>);
+
+impl Destination {
+    /// To be made as soon as the save dialog closes: later a file could have arrived unasked.
+    pub fn chosen(path: PathBuf) -> Self {
+        let replaces = Self::standing(&path);
+        Self { path, replaces }
+    }
+
+    fn standing(path: &Path) -> Option<Standing> {
+        let file = fs::metadata(path).ok()?;
+        Some((file.len(), file.modified().ok()))
+    }
+
+    /// Fails with `AlreadyExists` rather than replace a file nobody was asked about.
+    pub fn receive(&self, file: &Path) -> io::Result<()> {
+        if self.replaces.is_some() && self.replaces == Self::standing(&self.path) {
+            fs::rename(file, &self.path)
+        } else {
+            move_to_new(file, &self.path)
+        }
+    }
+
+    pub fn save_png(&self, bytes: &[u8]) -> Result<(), String> {
+        effects_core::write_beside(&self.path, bytes, |file| self.receive(file)).map_err(|err| {
+            match err.kind() {
+                io::ErrorKind::AlreadyExists => NAME_TAKEN.into(),
+                _ => format!("Could not save PNG file: {err}"),
+            }
+        })
+    }
+}
+
+#[cfg(windows)]
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::HSTRING;
+    // SAFETY: Both names are NUL-terminated and outlive the call.
+    unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) }
+        .map_err(crate::pipe_client::win32_to_io)
+}
+
+#[cfg(not(windows))]
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
 }
 
 /// Events emitted by the MP4 exporter back to the UI thread.
@@ -211,6 +301,8 @@ mod job_sync {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
+
+    use super::NAME_TAKEN;
 
     pub(crate) const MAX_IN_FLIGHT_FRAMES: usize = 8;
 
@@ -272,6 +364,29 @@ mod job_sync {
 
         pub(crate) fn is_cancelled(&self) -> bool {
             self.queue.lock().map(|q| q.cancelled).unwrap_or(true)
+        }
+
+        pub(super) fn save_finalized(
+            &self,
+            mut rename: impl FnMut() -> std::io::Result<()>,
+            mut wait: impl FnMut(),
+        ) -> Result<(), (bool, String)> {
+            let mut retries = 4;
+            loop {
+                // A cancellation can arrive during Finalize or a retry delay.
+                if self.done_already_emitted() || self.is_cancelled() {
+                    return Err((true, String::new()));
+                }
+                let Err(err) = rename() else { return Ok(()) };
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Err((false, NAME_TAKEN.into()));
+                }
+                if retries == 0 {
+                    return Err((false, format!("Could not save finalized clip: {err}")));
+                }
+                retries -= 1;
+                wait();
+            }
         }
 
         pub(crate) fn is_inactive(&self) -> bool {
@@ -407,8 +522,8 @@ mod job_sync {
 #[cfg(windows)]
 mod win {
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::path::Path;
+    use std::sync::{Arc, OnceLock};
     use std::thread;
 
     use windows::Win32::Media::MediaFoundation::{
@@ -427,8 +542,8 @@ mod win {
 
     use super::job_sync::{JobShared, NextWork, PushResult};
     use super::{
-        Mp4ExportParams, VideoEvent, decode_rgba_frame, pack_u64_pair, rgba_to_bgra_bottom_up,
-        temp_mp4_path,
+        Destination, Mp4ExportParams, UnfinishedClip, VideoEvent, decode_rgba_frame, pack_u64_pair,
+        rgba_to_bgra_bottom_up,
     };
 
     struct ActiveJob {
@@ -485,15 +600,15 @@ mod win {
             self.active.is_some()
         }
 
-        /// Launches the Media Foundation writer thread targeting an already-chosen `.mp4` path.
+        /// Launches the Media Foundation writer thread for an already-chosen `.mp4` file.
         ///
         /// The caller must prompt via `pick_save_path` outside any `RefCell` borrow on
         /// `Mp4Exporter` before calling this method.
-        pub fn start_with_path(
+        pub fn start(
             &mut self,
             job_id: u64,
             params: Mp4ExportParams,
-            target_path: PathBuf,
+            target: Destination,
             on_event: Arc<dyn Fn(VideoEvent) + Send + Sync>,
         ) {
             self.reap_inactive();
@@ -514,7 +629,7 @@ mod win {
             match thread::Builder::new()
                 .name("home-mp4".into())
                 .spawn(move || {
-                    run_encoder_worker(job_id, params, target_path, worker_shared, worker_events);
+                    run_encoder_worker(job_id, params, target, worker_shared, worker_events);
                 }) {
                 Ok(handle) => {
                     self.active = Some(ActiveJob {
@@ -690,7 +805,13 @@ mod win {
     impl MfGuard {
         fn init() -> Result<Self, String> {
             // Both load on first use (see build.rs), and a call into a missing one would crash.
-            for dll in [w!("mfplat.dll"), w!("mfreadwrite.dll")] {
+            // They stay loaded, so later exports only ask again for one that was missing.
+            static LOADED: [OnceLock<()>; 2] = [const { OnceLock::new() }; 2];
+            for (dll, loaded) in [w!("mfplat.dll"), w!("mfreadwrite.dll")]
+                .into_iter()
+                .zip(&LOADED)
+                .filter(|(_, loaded)| loaded.get().is_none())
+            {
                 // SAFETY: A static name, looked up in the system folder only.
                 unsafe { LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(
                     |_| {
@@ -698,6 +819,7 @@ mod win {
                          Windows Settings and try again."
                     },
                 )?;
+                let _ = loaded.set(());
             }
             // SAFETY: Initializes Media Foundation on this worker thread.
             unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }
@@ -872,29 +994,30 @@ mod win {
     fn run_mf_encode(
         job_id: u64,
         params: Mp4ExportParams,
-        temp_path: &Path,
-        target_path: &Path,
+        target: &Destination,
         shared: &JobShared,
         on_event: &Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) -> Result<(), (bool, String)> {
         let _com = ComGuard::init().map_err(|err| (false, err))?;
         let _mf = MfGuard::init().map_err(|err| (false, err))?;
+        // Goes after the writer, which holds the file open.
+        let clip = UnfinishedClip::beside(&target.path, job_id).map_err(|err| {
+            (
+                false,
+                format!("Could not save a clip in this folder: {err}"),
+            )
+        })?;
 
         // Prefer hardware H.264 transforms; automatically fall back to inbox software H.264 MFT.
-        let (writer, stream_index) = match create_sink_writer(temp_path, params, true) {
+        let (writer, stream_index) = match create_sink_writer(&clip.file, params, true) {
             Ok(pair) => pair,
             Err(_) => {
-                let _ = fs::remove_file(temp_path);
-                create_sink_writer(temp_path, params, false).map_err(|err| {
-                    let _ = fs::remove_file(temp_path);
-                    (false, err)
-                })?
+                let _ = fs::remove_file(&clip.file);
+                create_sink_writer(&clip.file, params, false).map_err(|err| (false, err))?
             }
         };
 
         if shared.is_cancelled() {
-            drop(writer);
-            let _ = fs::remove_file(temp_path);
             return Err((true, String::new()));
         }
 
@@ -960,40 +1083,22 @@ mod win {
         // and before `_mf` (`MFShutdown`) / `_com` (`CoUninitialize`) drop.
         drop(writer);
 
-        match outcome {
-            Ok(()) => {
-                let mut moved = Err(std::io::Error::other("rename not attempted"));
-                for attempt in 0..5 {
-                    moved = fs::rename(temp_path, target_path);
-                    if moved.is_ok() {
-                        break;
-                    }
-                    if attempt < 4 {
-                        thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                }
-                if let Err(err) = moved {
-                    let _ = fs::remove_file(temp_path);
-                    return Err((false, format!("Could not save finalized clip: {err}")));
-                }
-                Ok(())
-            }
-            Err(err) => {
-                let _ = fs::remove_file(temp_path);
-                Err(err)
-            }
-        }
+        outcome.and_then(|()| {
+            shared.save_finalized(
+                || target.receive(&clip.file),
+                || thread::sleep(std::time::Duration::from_millis(50)),
+            )
+        })
     }
 
     fn run_encoder_worker(
         job_id: u64,
         params: Mp4ExportParams,
-        target_path: PathBuf,
+        target: Destination,
         shared: Arc<JobShared>,
         on_event: Arc<dyn Fn(VideoEvent) + Send + Sync>,
     ) {
-        let temp_path = temp_mp4_path(&target_path, job_id);
-        let outcome = run_mf_encode(job_id, params, &temp_path, &target_path, &shared, &on_event);
+        let outcome = run_mf_encode(job_id, params, &target, &shared, &on_event);
         // `_mf` (`MFShutdown`) and `_com` (`CoUninitialize`) have already dropped inside
         // `run_mf_encode`, so emitting `Done` happens after full teardown.
         shared.mark_worker_done();
@@ -1088,21 +1193,12 @@ mod tests {
     }
 
     #[test]
-    fn decodes_exact_rgba_frame_and_generates_sibling_temp_mp4_path() {
+    fn decodes_exact_rgba_frame() {
         let params = Mp4ExportParams::validate(2, 2, 30, 10).unwrap();
         let raw = vec![1u8; 16];
         let b64 = BASE64.encode(&raw);
         assert_eq!(decode_rgba_frame(&b64, &params).unwrap(), raw);
         assert!(decode_rgba_frame(&BASE64.encode([1u8; 12]), &params).is_err());
-
-        let temp = temp_mp4_path(Path::new(r"C:\Users\Alice\Videos\Postcard.mp4"), 42);
-        assert_eq!(temp.extension().and_then(|e| e.to_str()), Some("mp4"));
-        assert!(
-            temp.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains("Postcard.mistle-")
-        );
         assert_eq!(pack_u64_pair(2560, 1440), (2560u64 << 32) | 1440);
         assert_eq!(
             Mp4ExportParams::validate(2560, 1440, 30, 180)
@@ -1110,6 +1206,153 @@ mod tests {
                 .bottom_up_default_stride_u32() as i32,
             -(2560 * 4)
         );
+    }
+
+    #[test]
+    fn an_unfinished_clip_leaves_nothing_behind_and_takes_nothing_else_with_it() {
+        let dir = std::env::temp_dir().join(format!("mistle-clip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("Winter.mp4");
+        let [ours, theirs] = [0, 1].map(|_| UnfinishedClip::beside(&target, 42).unwrap());
+        assert_ne!(ours.file, theirs.file);
+        assert!(ours.file.extension().is_some_and(|e| e == "mp4"));
+        for clip in [&ours, &theirs] {
+            fs::write(&clip.file, b"clip").unwrap();
+        }
+        drop(ours);
+        assert!(theirs.file.is_file());
+        Destination::chosen(target.clone())
+            .receive(&theirs.file)
+            .unwrap();
+        drop(theirs);
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path(), target);
+        assert!(UnfinishedClip::beside(&dir.join("gone").join("a.mp4"), 1).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_replaces_only_the_file_the_save_dialog_asked_about() {
+        let dir = std::env::temp_dir().join(format!("mistle-picture-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let (card, beside) = (dir.join("Winter.png"), dir.join("Winter.partial"));
+        fs::write(&beside, b"not ours").unwrap();
+
+        let free = Destination::chosen(card.clone());
+        fs::write(&card, b"arrived meanwhile").unwrap();
+        assert_eq!(free.save_png(b"card"), Err(NAME_TAKEN.to_owned()));
+        assert_eq!(fs::read(&card).unwrap(), b"arrived meanwhile");
+
+        let confirmed = Destination::chosen(card.clone());
+        assert_eq!(confirmed.save_png(b"card"), Ok(()));
+        fs::remove_file(&card).unwrap();
+        assert_eq!(free.save_png(b"card"), Ok(()));
+        assert_eq!(fs::read(&card).unwrap(), b"card");
+
+        let nowhere = Destination::chosen(dir.join("away").join("Winter.png"));
+        let failed = nowhere.save_png(b"card").unwrap_err();
+        assert!(failed.starts_with("Could not save PNG file"), "{failed}");
+
+        assert_eq!(fs::read(&beside).unwrap(), b"not ours");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_clip_replaces_only_the_file_the_save_dialog_asked_about() {
+        use super::job_sync::JobShared;
+
+        let dir = std::env::temp_dir().join(format!("mistle-place-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let (clip, target) = (dir.join("clip.mp4"), dir.join("Winter.mp4"));
+        let save = |target: &Destination| {
+            fs::write(&clip, b"clip").unwrap();
+            JobShared::new().save_finalized(
+                || target.receive(&clip),
+                || panic!("waited for a name that is taken"),
+            )
+        };
+        let taken = Err((false, NAME_TAKEN.to_owned()));
+
+        let free = Destination::chosen(target.clone());
+        fs::write(&target, b"arrived meanwhile").unwrap();
+        assert_eq!(save(&free), taken);
+        assert_eq!(fs::read(&target).unwrap(), b"arrived meanwhile");
+
+        let confirmed = Destination::chosen(target.clone());
+        fs::write(&target, b"another one, longer than the first").unwrap();
+        assert_eq!(save(&confirmed), taken);
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"another one, longer than the first"
+        );
+
+        let confirmed = Destination::chosen(target.clone());
+        assert_eq!(save(&confirmed), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"clip");
+        assert!(!clip.exists());
+
+        let confirmed = Destination::chosen(target.clone());
+        fs::remove_file(&target).unwrap();
+        assert_eq!(save(&confirmed), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"clip");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mp4_finish_honors_cancel_during_finalize_and_each_retry_delay() {
+        use super::job_sync::{JobShared, NextWork};
+
+        for cancel_after in 0..5 {
+            let shared = JobShared::new();
+            shared.mark_finished();
+            assert!(matches!(shared.next_work(), NextWork::Finish));
+            if cancel_after == 0 {
+                shared.mark_cancelled();
+            }
+            let mut attempts = 0;
+            let mut waits = 0;
+            let result = shared.save_finalized(
+                || {
+                    attempts += 1;
+                    if attempts > cancel_after {
+                        return Ok(()); // This attempt would replace the user's file.
+                    }
+                    Err(std::io::Error::other("busy"))
+                },
+                || {
+                    waits += 1;
+                    if waits == cancel_after {
+                        shared.mark_cancelled();
+                    }
+                },
+            );
+            assert_eq!(result, Err((true, String::new())));
+            assert_eq!(attempts, cancel_after);
+        }
+    }
+
+    #[test]
+    fn mp4_finish_retries_a_busy_destination_up_to_five_attempts() {
+        use super::job_sync::JobShared;
+
+        for ready in [1, 5, 6] {
+            let mut attempts = 0;
+            let result = JobShared::new().save_finalized(
+                || {
+                    attempts += 1;
+                    if attempts == ready {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("busy"))
+                    }
+                },
+                || {},
+            );
+            assert_eq!(attempts, ready.min(5));
+            assert_eq!(result.is_ok(), ready <= 5);
+        }
     }
 
     #[test]

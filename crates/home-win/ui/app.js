@@ -292,18 +292,28 @@ function openTourTreeEditor() {
     (updated) => sendAgentCommand({ type: "set_tree", tree: updated }),
     {
       initialGifts: currentGifts,
-      onSaveGifts: (nextGifts) => {
-        const clean = normalizeTreeGifts(nextGifts);
-        store.treeGifts = clean;
-        store.uiState.treeGifts = clean;
-        sendSetTreeGifts(clean);
-        scheduleRender();
-      },
+      onSaveGifts: (nextGifts) => sendSetTreeGifts(normalizeTreeGifts(nextGifts)),
       initialMode: "ornaments",
       onRegisterModalUpdater: registerModalUpdater,
       getLatestState: () => store.state,
     }
   );
+}
+
+function hideTreeReset() {
+  clearTimeout(store.uiState.treePositionResetTimer);
+  store.uiState.treePositionReset = false;
+}
+
+function confirmTreeReset() {
+  const { uiState } = store;
+  hideTreeReset();
+  uiState.treePositionReset = true;
+  announceStatus("Position reset.");
+  uiState.treePositionResetTimer = setTimeout(() => {
+    uiState.treePositionReset = false;
+    scheduleRender();
+  }, 2500);
 }
 
 function openTour() {
@@ -366,6 +376,9 @@ function renderApp() {
   // Capture focus & scroll state before replacing content
   const prevScrollEl = root.querySelector(".scroll-body");
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+  const inUse = (selector) => (prevScrollTop > 0 ? prevScrollEl.querySelector(selector) : null);
+  const held = inUse(":focus-visible") ?? inUse("[data-focus-id]:hover");
+  const heldTop = held?.getBoundingClientRect().top;
   const activeEl = document.activeElement;
   const inApp = Boolean(activeEl && root.contains(activeEl));
   let focusTargetId = pendingFocusId;
@@ -504,7 +517,7 @@ function renderApp() {
         onPreviewPostcard: () =>
           previewTabFromTour("objects", {
             scrollSelector: ".postcard-stage",
-            focusId: "tour-try-postcard",
+            focusId: "postcard-stage",
           }),
         onExploreObjects: () => navigateFromTourToTab("objects"),
         onSendCommand: sendAgentCommand,
@@ -610,8 +623,11 @@ function renderApp() {
   root.appendChild(chrome);
   root.appendChild(scrollBody);
 
-  const tabChanged = store.activeTab !== lastRenderedTab;
-  scrollBody.scrollTop = tabChanged || pendingScrollTop ? 0 : prevScrollTop;
+  const toTop = pendingScrollTop || store.activeTab !== lastRenderedTab;
+  scrollBody.scrollTop = toTop ? 0 : prevScrollTop;
+  // The control in use, by keyboard or pointer, stays in place when something above comes or goes.
+  const heldNow = held && !toTop ? findByFocusId(scrollBody, held.dataset.focusId) : null;
+  if (heldNow) scrollBody.scrollTop += heldNow.getBoundingClientRect().top - heldTop;
   pendingScrollTop = false;
   const targetSelector = pendingScrollSelector;
   pendingScrollSelector = null;
@@ -747,6 +763,10 @@ function renderConnectionScreen() {
   );
 }
 
+function findByFocusId(root, focusId) {
+  return root.querySelector(`[data-focus-id="${CSS.escape(focusId)}"]`);
+}
+
 function restoreFocus(
   root,
   focusId,
@@ -757,7 +777,7 @@ function restoreFocus(
 ) {
   if (getActiveDialog()) return;
   if (focusId) {
-    const el = root.querySelector(`[data-focus-id="${CSS.escape(focusId)}"]`);
+    const el = findByFocusId(root, focusId);
     if (el && !el.disabled) {
       el.focus({ preventScroll: true });
       if (
@@ -822,13 +842,10 @@ onHostMessage((msg) => {
           store.uiState.recipeCopiedTimer = null;
         }
         store.uiState.recipeCopied = false;
-        if (store.uiState.treePositionResetTimer != null) {
-          clearTimeout(store.uiState.treePositionResetTimer);
-          store.uiState.treePositionResetTimer = null;
-        }
-        store.uiState.treePositionReset = false;
+        hideTreeReset();
         store.uiState.treeSizeDraft = null;
         store.uiState.windowSnowDraft = null;
+        store.uiState.catNameDraft = null;
         store.uiState.pendingRecipeTryUntil = 0;
         store.uiState.pendingGalleryFocusId = null;
       }
@@ -877,12 +894,14 @@ onHostMessage((msg) => {
         const stateJson = JSON.stringify(inner);
         const wasStarting = store.startingAgent;
         store.startingAgent = false;
-        if (stateJson === lastStateJson && !wasStarting) {
+        // Each applied command acknowledges a request, even when no setting changed.
+        if (stateJson === lastStateJson && !wasStarting && !inner.applied) {
           break;
         }
         const prevChanging = Boolean(store.state && store.state.wallpaper_changing);
         const nextChanging = Boolean(inner.wallpaper_changing);
         if (inner.recipe_trial) {
+          store.uiState.memoryTrying = false;
           store.uiState.pendingRecipeTryUntil = 0;
         }
         const activePreview = Boolean(inner.previewing) && !inner.recipe_trial;
@@ -896,6 +915,12 @@ onHostMessage((msg) => {
         store.uiState.lastTourPreviewing = activePreview;
         lastStateJson = stateJson;
         store.state = inner;
+        if (inner.applied?.type === "reset_tree_positions") confirmTreeReset();
+        // A submitted name stays in its field until the agent has it.
+        const catName = store.uiState.catNameDraft;
+        if (catName?.sent && (catName.text || inner.cat_default_name) === inner.cat_name) {
+          store.uiState.catNameDraft = null;
+        }
         let nextFocusId = null;
         if (prevChanging && !nextChanging && store.uiState.pendingGalleryFocusId) {
           if (store.activeTab === "wallpaper") {
@@ -906,6 +931,9 @@ onHostMessage((msg) => {
         notifyModals();
         scheduleRender(nextFocusId);
       } else if (inner.type === "error") {
+        if (store.uiState.catNameDraft?.sent) store.uiState.catNameDraft = null;
+        // It may be the answer to the last of several resets.
+        hideTreeReset();
         if (
           Date.now() < (store.uiState.pendingRecipeTryUntil || 0) &&
           store.activeTab === "objects" &&
@@ -930,16 +958,12 @@ onHostMessage((msg) => {
       syncDocumentSignals();
       if (!store.visible) {
         postcard.stopAnimation();
+        if (store.uiState.tourPreviewing) {
+          endTourPreviewIfNeeded();
+          scheduleRender();
+        }
       } else if (store.state && store.activeTab === "objects") {
-        postcard.syncPreview({
-          state: store.state,
-          hostInfo: store.hostInfo,
-          visible: store.visible,
-          reduceMotion: isReduceMotion(),
-          mounted: true,
-          wallpaperTimeMode: store.wallpaperTimeMode,
-          treeGifts: store.treeGifts,
-        });
+        scheduleRender();
       }
       notifyModals();
       break;
@@ -977,6 +1001,13 @@ document.addEventListener("visibilitychange", () => {
     postcard.stopAnimation();
   }
 });
+
+// The Auto light of the postcard follows the clock while the card is open.
+setInterval(() => {
+  if (store.visible && store.state && store.activeTab === "objects" && postcard.lightIsStale) {
+    scheduleRender();
+  }
+}, 60_000);
 
 // Keyboard shortcuts for switching tabs (Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+1..Ctrl+4)
 document.addEventListener("keydown", (e) => {

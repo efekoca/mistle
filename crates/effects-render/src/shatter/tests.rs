@@ -486,10 +486,24 @@ fn a_sweep_across_ambient_snow_clears_the_coal_and_carrot_but_empty_air_stays_id
         snow.step(&[], &[]);
         assert_eq!(snow.shatter.airborne_time, before);
         assert_eq!(snow.shatter_accessory_count(), 8);
+        snow.set_pointer(5.1, [40., y]);
+        snow.step(&[], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count(),
+            8,
+            "diagonal misses the outfit"
+        );
         snow.hide_pointer();
         let height = y - f64::from(crate::max_height(slot));
+        snow.set_pointer(5.2, [760., height]);
+        snow.step(&[], &[]);
         snow.set_pointer(6., [40., height]);
         snow.step(&[], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count(),
+            8,
+            "no sweep across a long gap"
+        );
         snow.set_pointer(6.05, [760., height]);
         snow.step(&[], &[]);
         assert_eq!(snow.shatter_accessory_count(), 0);
@@ -547,6 +561,103 @@ fn dry_outfit_stays_put_and_snowfall_resumes_without_a_jump() {
     }
     assert!(snow.shatter_frame().is_empty());
     assert!(snow.shatter.is_idle());
+}
+
+#[test]
+fn turning_off_snowfall_stops_burying_the_outfit() {
+    let (mut snow, _, _, _, _) = run_shatter(
+        800.,
+        500.,
+        400.,
+        &[26., 18.],
+        250.,
+        None,
+        &[],
+        SnowmanStyle::Beanie,
+        false,
+        30,
+    );
+    snow.set_power_scale(1.);
+    let dry = effects_core::weather::Chosen {
+        snowfall: false,
+        ..Default::default()
+    };
+    snow.follow(&dry.at(0., 1.));
+    for _ in 0..9 * 30 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
+    let before = *snow.shatter_frame().accessories.unwrap();
+    for _ in 0..60 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.shatter_frame().accessories, Some(&before));
+}
+
+fn dry_outfit(layer: ObjectLayer) -> Snow {
+    let mut snow = Snow::new(800., 500., DENSITIES[1].1, 30.);
+    snow.set_snowman_style(SnowmanStyle::TopHat);
+    let dry = effects_core::weather::Chosen {
+        snowfall: false,
+        ..Default::default()
+    };
+    snow.follow(&dry.at(0., 1.));
+    for _ in 0..9 * 30 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
+    let mut desk = Desk::new(
+        800.,
+        500.,
+        &[Saved {
+            x: 400.,
+            radii: vec![26., 18., 12.],
+        }],
+    );
+    let b = desk.balls().next().unwrap();
+    assert!(desk.grab([b.x, b.y], 0.));
+    desk.drag([400., b.y - 250.], 0.1);
+    desk.release(0.5);
+    for i in 1..=90 {
+        let now = 0.5 + f64::from(i) / 30.;
+        snow.step_objects(&mut desk, layer, &[], now, None);
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.shatter_settled_accessory_count(), 8);
+    snow
+}
+
+#[test]
+fn the_pointer_cannot_sweep_an_outfit_through_a_window() {
+    let window = Window {
+        id: 77,
+        frame: Rect::new(0., 0., 800., 500.),
+        seen: 0.,
+    };
+    for layer in [ObjectLayer::Behind, ObjectLayer::Front] {
+        let mut snow = dry_outfit(layer);
+        snow.set_pointer(10., [100., 490.]);
+        snow.step(&[window], &[]);
+        snow.set_pointer(10.05, [700., 490.]);
+        snow.step(&[window], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count() == 8,
+            layer == ObjectLayer::Behind
+        );
+        snow.set_pointer(10.1, [100., 490.]);
+        snow.step(&[], &[]);
+        assert!(snow.shatter_accessory_count() < 8);
+    }
+}
+
+#[test]
+fn an_outfit_landing_after_snowfall_stops_stays_dry() {
+    let snow = dry_outfit(ObjectLayer::Moving);
+    for item in &snow.shatter_frame().accessories.unwrap().items[..8] {
+        assert_eq!(item.pose[3], 1.);
+    }
 }
 
 #[test]
@@ -890,6 +1001,124 @@ fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
     }
     assert_eq!(peak as usize, MAX_SHATTER_POWDER);
     assert!(snow.shatter.is_idle());
+}
+
+#[test]
+fn a_pass_that_falls_from_the_dock_to_the_floor_has_one_undo() {
+    const SIZE: [f64; 2] = [800., 460.];
+    let mut dock = Some(Rect::new(200., 400., 500., 60.));
+    let mut snow = Snow::new(800., 460., DENSITIES[0].1, 30.);
+    let mut desks = Desks::default();
+    desks.desk("A", SIZE, |desk| {
+        desk.add(300.);
+        desk.add(600.);
+        desk.step_on_desktop(0., dock, &[]);
+    });
+    let mut plow = effects_core::plow::Plow::default();
+    plow.start(SIZE, dock);
+    for frame in 0.. {
+        let Some(pass) = plow.step(1. / 30., SIZE, dock, false, false) else {
+            break;
+        };
+        snow.set_dock(dock);
+        snow.set_plow_frame(Some(&pass));
+        desks.desk("A", SIZE, |desk| {
+            snow.step_objects(desk, ObjectLayer::Moving, &[], f64::from(frame) / 30., None);
+        });
+        snow.step(&[], &[]);
+        if pass.sweep.is_some_and(|path| path[1] > 400.) {
+            dock = None;
+        }
+    }
+    assert_eq!(desks.desk("A", SIZE, |desk| desk.count()), 0);
+    assert_eq!(desks.undo_counts()["A"].loose, 2);
+}
+
+#[test]
+fn three_snowmen_in_a_row_all_keep_their_bodies_under_the_plow() {
+    const SIZE: [f64; 2] = [1920., 800.];
+    let mut snow = Snow::new(1920., 800., DENSITIES[0].1, 30.);
+    snow.set_power_scale(0.);
+    let row = [400., 420., 440.].map(|x| Saved {
+        x,
+        radii: vec![8.; 3],
+    });
+    let mut desk = Desk::new(SIZE[0], SIZE[1], &row);
+    let mut plow = effects_core::plow::Plow::default();
+    plow.start(SIZE, None);
+    let mut most = 0;
+    for frame in 0..200 {
+        let Some(pass) = plow.step(1. / 30., SIZE, None, false, false) else {
+            break;
+        };
+        snow.set_plow_frame(Some(&pass));
+        snow.step_objects(
+            &mut desk,
+            ObjectLayer::Moving,
+            &[],
+            f64::from(frame) / 30.,
+            None,
+        );
+        snow.step(&[], &[]);
+        let bed = Bed {
+            coat_bed: None,
+            params: snow.params(),
+            frame: snow.frame(),
+            owners: &snow.owners,
+            clean: false,
+        };
+        let pieces: u32 = (snow.shatter.bursts.iter())
+            .map(|burst| {
+                let mut chunks = ShatterClumps::default();
+                burst.draw(&bed, &mut chunks, &mut ShatterPowders::default());
+                chunks.count
+            })
+            .sum();
+        let sent = snow.shatter_frame().chunks.map_or(0, |chunks| chunks.count);
+        assert_eq!(sent, pieces, "frame {frame}");
+        most = most.max(pieces);
+    }
+    assert!(most > 32, "{most}");
+}
+
+#[test]
+fn the_plow_passes_below_what_breaks_on_a_window() {
+    let mut snow = Snow::new(1200., 800., DENSITIES[0].1, 30.);
+    let window = Window {
+        id: 77,
+        frame: Rect::new(220., 300., 360., 140.),
+        seen: 0.,
+    };
+    snow.step(&[window], &[]);
+    snow.set_plow(Some([400., 410.]), false);
+    let mut params = *snow.step(&[window], &[]);
+    let mut pushes = |surface, lies, y: f64, top: f32| {
+        params.surface[1].y = top;
+        let bed = Bed {
+            coat_bed: None,
+            params: &params,
+            frame: 0,
+            owners: &snow.owners,
+            clean: false,
+        };
+        bed.blade(surface, lies, [405., y], 6.).is_some()
+    };
+    let ledge = ShatterSurface::Window(77);
+    // A snowman in the lane is taken along up to its head, and what fell there from the window.
+    for (surface, lies, y, pushed) in [
+        (ShatterSurface::Floor, true, 800., true),
+        (ShatterSurface::Floor, false, 600., true),
+        (ledge, false, 790., true),
+        (ledge, false, 700., false),
+        (ledge, false, 300., false),
+        (ledge, true, 300., false),
+    ] {
+        assert_eq!(pushes(surface, lies, y, 300.), pushed, "{surface:?} {y}");
+    }
+    assert!(
+        !pushes(ledge, true, 780., 780.),
+        "a ledge lower than the blade"
+    );
 }
 
 #[test]

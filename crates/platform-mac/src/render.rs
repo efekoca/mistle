@@ -13,6 +13,7 @@ use dispatch2::DispatchQueue;
 
 use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, PlacementError};
+use effects_core::panel::Action;
 pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
@@ -30,7 +31,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_core_foundation::{CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::CGEvent;
-use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
+use objc2_foundation::{NSObject, NSPort, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
@@ -199,6 +200,7 @@ impl Ticker {
             return;
         }
         let (screen, frame) = (s.screen.get(), s.frame.get());
+        let was_ready = s.target.available();
         let drawn = s.target.present_if(|texture| {
             let mut local = s.local.borrow_mut();
             let (cat_enabled, coat) = crate::control::cat_settings();
@@ -225,8 +227,11 @@ impl Ticker {
             });
             let active = || !s.paused.load(Relaxed);
             let mut snow = s.snow.borrow_mut();
-            let retry = || LEDGER.with_borrow(|l| l.retry(screen, &snow));
-            if !active() || !s.scene.resume(&s.queue, snow.params(), active, retry) {
+            let wake = || {
+                let copies = LEDGER.with_borrow(|l| l.retry(screen, &mut snow));
+                (*snow.params(), copies)
+            };
+            if !active() || !s.scene.resume(&s.queue, active, wake) {
                 return false;
             }
             if let Some((peaks, generation)) = s.scene.try_peaks() {
@@ -291,6 +296,9 @@ impl Ticker {
             }
             let (tree, base, tree_scale, layer) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
+                    desk.set_cozy_box(
+                        cat_enabled && crate::control::COZY_BOX.load(Relaxed) && s.scene.has_cat(),
+                    );
                     snow.set_snowman_style(style);
                     let changed = s.scene.with_cat(|resident| {
                         let visit = s.visit.borrow();
@@ -301,6 +309,7 @@ impl Ticker {
                                 return None;
                             }
                             cat.limit_window_perches(s.work_area.get(), panels);
+                            cat.set_purr(crate::control::CAT_PURR.load(Relaxed));
                             Some(cat::Play {
                                 cat,
                                 idle,
@@ -329,6 +338,9 @@ impl Ticker {
                             }
                         });
                     }
+                    let inside = s.scene.cat_in_box();
+                    let front = desk.cozy_box_front(layer, inside);
+                    s.scene.set_cozy_box(desk.cozy_box_base(), inside, front);
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
@@ -353,7 +365,8 @@ impl Ticker {
             };
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
-                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, snow.params()))
+                desk.set_unseen(s.scene.unseen());
+                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, &snow))
             });
             tell_hover(s, under, frame, now);
             if shared {
@@ -362,6 +375,9 @@ impl Ticker {
             }
             active()
         });
+        if s.target.available() && !was_ready {
+            DispatchQueue::main().exec_async(crate::control::event_changed);
+        }
         if !drawn {
             if s.paused.load(Relaxed) {
                 COUNTERS.paused_ticks.fetch_add(1, Relaxed);
@@ -372,6 +388,13 @@ impl Ticker {
         }
         if s.paused.load(Relaxed) {
             COUNTERS.paused_frames.fetch_add(1, Relaxed);
+        }
+        if let Some(sample) = s.scene.cat_purr() {
+            if s.can_start() && !s.scene.unseen().cat {
+                crate::purr::OUTPUT.update::<crate::purr::Mac>(sample);
+            } else {
+                crate::purr::OUTPUT.stop();
+            }
         }
         COUNTERS.frames.fetch_add(1, Relaxed);
         let now = CACurrentMediaTime();
@@ -411,9 +434,9 @@ fn desktop_hover(
     windows: &[Window],
     dock: Option<Rect>,
     layer: ObjectLayer,
-    params: &effects_render::Params,
+    snow: &Snow,
 ) -> Option<Area> {
-    let area = params.desktop_hover(desk, at, windows, dock, layer)?;
+    let area = snow.desktop_hover(desk, at, windows, dock, layer)?;
     Some(Area {
         rect: area.rect,
         kind: area.kind,
@@ -422,7 +445,7 @@ fn desktop_hover(
 }
 
 fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
-    if hover_due(s.hover.get(), area, now) {
+    if hover_due(s.hover.get(), area, now, crate::hit::hidden_at()) {
         s.hover.set(area.map(|b| (b, now)));
         let key = s.key.clone();
         let paused = s.paused.clone();
@@ -439,12 +462,11 @@ fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
     }
 }
 
-/// When the object under the pointer changes, and again every second while there is one: a screen
-/// stopped in between hid the panel.
-fn hover_due(last: Option<(Area, f64)>, area: Option<Area>, now: f64) -> bool {
+/// A click can hide the panel between frames without changing the object under the pointer.
+fn hover_due(last: Option<(Area, f64)>, area: Option<Area>, now: f64, hidden_at: f64) -> bool {
     match (last, area) {
         (None, None) => false,
-        (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
+        (Some((was, at)), Some(area)) => was != area || at <= hidden_at || now - at > 1.0,
         _ => true,
     }
 }
@@ -475,13 +497,7 @@ pub(crate) fn frame_rate(fps: f32) -> CAFrameRateRange {
 }
 
 pub(crate) fn set_tree_gifts(gifts: effects_core::tree::TreeGifts) {
-    on_render_thread(move || {
-        LINKS.with_borrow(|links| {
-            for (_, ticker) in links {
-                ticker.ivars().scene.set_tree_gifts(gifts);
-            }
-        });
-    });
+    for_each_scene(move |scene| scene.set_tree_gifts(gifts));
 }
 
 pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
@@ -573,14 +589,22 @@ pub(crate) fn event() -> Event {
 }
 
 pub(crate) fn remove_cat() {
+    for_each_scene(Scene::remove_cat);
+}
+
+pub(crate) fn remove_cozy_box() {
+    for_each_scene(|scene| scene.set_cozy_box(None, false, false));
+}
+
+fn for_each_scene(f: impl Fn(&Scene) + 'static) {
     // Nothing is drawn before the render thread starts.
     if RUN_LOOP.get().is_none() {
         return;
     }
-    on_render_thread(|| {
+    on_render_thread(move || {
         LINKS.with_borrow(|links| {
             for (_, t) in links {
-                t.ivars().scene.remove_cat();
+                f(&t.ivars().scene);
             }
         });
     });
@@ -643,7 +667,7 @@ impl ScreenRender {
                 cat::Display {
                     floor: s.frame.get().height,
                     dock: shelf,
-                    enabled: s.enabled.load(Relaxed),
+                    enabled: s.enabled.load(Relaxed) && s.target.available(),
                 }
             }),
         );
@@ -705,7 +729,11 @@ fn update_event_status() {
     if now == Event::Idle {
         COVERED.store(false, Relaxed);
     }
-    if EVENT.swap(now as u8, Relaxed) != now as u8 {
+    let previous = EVENT.swap(now as u8, Relaxed);
+    if previous != now as u8 {
+        if previous == Event::Plow as u8 {
+            crate::hit::finish_plow();
+        }
         DispatchQueue::main().exec_async(crate::control::event_changed);
     }
 }
@@ -746,7 +774,7 @@ fn request_event(
 
 impl ScreenRender {
     fn can_start(&self) -> bool {
-        crate::pause::can_start_event(&self.paused, &self.pausing)
+        self.target.available() && crate::pause::can_start_event(&self.paused, &self.pausing)
     }
 
     fn visit_windows(&self, automatic: bool) -> Option<Vec<Window>> {
@@ -761,7 +789,7 @@ impl ScreenRender {
         let size = self.snow.borrow().params().screen.map(f64::from);
         let dock = *self.dock.lock().unwrap();
         self.visit_windows(true)
-            .is_some_and(|windows| Visit::clear_path(size, dock, &windows))
+            .is_some_and(|windows| self.visit.borrow().clear_path(size, dock, &windows))
     }
 }
 
@@ -794,8 +822,8 @@ fn try_start_event<'a>(
                 });
                 let plan = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
                     let plan = Plan::new(size, dock, &windows, Some((desk, layer)), arrival)?;
-                    Some(if let Some(space) = s.scene.cat_space() {
-                        plan.avoid(space, &windows, dock)
+                    Some(if let Some(cat) = s.scene.cat_place() {
+                        plan.meet(cat, &windows, dock)
                     } else {
                         plan
                     })
@@ -900,6 +928,7 @@ impl ScreenRender {
     pub(crate) fn stop(&self, concealed: bool) {
         self.snow.borrow_mut().hide_pointer();
         if self.scene.has_cat() {
+            crate::purr::OUTPUT.stop();
             let size = self.snow.borrow().params().screen.map(f64::from);
             crate::hit::desk(&self.key, size, |desk, _, _, _| {
                 self.scene.with_cat(|resident| {
@@ -950,7 +979,7 @@ fn snowball_action(
                 .map(|(_, t)| t.ivars())
                 .find(|s| s.key.as_ref() == key)
                 .ok_or("Try again on a connected display.")?;
-            if s.paused.load(Relaxed) {
+            if s.paused.load(Relaxed) || !s.target.available() {
                 return Err("Wait for snow to resume on this display, then try again.");
             }
             let frame = s.frame.get();
@@ -992,7 +1021,7 @@ fn snowball_action(
                 if from.is_some() {
                     crate::control::send_error(from, reason);
                 } else {
-                    crate::hit::placement_failed(reason);
+                    crate::menu::refused(Action::Make, reason);
                 }
             }),
         }
@@ -1092,6 +1121,9 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
     std::thread::spawn(move || {
         let (links, frames, work_areas) = { links }.0;
         name_thread(c"render");
+        let run_loop = NSRunLoop::currentRunLoop();
+        // No screen means no link, and a run loop without a source would end for good.
+        unsafe { run_loop.addPort_forMode(&NSPort::port(), NSRunLoopCommonModes) };
         let current = CFRunLoop::current().expect("run loop");
         RUN_LOOP.get_or_init(|| AssertSend(current));
         started.send(()).unwrap();
@@ -1099,7 +1131,7 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
             libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
         }
         run_links(links, &frames, &work_areas);
-        NSRunLoop::currentRunLoop().run();
+        run_loop.run();
     });
     ready.recv().unwrap();
 }
@@ -1108,6 +1140,15 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<R
 mod tests {
     use super::*;
     use effects_core::objects::HitKind;
+
+    #[test]
+    fn the_render_thread_waits_for_a_first_screen() {
+        spawn(Vec::new(), Vec::new(), Vec::new());
+        std::thread::sleep(Duration::from_millis(150));
+        let (sender, heard) = std::sync::mpsc::channel();
+        on_render_thread(move || sender.send(()).unwrap());
+        assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
 
     fn hit_region(
         desk: &Desk,
@@ -1260,7 +1301,21 @@ mod tests {
     }
 
     #[test]
+    fn a_click_between_frames_rearms_the_same_hit_area() {
+        let area = Area {
+            rect: Rect::new(10., 10., 20., 20.),
+            kind: HitKind::Object { front: false },
+            front: false,
+        };
+        let last = Some((area, 5.));
+        assert!(hover_due(last, Some(area), 5.06, 5.04));
+        assert!(!hover_due(Some((area, 5.06)), Some(area), 5.12, 5.04));
+        assert!(hover_due(last, None, 5.06, 5.04));
+    }
+
+    #[test]
     fn hover_is_told_on_change_and_every_second_while_on_a_ball() {
+        let hover_due = |last, area, now| hover_due(last, area, now, 0.);
         let ball = Area {
             rect: Rect::new(10.0, 10.0, 20.0, 20.0),
             kind: HitKind::Object { front: false },

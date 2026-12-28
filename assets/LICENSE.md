@@ -19,3 +19,7 @@ This covers the name Mistle and its icon, the characters Kiri and Hesper, every 
 - Selling the art, or printing it on something you sell.
 
 To ask, open an issue.
+
+## Kiri's Purr
+
+[purr.wav](purr.wav) is adapted from [British Shorthair Cat Purring](https://freesound.org/people/AppleCorey/sounds/639255/) by AppleCorey on Freesound. The recording is available under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).

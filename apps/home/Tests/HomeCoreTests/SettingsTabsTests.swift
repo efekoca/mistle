@@ -100,6 +100,16 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
     }
 
+    func testThePurrCarriesTheNameOfTheCat() throws {
+        var state = PictureTests.state
+        state.catEnabled = true
+        state.catCoat = .grey
+        for (name, title) in [("Kiri", "Kiri’s Purr"), ("Boris", "Boris’s Purr"), (nil, "The Cat’s Purr")] {
+            state.catName = name
+            XCTAssertEqual(CatControls(state)?.purrTitle, title)
+        }
+    }
+
     func testVisitorCapabilityAppearsAndDisappears() {
         var state = PictureTests.state
         state.hesperRunning = false
@@ -303,6 +313,9 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertTrue(elsewhere.offerAll)
         XCTAssertEqual(elsewhere.buttonTitle, "Remove Snowballs…")
         XCTAssertFalse(elsewhere.message.contains("This Screen"))
+        var changed = state
+        changed.snowballs?.loose += 1
+        XCTAssertNotEqual(elsewhere, SnowballRemoval(changed, screen: left.screen))
 
         let right = try XCTUnwrap(SnowballControls(state, selected: "right"))
         XCTAssertTrue(right.canStack)
@@ -572,7 +585,7 @@ final class SettingsTabsTests: XCTestCase {
 
     func testPrivacySectionCoversRequiredDisclosures() {
         let text = PrivacySection(cat: "Pati", hasUpdates: true).items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
-        for phrase in ["positions", "app names", "titles", "pointer", "left mouse button", "frontmost", "power", "thermal", "local time", "idle time"] {
+        for phrase in ["positions", "app names", "titles", "pointer", "left mouse button", "frontmost", "power", "thermal", "local time", "idle time", "microphone"] {
             XCTAssertTrue(text.contains(phrase), "Missing privacy disclosure for '\(phrase)'")
         }
     }
@@ -795,7 +808,8 @@ final class SettingsTabsTests: XCTestCase {
         edit.settle(name: full, placeholder: "Kit")
         XCTAssertNil(edit.draft)
         XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
-        for text in [full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
+        let oversized = "a" + String(repeating: "\u{301}", count: 2048)
+        for text in [oversized, full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
             edit.draft = text
             XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
         }

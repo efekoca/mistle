@@ -9,13 +9,15 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use effects_core::cat::{CatTiming, IdleSample};
+use effects_core::hesper_schedule;
 use effects_core::ipc::server::Client;
 use effects_core::objects::PlacementError;
 use effects_core::panel::Event;
 use effects_core::plow::Plow;
+use effects_core::retry::RetryBackoff;
 use effects_core::screens::Snapshot;
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::Weather;
@@ -38,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 
-use super::win::utc_ms_to_local_time;
+use super::win::{local_calendar_now, utc_ms_to_local_time};
 use super::{
     LocalTime, SnowConfig, WindState, apply_pointer, apply_snow_config, create_snow, defer_step,
     prepare_resume_step, sync_tracking_counters, system_time_to_unix_ms,
@@ -50,9 +52,9 @@ use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    self, Clock, DeviceLossSignal, GateDecision, MonitorWaitState, PresentStatus, RenderWait,
-    RetryBackoff, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome, evaluate_frame_gate,
-    plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
+    self, Clock, DeviceLossSignal, Fade, GateDecision, MonitorWaitState, PresentStatus, RenderWait,
+    SCENE_RETRY, SURFACE_RETRY, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome,
+    evaluate_frame_gate, plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
 use crate::scene::{PileCopy, Scene, cat::KeptResident, plow};
 use crate::stats::{COUNTERS, since_start};
@@ -119,8 +121,10 @@ pub(super) struct FormedSnowman {
 }
 
 pub(super) enum RenderEvent {
+    SurfacesDropped(usize),
     CatUnavailable,
     Hover {
+        active_gate: Arc<AtomicBool>,
         key: Arc<str>,
         monitor: Monitor,
         area: Option<(HitArea, ObjectLayer)>,
@@ -148,9 +152,24 @@ pub(super) enum RenderEvent {
     },
 }
 
+/// A visit nobody asked for, and when the user was seen to be away.
+pub(super) struct Surprise {
+    pub preferred: Option<String>,
+    pub read_at: Instant,
+}
+
+/// As on the Mac: later than this the user may be back.
+const SURPRISE_MAX_AGE: Duration = Duration::from_millis(500);
+/// Whether the power allows them, ahead of the configuration that waits in the queue.
+static SURPRISES: AtomicBool = AtomicBool::new(false);
+
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
-    SetActive(Vec<bool>),
+    /// Where it `fades`, the snow falls on for a moment, since only the user stops it.
+    SetActive {
+        active: Vec<bool>,
+        fades: Vec<bool>,
+    },
     SnowfallStopped,
     SetEnabled(Vec<bool>),
     UpdateTaskbars(Vec<super::TaskbarLayout>),
@@ -163,8 +182,7 @@ pub(super) enum RenderCommand {
     StartEvent {
         request: Event,
         from: Option<Client>,
-        preferred: Option<String>,
-        surprise: bool,
+        surprise: Option<Surprise>,
     },
     EndVisit,
     CheckVisitPath,
@@ -264,9 +282,9 @@ impl RenderThread {
         tracking_base: (u64, u64),
         ui_window: UiWindow,
         msg_device_lost: u32,
-        msg_surfaces_dropped: u32,
         msg_render_event: u32,
     ) -> Result<(Self, mpsc::Receiver<RenderEvent>), String> {
+        SURPRISES.store(config.surprises, Release);
         let clock = Clock::new(config.fps).map_err(|err| format!("frame clock setup: {err}"))?;
         let wake = Arc::new(WakeEvent::new()?);
         let thread_wake = Arc::clone(&wake);
@@ -296,7 +314,6 @@ impl RenderThread {
                     tracking_base,
                     ui_window,
                     msg_device_lost,
-                    msg_surfaces_dropped,
                     msg_render_event,
                     rx,
                     event_tx,
@@ -352,10 +369,14 @@ impl RenderThread {
     }
 
     pub fn send(&self, cmd: RenderCommand) {
+        if let RenderCommand::UpdateConfig(config) | RenderCommand::InstallGpu { config, .. } = &cmd
+        {
+            SURPRISES.store(config.surprises, Release);
+        }
         // Keep layout-relative updates with the windows they describe.
         if let Some(layout) = self.pending.lock().as_mut() {
             match cmd {
-                RenderCommand::SetActive(active) => {
+                RenderCommand::SetActive { active, .. } => {
                     layout.active = active;
                     return;
                 }
@@ -511,6 +532,8 @@ struct MonitorRender {
     monitor: Monitor,
     taskbar: Option<Rect>,
     surface: Surface,
+    show_retry: RetryBackoff,
+    hide_retry: RetryBackoff,
     scene: Option<Scene>,
     scene_retry: RetryBackoff,
     snow: Snow,
@@ -525,6 +548,8 @@ struct MonitorRender {
     active: bool,
     /// Shared with the UI thread so pauses cut an in-progress frame short immediately.
     active_gate: Arc<AtomicBool>,
+    /// When the overlay will have faded out.
+    leaving: Option<u64>,
     /// Interrupted step awaiting GPU replay via `Ledger::retry` before the next `Snow::step`.
     pending_step: Option<Params>,
     /// QPC timestamp (ns) of the last presented frame on this monitor; cleared on pause or FPS
@@ -547,6 +572,64 @@ impl MonitorRender {
         evaluate_frame_gate(self.active, self.active_gate.load(Acquire)) == GateDecision::Proceed
     }
 
+    fn lingers(&self) -> bool {
+        !self.active && !self.surface.is_hidden()
+    }
+
+    /// Takes the last frame of an inactive monitor down, or tries again when that failed. The
+    /// error is the reason of a device loss.
+    fn hide(&mut self, gpu: Option<&Gpu>, now_ns: u64) -> Result<(), String> {
+        if !self.lingers() || !self.hide_retry.is_due(now_ns) {
+            return Ok(());
+        }
+        let Err(err) = self.surface.hide() else {
+            self.hide_retry.reset();
+            return Ok(());
+        };
+        if let Some(reason) = surface_device_loss(&err, gpu) {
+            return Err(reason);
+        }
+        eprintln!("Surface::hide failed on monitor {}: {err}", self.ui_index);
+        self.hide_retry.record_failure(now_ns);
+        Ok(())
+    }
+
+    /// Lets the overlay fade out while the snow falls on. False once it has, and when there is
+    /// nothing to fade.
+    fn fade_out(&mut self, now_ns: u64) -> bool {
+        if let Some(until) = self.leaving {
+            return now_ns < until;
+        }
+        if !self.active || self.scene.is_none() || self.surface.is_hidden() {
+            return false;
+        }
+        if let Err(err) = self.surface.fade_out(now_ns) {
+            eprintln!(
+                "Surface::fade_out failed on monitor {}: {err}",
+                self.ui_index
+            );
+            return false;
+        }
+        self.leaving = Some(now_ns + Fade::NS);
+        true
+    }
+
+    fn wait_state(&self) -> MonitorWaitState {
+        let lingers = self.lingers();
+        let retry = if lingers {
+            &self.hide_retry
+        } else {
+            &self.scene_retry
+        };
+        MonitorWaitState {
+            active: self.active,
+            gate_open: self.leaving.is_some() || self.active_gate.load(Acquire),
+            has_scene: self.scene.is_some(),
+            lingers,
+            next_retry_ns: retry.next_retry_ns(),
+        }
+    }
+
     fn cancel_paused_tick(&mut self) {
         self.snow.hide_pointer();
         self.last_commit_ns = None;
@@ -557,6 +640,12 @@ impl MonitorRender {
 struct RenderState {
     gpu: Option<Gpu>,
     monitors: Vec<MonitorRender>,
+    /// Monitors, by their place in the layout, whose surface was refused and is tried again.
+    refused: Vec<(usize, NewMonitor)>,
+    refused_retry: RetryBackoff,
+    /// The monitors the last pause decision left on, and whether the others may fade out.
+    active: Vec<bool>,
+    fades: Vec<bool>,
     kept_cat: Option<KeptResident>,
     ledger: Ledger<ID3D11Buffer>,
     surface_check: SurfaceCheck,
@@ -574,7 +663,6 @@ struct RenderState {
     window_ids: Vec<u32>,
     ui_window: UiWindow,
     msg_device_lost: u32,
-    msg_surfaces_dropped: u32,
     msg_render_event: u32,
     rx: mpsc::Receiver<RenderCommand>,
     event_tx: mpsc::Sender<RenderEvent>,
@@ -600,7 +688,6 @@ impl RenderState {
         tracking_base: (u64, u64),
         ui_window: UiWindow,
         msg_device_lost: u32,
-        msg_surfaces_dropped: u32,
         msg_render_event: u32,
         rx: mpsc::Receiver<RenderCommand>,
         event_tx: mpsc::Sender<RenderEvent>,
@@ -611,6 +698,10 @@ impl RenderState {
         let mut state = Self {
             gpu: Some(gpu),
             monitors: Vec::new(),
+            refused: Vec::new(),
+            refused_retry: RetryBackoff::REFUSED,
+            active: Vec::new(),
+            fades: Vec::new(),
             kept_cat: None,
             ledger: Ledger::default(),
             surface_check: SurfaceCheck::new(),
@@ -628,7 +719,6 @@ impl RenderState {
             window_ids: Vec::with_capacity(64),
             ui_window,
             msg_device_lost,
-            msg_surfaces_dropped,
             msg_render_event,
             rx,
             event_tx,
@@ -658,6 +748,9 @@ impl RenderState {
                 .monitors
                 .iter()
                 .any(|m| m.visit.running() && m.visit.covered());
+        if self.current_event == Event::Plow && next_event != Event::Plow {
+            self.desktop.finish_plow();
+        }
         if next_event != self.current_event || covered != self.covered_visit {
             self.current_event = next_event;
             self.covered_visit = covered;
@@ -705,13 +798,35 @@ impl RenderState {
                 self.handle_device_loss(&reason);
                 continue;
             }
+            let hidden = self
+                .monitors
+                .iter_mut()
+                .try_for_each(|mon| mon.hide(Some(gpu), now_ns));
+            if let Err(reason) = hidden {
+                self.handle_device_loss(&reason);
+                continue;
+            }
+            if (self.monitors.iter()).any(|mon| mon.leaving.is_some_and(|until| until <= now_ns)) {
+                self.apply_active();
+                continue;
+            }
+            if !self.refused.is_empty() && self.refused_retry.is_due(now_ns) {
+                self.add_refused();
+                self.apply_active();
+                continue;
+            }
+            let waiting = (!self.refused.is_empty()).then(|| MonitorWaitState {
+                active: true,
+                gate_open: true,
+                has_scene: false,
+                lingers: false,
+                next_retry_ns: self.refused_retry.next_retry_ns(),
+            });
             match plan_render_wait(
-                self.monitors.iter().map(|mon| MonitorWaitState {
-                    active: mon.active,
-                    gate_open: mon.active_gate.load(Acquire),
-                    has_scene: mon.scene.is_some(),
-                    next_retry_ns: mon.scene_retry.next_retry_ns(),
-                }),
+                self.monitors
+                    .iter()
+                    .map(MonitorRender::wait_state)
+                    .chain(waiting),
                 self.surface_check.is_pending() || self.paint.pending(),
                 now_ns,
             ) {
@@ -720,12 +835,12 @@ impl RenderState {
                     self.wake.wait_infinite();
                     continue;
                 }
-                RenderWait::RetryScene { wait_ns: 0 } => {
+                RenderWait::Retry { wait_ns: 0 } => {
                     self.qos.set_elevated(false);
                     self.try_init_due_scenes(now_ns);
                     continue;
                 }
-                RenderWait::RetryScene { wait_ns } => {
+                RenderWait::Retry { wait_ns } => {
                     self.qos.set_elevated(false);
                     self.wake.wait_timeout(wait_ns_to_timeout_ms(wait_ns));
                     continue;
@@ -814,6 +929,12 @@ impl RenderState {
                 RenderCommand::UpdateConfig(next) => {
                     if self.config.cat_enabled && !next.cat_enabled {
                         self.remove_cat_from_all();
+                    } else if self.config.cozy_box && !next.cozy_box {
+                        for mon in &mut self.monitors {
+                            if let Some(scene) = &mut mon.scene {
+                                scene.set_cozy_box(None, false, false);
+                            }
+                        }
                     }
                     if self.clock.fps() != next.fps {
                         self.clock.set_fps(next.fps);
@@ -836,10 +957,15 @@ impl RenderState {
                         }
                     }
                 }
-                RenderCommand::SetActive(active) => {
-                    self.apply_active(&active);
+                RenderCommand::SetActive { active, fades } => {
+                    self.active = active;
+                    self.fades = fades;
+                    self.apply_active();
                 }
                 RenderCommand::SetEnabled(enabled) => {
+                    for (ui_index, item) in &mut self.refused {
+                        item.enabled = enabled.get(*ui_index).copied().unwrap_or(false);
+                    }
                     for mon in &mut self.monitors {
                         let is_enabled = enabled.get(mon.ui_index).copied().unwrap_or(false);
                         mon.enabled = is_enabled;
@@ -850,6 +976,11 @@ impl RenderState {
                     self.discard_missing_cat();
                 }
                 RenderCommand::UpdateTaskbars(taskbars) => {
+                    for (ui_index, item) in &mut self.refused {
+                        let bar = taskbars.get(*ui_index).copied().unwrap_or_default();
+                        item.monitor.work_area = bar.work_area;
+                        item.taskbar = bar.surface;
+                    }
                     for mon in &mut self.monitors {
                         let bar = taskbars.get(mon.ui_index).copied().unwrap_or_default();
                         mon.monitor.work_area = bar.work_area;
@@ -875,11 +1006,8 @@ impl RenderState {
                 RenderCommand::StartEvent {
                     request,
                     from,
-                    preferred,
                     surprise,
-                } => {
-                    self.handle_start_event(request, from, preferred.as_deref(), surprise);
-                }
+                } => self.handle_start_event(request, from, surprise.as_ref()),
                 RenderCommand::EndVisit => {
                     for mon in &mut self.monitors {
                         if mon.visit.running() {
@@ -903,7 +1031,8 @@ impl RenderState {
                             }
                             self.global_snapshot.project(&mon.monitor, &mut mon.local);
                             let size = mon.snow.params().screen.map(f64::from);
-                            if !Visit::clear_path(size, mon.taskbar, &mon.local.windows) {
+                            let windows = &mon.local.windows;
+                            if !mon.visit.clear_path(size, mon.taskbar, windows) {
                                 if mon.can_run() {
                                     mon.visit.end();
                                 } else {
@@ -932,21 +1061,33 @@ impl RenderState {
         self.wake.stopping()
     }
 
+    fn still_wanted(&self, surprise: Option<&Surprise>) -> bool {
+        surprise.is_none_or(|offer| {
+            offer.read_at.elapsed() <= SURPRISE_MAX_AGE
+                && SURPRISES.load(Acquire)
+                && system_idle_duration().is_some_and(|idle| !hesper_schedule::returned(idle))
+                && !self.desktop.holding()
+                && self.desktop.hesper_due(
+                    Duration::from_secs_f64(since_start()),
+                    local_calendar_now().day,
+                )
+        })
+    }
+
     fn handle_start_event(
         &mut self,
         request: Event,
         from: Option<Client>,
-        preferred: Option<&str>,
-        surprise: bool,
+        surprise: Option<&Surprise>,
     ) {
-        if surprise && (!self.config.surprises || self.desktop.holding()) {
+        if !self.still_wanted(surprise) {
             return;
         }
         match self.current_event.admits(request) {
             Ok(true) => {}
             Ok(false) => return,
             Err(reason) => {
-                if !surprise {
+                if surprise.is_none() {
                     self.emit(RenderEvent::EventFailed {
                         from,
                         request,
@@ -959,6 +1100,9 @@ impl RenderState {
         if request == Event::Idle {
             return;
         }
+        // A request can arrive before the first frame. A display waiting for a scene
+        // retry cannot advance a visit or a plow.
+        self.try_init_due_scenes(self.clock.now_ns());
         if let Ok(guard) = self.shared_snapshot.lock() {
             self.global_snapshot.clone_from(&guard);
         }
@@ -968,7 +1112,7 @@ impl RenderState {
         let mut best: Option<(usize, Plan)> = None;
 
         for (idx, mon) in self.monitors.iter_mut().enumerate() {
-            if !mon.can_run() {
+            if !mon.can_run() || mon.scene.is_none() {
                 continue;
             }
             eligible = true;
@@ -977,13 +1121,9 @@ impl RenderState {
             match request {
                 Event::Hesper => {
                     self.global_snapshot.project(&mon.monitor, &mut mon.local);
-                    let arrival = if surprise {
-                        Arrival::Surprise {
-                            preferred: preferred == Some(mon.key.as_ref()),
-                        }
-                    } else {
-                        Arrival::Invited
-                    };
+                    let arrival = surprise.map_or(Arrival::Invited, |offer| Arrival::Surprise {
+                        preferred: offer.preferred.as_deref() == Some(mon.key.as_ref()),
+                    });
                     let plan = self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
                         let plan = Plan::new(
                             desk_size,
@@ -993,8 +1133,8 @@ impl RenderState {
                             arrival,
                         )?;
                         Some(
-                            if let Some(space) = mon.scene.as_ref().and_then(Scene::cat_space) {
-                                plan.avoid(space, &mon.local.windows, mon.taskbar)
+                            if let Some(cat) = mon.scene.as_ref().and_then(Scene::cat_place) {
+                                plan.meet(cat, &mon.local.windows, mon.taskbar)
                             } else {
                                 plan
                             },
@@ -1016,8 +1156,10 @@ impl RenderState {
             }
         }
 
+        // Making a scene above can have taken a while.
         if let Some((best_idx, plan)) = best
             && self.monitors[best_idx].can_run()
+            && self.still_wanted(surprise)
         {
             self.monitors[best_idx].visit = plan.start();
             self.emit(RenderEvent::HesperStarted);
@@ -1028,7 +1170,7 @@ impl RenderState {
             self.sync_event_status();
             return;
         }
-        if !surprise {
+        if surprise.is_none() {
             let reason = if !eligible {
                 "Wait for snow to resume on a display, then try again."
             } else if request == Event::Hesper {
@@ -1137,6 +1279,8 @@ impl RenderState {
         }
         self.ledger = Ledger::default();
         self.retire_monitors();
+        self.refused.clear();
+        self.refused_retry.reset();
         self.sync_event_status();
         let Some(layout) = pending.lock().take() else {
             return;
@@ -1145,18 +1289,27 @@ impl RenderState {
             return;
         }
         if let Some(generation) = layout.generation {
-            self.ui_window.post(self.msg_surfaces_dropped, generation);
+            self.emit(RenderEvent::SurfacesDropped(generation));
         }
+        self.active = layout.active;
+        self.fades.clear();
+        self.refused = layout.monitors.into_iter().enumerate().collect();
+        self.add_refused();
+        self.discard_missing_cat();
+        self.apply_active();
+    }
+
+    /// Makes the surfaces that are still missing.
+    fn add_refused(&mut self) {
         let Some(gpu) = self.gpu.as_ref() else {
             return;
         };
-        let now_secs = self.clock.now_ns() as f64 * 1e-9;
+        let now_ns = self.clock.now_ns();
         let weather = self
             .wind
-            .weather(now_secs, &self.config, read_local_minutes);
-        self.monitors.reserve(layout.monitors.len());
+            .weather(now_ns as f64 * 1e-9, &self.config, read_local_minutes);
 
-        for (ui_index, item) in layout.monitors.into_iter().enumerate() {
+        for (ui_index, item) in std::mem::take(&mut self.refused) {
             if self.wake.stopping() {
                 return;
             }
@@ -1168,6 +1321,7 @@ impl RenderState {
                         return;
                     }
                     eprintln!("Could not create surface for monitor {ui_index}: {err}");
+                    self.refused.push((ui_index, item));
                     continue;
                 }
             };
@@ -1191,10 +1345,12 @@ impl RenderState {
                 monitor: item.monitor,
                 taskbar: item.taskbar,
                 surface,
+                show_retry: SURFACE_RETRY,
+                hide_retry: SURFACE_RETRY,
                 scene: None,
-                scene_retry: RetryBackoff::scene_default(),
+                scene_retry: SCENE_RETRY,
                 snow,
-                plow: Plow::default(),
+                plow: Plow::with_scale(plow::SCALE),
                 visit: Visit::default(),
                 hover: None,
                 last_layer: self.desktop.layer(),
@@ -1204,32 +1360,50 @@ impl RenderState {
                 local: Snapshot::default(),
                 active: false,
                 active_gate: item.active_gate,
+                leaving: None,
                 pending_step: None,
                 last_commit_ns: None,
             });
         }
-
-        self.discard_missing_cat();
-        self.apply_active(&layout.active);
+        if self.refused.is_empty() {
+            self.refused_retry.reset();
+        } else {
+            self.refused_retry.record_failure(now_ns);
+        }
     }
 
+    fn enabled_keys(&self) -> impl Iterator<Item = &Arc<str>> {
+        let waiting = self.refused.iter().map(|(_, m)| (m.enabled, &m.key));
+        let shown = self.monitors.iter().map(|m| (m.enabled, &m.key));
+        shown
+            .chain(waiting)
+            .filter_map(|(enabled, key)| enabled.then_some(key))
+    }
+
+    /// While the graphics card is away there are no displays here, and hers may well come back.
     fn discard_missing_cat(&mut self) {
-        if let Some(kept) = &self.kept_cat
-            && (!self.config.cat_enabled
-                || !self.monitors.iter().any(|m| m.enabled && m.key == kept.key))
+        if self.gpu.is_some()
+            && let Some(kept) = &self.kept_cat
+            && (!self.config.cat_enabled || !self.enabled_keys().any(|key| *key == kept.key))
         {
             self.kept_cat = None;
         }
     }
 
-    fn apply_active(&mut self, active: &[bool]) {
+    fn apply_active(&mut self) {
         let was_any = self.any_active();
+        let now_ns = self.clock.now_ns();
         let mut device_lost: Option<String> = None;
 
         for mon in &mut self.monitors {
-            let index = mon.ui_index;
-            let should_render = active.get(index).copied().unwrap_or(false);
+            let should_render = self.active.get(mon.ui_index).copied().unwrap_or(false);
             let was_active = mon.active;
+            let fades = self.fades.get(mon.ui_index).copied().unwrap_or(false);
+            if !should_render && fades && mon.fade_out(now_ns) {
+                clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
+                continue;
+            }
+            mon.leaving = None;
             mon.active = should_render;
             if !should_render {
                 clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
@@ -1241,6 +1415,7 @@ impl RenderState {
                         scene.notify_cat_snowfall_stopped();
                     }
                     if scene.has_cat() {
+                        crate::purr::OUTPUT.stop();
                         self.desktop
                             .desk(&mon.key, mon.monitor.size_points(), |desk, _, _, _| {
                                 scene.with_cat(|resident| {
@@ -1261,15 +1436,14 @@ impl RenderState {
                         });
                 }
             }
-            if !should_render
-                && !mon.surface.is_hidden()
-                && let Err(err) = mon.surface.hide()
-            {
-                if let Some(reason) = surface_device_loss(&err, self.gpu.as_ref()) {
-                    device_lost = Some(reason);
-                    break;
-                }
-                eprintln!("Surface::hide failed on monitor {index}: {err}");
+            if was_active {
+                mon.hide_retry.reset();
+            } else {
+                mon.show_retry.reset();
+            }
+            if let Err(reason) = mon.hide(self.gpu.as_ref(), now_ns) {
+                device_lost = Some(reason);
+                break;
             }
         }
 
@@ -1300,7 +1474,12 @@ impl RenderState {
             self.global_snapshot.clone_from(&guard);
         }
 
-        let (cat_owner, idle_sample) = if self.config.cat_enabled {
+        // A cat whose display still waits for its surface comes back there and nowhere else.
+        let cat_waits = self.kept_cat.as_ref().is_some_and(|kept| {
+            let mut missing = self.refused.iter().map(|(_, m)| m);
+            missing.any(|m| m.enabled && m.key == kept.key)
+        });
+        let (cat_owner, idle_sample) = if self.config.cat_enabled && !cat_waits {
             let current_cat = self.monitors.iter().position(|m| {
                 m.scene.as_ref().is_some_and(Scene::has_cat)
                     || self.kept_cat.as_ref().is_some_and(|kept| kept.key == m.key)
@@ -1354,7 +1533,7 @@ impl RenderState {
             if self.wake.stopping() {
                 break;
             }
-            match evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire)) {
+            match frame_gate(mon.active, mon.leaving, &mon.active_gate) {
                 GateDecision::SkipInactive => continue,
                 GateDecision::CancelPaused => {
                     mon.cancel_paused_tick();
@@ -1376,9 +1555,7 @@ impl RenderState {
             }
 
             if mon.scene.is_none() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.cancel_paused_tick();
                     continue;
                 }
@@ -1392,29 +1569,31 @@ impl RenderState {
                 }
             }
 
-            if mon.surface.is_hidden() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
-                    mon.cancel_paused_tick();
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
+                mon.cancel_paused_tick();
+                continue;
+            }
+            if mon.leaving.is_none() {
+                if !mon.show_retry.is_due(tick.now_ns) {
+                    COUNTERS.skipped.fetch_add(1, Relaxed);
                     continue;
                 }
-                if let Err(err) = mon.surface.show() {
+                if let Err(err) = mon.surface.show(tick.now_ns) {
                     if let Some(reason) = surface_device_loss(&err, Some(gpu)) {
                         device_lost = Some(reason);
                         break;
                     }
                     eprintln!("Surface::show failed on monitor {screen_index}: {err}");
+                    mon.show_retry.record_failure(tick.now_ns);
                     COUNTERS.skipped.fetch_add(1, Relaxed);
                     continue;
                 }
+                mon.show_retry.reset();
             }
 
             // Recheck right before acquiring a back buffer so a pause during config or visual
             // restoration never acquires or submits.
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 mon.cancel_paused_tick();
                 continue;
             }
@@ -1440,16 +1619,14 @@ impl RenderState {
             // Finish any previously interrupted GPU step before advancing `Snow::step` again,
             // resolving cross-monitor pile copies by window ID through `Ledger::retry`.
             if let Some(pending) = mon.pending_step.take() {
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.pending_step = Some(pending);
                     drop(frame);
                     mon.cancel_paused_tick();
                     continue;
                 }
                 let retry_copies = if shared {
-                    self.ledger.retry(screen_index, &mon.snow)
+                    self.ledger.retry(screen_index, &mut mon.snow)
                 } else {
                     Vec::new()
                 };
@@ -1458,9 +1635,7 @@ impl RenderState {
                     mon.snow.params(),
                     retry_copies.iter().map(|&(_, _, dst)| dst),
                 );
-                if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                    != GateDecision::Proceed
-                {
+                if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                     mon.pending_step = Some(pending);
                     drop(frame);
                     mon.cancel_paused_tick();
@@ -1482,9 +1657,7 @@ impl RenderState {
                 }
             }
 
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
@@ -1514,8 +1687,8 @@ impl RenderState {
             if mon.snow.dock() != dock {
                 mon.snow.set_dock(dock);
             }
-            let pausing = evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed;
+            let pausing = mon.leaving.is_some()
+                || frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed;
             apply_pointer(&mut mon.snow, pointer_now, cursor_px, &mon.monitor, pausing);
 
             let screen_size = mon.snow.params().screen.map(f64::from);
@@ -1584,6 +1757,12 @@ impl RenderState {
                 let (tree, base, tree_scale, changed_event) =
                     self.desktop
                         .desk(&mon.key, desk_size, |desk, tree, layer, style| {
+                            desk.set_cozy_box(
+                                self.config.cozy_box
+                                    && cat_enabled
+                                    && cat_owner == Some(screen_index)
+                                    && scene.has_cat(),
+                            );
                             mon.snow.set_snowman_style(style);
                             let scooped = scene.try_scooped();
                             let changed = scene.with_cat(|resident| {
@@ -1596,6 +1775,7 @@ impl RenderState {
                                         crate::wallpaper::local_time_now().hour()
                                     });
                                     resident_cat.set_local_hour(hour);
+                                    resident_cat.set_purr(self.config.cat_purr);
                                     resident_cat.limit_window_perches(
                                         mon.monitor.perch_area(),
                                         &self.global_snapshot.no_perch,
@@ -1629,6 +1809,9 @@ impl RenderState {
                                     formed_snowman,
                                 }
                             });
+                            let inside = scene.cat_in_box();
+                            let front = desk.cozy_box_front(layer, inside);
+                            scene.set_cozy_box(desk.cozy_box_base(), inside, front);
                             scene.set_snowmen(desk.snowman_heads(), style);
                             (tree, desk.tree_base(), desk.tree_scale(), changed_event)
                         });
@@ -1659,9 +1842,7 @@ impl RenderState {
                 Vec::new()
             };
 
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 mon.pending_step = Some(defer_step(
                     mon.snow.params(),
                     raw_copies.iter().map(|&(_, _, dst)| dst),
@@ -1705,55 +1886,12 @@ impl RenderState {
                     .after(screen_index, &mon.snow, scene.piles(), now_secs);
             }
 
-            let gate_open = evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                == GateDecision::Proceed;
-            let cat_enabled = self.config.cat_enabled;
-            let local_pointer = cursor_px.and_then(|(cx, cy)| {
-                mon.monitor
-                    .frame
-                    .contains_point(cx, cy)
-                    .then(|| mon.monitor.pixel_point_to_local(cx, cy))
-            });
-            let (under, hover_layer) =
-                self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
-                    let cat_target = if cat_enabled && gate_open {
-                        scene.cat_hit_target(&mon.snow, &mon.local.windows, &mon.visit, &mon.plow)
-                    } else {
-                        None
-                    };
-                    desk.set_cat(cat_target);
-                    let under = local_pointer.and_then(|at| {
-                        mon.snow.params().desktop_hover(
-                            desk,
-                            at,
-                            &mon.local.windows,
-                            mon.taskbar,
-                            layer,
-                        )
-                    });
-                    (under, layer)
-                });
-
-            if !gate_open {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
+                self.desktop
+                    .desk(&mon.key, desk_size, |desk, _, _, _| desk.set_cat(None));
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
-            }
-
-            let layer_changed = mon.last_layer != hover_layer;
-            mon.last_layer = hover_layer;
-            if (layer_changed && under.is_some()) || hover_due(mon.hover, under, now_secs) {
-                mon.hover = under.map(|area| (area, now_secs));
-                emit_event(
-                    &self.event_tx,
-                    self.ui_window,
-                    self.msg_render_event,
-                    RenderEvent::Hover {
-                        key: Arc::clone(&mon.key),
-                        monitor: mon.monitor,
-                        area: under.map(|area| (area, hover_layer)),
-                    },
-                );
             }
 
             if let Err(loss) = self.surface_check.before_present(gpu, frame.back_buffer()) {
@@ -1765,17 +1903,77 @@ impl RenderState {
 
             // Recheck right before `Present` so a pause arriving during surface measurement drops
             // the frame without presenting.
-            if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
-                != GateDecision::Proceed
-            {
+            if frame_gate(mon.active, mon.leaving, &mon.active_gate) != GateDecision::Proceed {
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
             }
 
             match frame.present() {
-                Ok(PresentStatus::Presented | PresentStatus::Occluded) => {
-                    if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
+                Ok(status @ (PresentStatus::Presented | PresentStatus::Occluded)) => {
+                    // Only what has reached the screen can be clicked.
+                    if status == PresentStatus::Presented {
+                        let cat_enabled = self.config.cat_enabled;
+                        let local_pointer = cursor_px.filter(|_| !pausing).and_then(|(cx, cy)| {
+                            mon.monitor
+                                .frame
+                                .contains_point(cx, cy)
+                                .then(|| mon.monitor.pixel_point_to_local(cx, cy))
+                        });
+                        let (under, layer) =
+                            self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
+                                let cat_target = (cat_enabled && !pausing).then(|| {
+                                    scene.cat_hit_target(
+                                        &mon.snow,
+                                        &mon.local.windows,
+                                        &mon.visit,
+                                        &mon.plow,
+                                    )
+                                });
+                                desk.set_cat(cat_target.flatten());
+                                desk.set_unseen(scene.unseen());
+                                let under = local_pointer.and_then(|at| {
+                                    mon.snow.desktop_hover(
+                                        desk,
+                                        at,
+                                        &mon.local.windows,
+                                        mon.taskbar,
+                                        layer,
+                                    )
+                                });
+                                (under, layer)
+                            });
+                        let layer_changed = mon.last_layer != layer;
+                        mon.last_layer = layer;
+                        if (layer_changed && under.is_some())
+                            || hover_due(mon.hover, under, pointer_now, self.desktop.hidden_at())
+                        {
+                            mon.hover = under.map(|area| (area, pointer_now));
+                            emit_event(
+                                &self.event_tx,
+                                self.ui_window,
+                                self.msg_render_event,
+                                RenderEvent::Hover {
+                                    active_gate: Arc::clone(&mon.active_gate),
+                                    key: Arc::clone(&mon.key),
+                                    monitor: mon.monitor,
+                                    area: under.map(|area| (area, layer)),
+                                },
+                            );
+                        }
+                    }
+                    if cat_owner == Some(screen_index) {
+                        if status == PresentStatus::Presented
+                            && mon.active_gate.load(Acquire)
+                            && !scene.unseen().cat
+                            && let Some(resident) = &scene.cat
+                        {
+                            crate::purr::OUTPUT.update::<crate::purr::Windows>(resident.cat.purr());
+                        } else {
+                            crate::purr::OUTPUT.stop();
+                        }
+                    }
+                    if frame_gate(mon.active, mon.leaving, &mon.active_gate)
                         != GateDecision::Proceed
                     {
                         COUNTERS.paused_frames.fetch_add(1, Relaxed);
@@ -1841,9 +2039,15 @@ impl RenderState {
         self.surface_check.clear();
         self.ledger = Ledger::default();
         self.retire_monitors();
+        self.refused.clear();
         self.gpu = None;
         self.sync_event_status();
     }
+}
+
+/// A monitor that fades out draws on although the UI thread has closed its gate.
+fn frame_gate(active: bool, leaving: Option<u64>, gate: &AtomicBool) -> GateDecision {
+    evaluate_frame_gate(active, leaving.is_some() || gate.load(Acquire))
 }
 
 fn emit_event(
@@ -1869,6 +2073,7 @@ fn clear_monitor_hover(
             ui_window,
             msg_render_event,
             RenderEvent::Hover {
+                active_gate: Arc::clone(&mon.active_gate),
                 key: Arc::clone(&mon.key),
                 monitor: mon.monitor,
                 area: None,
@@ -1878,22 +2083,7 @@ fn clear_monitor_hover(
 }
 
 /// Always clear both paths on the first frame without a vehicle.
-fn apply_plow(scene: &mut Scene, snow: &mut Snow, mut pass: Option<effects_core::plow::Frame>) {
-    if let Some(frame) = pass.as_mut()
-        && let Some([t0, t1]) = frame.tire
-    {
-        // Align rear tire tracks with the Windows-scaled rear axle (`tip - 133 * plow::SCALE` vs
-        // unscaled `tip - 133`).
-        const TIRE_SHIFT: f32 = 133.0 * (1.0 - plow::SCALE);
-        let [left, right] = frame.pose.clip;
-        frame.tire = if left < right {
-            let a = (t0 + TIRE_SHIFT).clamp(left, right);
-            let b = (t1 + TIRE_SHIFT).clamp(left, right);
-            (a < b).then_some([a, b])
-        } else {
-            None
-        };
-    }
+fn apply_plow(scene: &mut Scene, snow: &mut Snow, pass: Option<effects_core::plow::Frame>) {
     scene.transition(snow, pass.and_then(|f| f.stage));
     scene.set_plow(pass.map(|f| f.pose));
     snow.set_plow_frame(pass.as_ref());

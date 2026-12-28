@@ -5,7 +5,6 @@
 
 import {
   bytesToBase64,
-  getCachedGiftsAtlas,
   getCachedSnowmanAtlas,
   loadFlakeCrystals,
   loadGiftsAtlas,
@@ -24,7 +23,7 @@ import {
   pushMp4FrameSlot,
   releaseSharedBuffer,
 } from "./bridge.js";
-import { POSTCARD_ASPECTS, isNightClock, normalizeTreeGifts } from "./constants.js";
+import { POSTCARD_ASPECTS, TREE_GIFT_STYLES, isNightClock, normalizeTreeGifts } from "./constants.js";
 import { drawTreeDesign } from "./tree-render.js";
 
 export const POSTCARD_DURATION = 6;
@@ -337,203 +336,96 @@ const DENSITY_COUNTS = {
   "Very heavy": 3200,
 };
 
-// Wind presets matching crates/effects-core/src/lib.rs::WINDS and shaders/snow.wgsl.
-const WIND_PRESETS = {
-  Calm: { swirl: 0.5, drift: 2.0 },
-  Breeze: { swirl: 1.5, drift: 9.0 },
-  Windy: { swirl: 3.0, drift: 30.0 },
-  Blizzard: { swirl: 5.0, drift: 80.0 },
-};
+const WIND_PRESETS = { Calm: 2, Breeze: 9, Windy: 30, Blizzard: 80 };
 
 const ALPHA_BUCKETS = 8;
 const STAGE_WRAP_X = 20;
 const STAGE_SPAN_X = 1280 + 2 * STAGE_WRAP_X; // 1320
 const STAGE_TOP_Y = -40;
 const STAGE_SPAN_Y = 800; // -40..760
-const SIM_MAX_STEP_DT = 1 / 60;
 const TWO_PI = Math.PI * 2;
 
-// Curl-noise wave parameters matching shaders/snow.wgsl::swirl, with kx quantized to whole
-// periods over STAGE_SPAN_X so wrapped edges meet identical wind.
-const SWIRL_WAVES = [
-  [0.0061, 0.0043, 0.21, 0.0, 900.0],
-  [-0.0037, 0.0089, 0.13, 1.7, 700.0],
-  [0.011, -0.0071, 0.33, 4.1, 300.0],
-].map(([rawKx, ky, kt, kw, amp]) => {
-  const periods = Math.max(1, Math.round((Math.abs(rawKx) * STAGE_SPAN_X) / TWO_PI));
-  const kx = Math.sign(rawKx) * ((periods * TWO_PI) / STAGE_SPAN_X);
-  return { kx, ky, kt, kw, amp };
-});
+class PostcardSnow {
+  constructor(card, crystals) {
+    this.wind = WIND_PRESETS[card.wind] ?? WIND_PRESETS.Breeze;
+    this.near = [];
+    this.far = [];
 
-function sampleSwirlX(x, y, t) {
-  const wx = x + STAGE_WRAP_X;
-  const w0 = SWIRL_WAVES[0];
-  const w1 = SWIRL_WAVES[1];
-  const w2 = SWIRL_WAVES[2];
-  return (
-    Math.cos(w0.kx * wx + w0.ky * y + w0.kt * t + w0.kw) * w0.amp * w0.ky +
-    Math.cos(w1.kx * wx + w1.ky * y + w1.kt * t + w1.kw) * w1.amp * w1.ky +
-    Math.cos(w2.kx * wx + w2.ky * y + w2.kt * t + w2.kw) * w2.amp * w2.ky
-  );
-}
+    const count = DENSITY_COUNTS[card.density] ?? 420;
+    const preset = crystals?.preset;
 
-function sampleSwirlY(x, y, t) {
-  const wx = x + STAGE_WRAP_X;
-  const w0 = SWIRL_WAVES[0];
-  const w1 = SWIRL_WAVES[1];
-  const w2 = SWIRL_WAVES[2];
-  return -(
-    Math.cos(w0.kx * wx + w0.ky * y + w0.kt * t + w0.kw) * w0.amp * w0.kx +
-    Math.cos(w1.kx * wx + w1.ky * y + w1.kt * t + w1.kw) * w1.amp * w1.kx +
-    Math.cos(w2.kx * wx + w2.ky * y + w2.kt * t + w2.kw) * w2.amp * w2.kx
-  );
-}
+    let seed = 0x91c4ea39n;
+    const MASK64 = 0xffffffffffffffffn;
+    const MULT = 6364136223846793005n;
+    const INC = 1442695040888963407n;
+    const sample = () => {
+      seed = (seed * MULT + INC) & MASK64;
+      return Number(seed >> 32n) / 4294967296;
+    };
 
-function fallSpeed(depth) {
-  // Matches shaders/snow.wgsl::fall_speed(z) = mix(14.0, 46.0, z).
-  return 14.0 + 32.0 * depth;
-}
+    for (let i = 0; i < count; i++) {
+      const depth = sample();
+      const roll = sample();
+      const variant = sample();
+      let size = (1.4 + 3.0 * depth) * (0.8 + 0.45 * variant);
+      let alpha = 0.28 + 0.6 * depth;
+      let crystal = null;
 
-class PostcardSnowSimulation {
-  constructor(snow) {
-    this.snow = snow;
-    this.nearCount = snow.near.length;
-    this.farCount = snow.far.length;
-    this.nearState = this.allocLayer(snow.near);
-    this.farState = this.allocLayer(snow.far);
+      if (preset && depth > preset.minDepth && roll < preset.crystalShare) {
+        const accent = depth > 0.86 && roll < preset.rareHeroShare;
+        const range = accent ? preset.rareHeroSizePt : preset.crystalSizePt;
+        size = (range[0] + (range[1] - range[0]) * depth) * crystals.scale;
+        const op = preset.crystalAlpha;
+        alpha = op[0] + (op[1] - op[0]) * depth;
+        const pool = accent || size >= 15.5 ? crystals.all : crystals.small;
+        crystal = pool[Math.min(pool.length - 1, Math.floor(variant * pool.length))];
+      }
 
-    const maxLayerCount = Math.max(this.nearCount, this.farCount);
+      const flake = {
+        x: sample() * STAGE_SPAN_X,
+        start: sample(),
+        depth,
+        angle: sample() * TWO_PI,
+        size,
+        alpha,
+        crystal,
+      };
+      if (depth > 0.9) this.near.push(flake);
+      else this.far.push(flake);
+    }
     this.bucketCoords = Array.from(
       { length: ALPHA_BUCKETS },
-      () => new Float32Array(maxLayerCount * 3)
+      () => new Float32Array(Math.max(this.near.length, this.far.length) * 3)
     );
     this.bucketCounts = new Int32Array(ALPHA_BUCKETS);
-    this.time = 0;
-    this.reset();
   }
 
-  allocLayer(list) {
-    const n = list.length;
-    return {
-      x: new Float32Array(n),
-      y: new Float32Array(n),
-      vx: new Float32Array(n),
-      vy: new Float32Array(n),
-    };
-  }
-
-  reset() {
-    this.time = 0;
-    this.resetLayer(this.snow.far, this.farState);
-    this.resetLayer(this.snow.near, this.nearState);
-  }
-
-  resetLayer(list, state) {
-    const swirlStrength = this.snow.swirl;
-    const drift = this.snow.drift;
-    const gust = 0.6 + 0.4 * Math.sin(1.3);
-    const { x, y, vx, vy } = state;
-
-    for (let i = 0; i < list.length; i++) {
-      const flake = list[i];
-      const px = flake.x - STAGE_WRAP_X;
-      const py = flake.start * STAGE_SPAN_Y + STAGE_TOP_Y;
-      const depth = flake.depth;
-      const depthWind = 0.4 + 0.6 * depth;
-      const sway = Math.cos(flake.angle) * (4.0 + 8.0 * depth);
-      const wx = sampleSwirlX(px, py, 0) * swirlStrength + drift * gust + sway;
-      const wy = sampleSwirlY(px, py, 0) * swirlStrength;
-      x[i] = px;
-      y[i] = py;
-      vx[i] = wx * depthWind;
-      vy[i] = fallSpeed(depth) + wy * depthWind;
-    }
-  }
-
-  stepLayer(list, state, t, dt, blend) {
-    const swirlStrength = this.snow.swirl;
-    const drift = this.snow.drift;
-    const gust = 0.6 + 0.4 * Math.sin(t * 0.07 + 1.3);
-    const { x, y, vx, vy } = state;
-
-    for (let i = 0; i < list.length; i++) {
-      const flake = list[i];
-      const px = x[i];
-      const py = y[i];
-      const depth = flake.depth;
-      const depthWind = 0.4 + 0.6 * depth;
-      const sway = Math.cos(t * flake.swayRate + flake.angle) * (4.0 + 8.0 * depth);
-      const wx = sampleSwirlX(px, py, t) * swirlStrength + drift * gust + sway;
-      const wy = sampleSwirlY(px, py, t) * swirlStrength;
-
-      const targetVx = wx * depthWind;
-      const targetVy = fallSpeed(depth) + wy * depthWind;
-      const nvx = vx[i] + (targetVx - vx[i]) * blend;
-      const nvy = vy[i] + (targetVy - vy[i]) * blend;
-      vx[i] = nvx;
-      vy[i] = nvy;
-
-      let nx = px + nvx * dt;
-      let ny = py + nvy * dt;
-      if (nx < -STAGE_WRAP_X || nx >= 1280 + STAGE_WRAP_X) {
-        const u = nx + STAGE_WRAP_X;
-        nx = u - STAGE_SPAN_X * Math.floor(u / STAGE_SPAN_X) - STAGE_WRAP_X;
-      }
-      if (ny < STAGE_TOP_Y || ny >= STAGE_TOP_Y + STAGE_SPAN_Y) {
-        const v = ny - STAGE_TOP_Y;
-        ny = v - STAGE_SPAN_Y * Math.floor(v / STAGE_SPAN_Y) + STAGE_TOP_Y;
-      }
-      x[i] = nx;
-      y[i] = ny;
-    }
-  }
-
-  advanceTo(seconds) {
-    const target = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    if (target < this.time - 1e-6) {
-      this.reset();
-    }
-    let remaining = target - this.time;
-    if (remaining <= 1e-6) return;
-    // Cap large preview jumps after window hide/resume, then resync simulation clock to target.
-    const capped = remaining > 0.5;
-    if (capped) {
-      remaining = 0.5;
-    }
-    let simTime = this.time;
-    while (remaining > 1e-6) {
-      const dt = remaining > SIM_MAX_STEP_DT ? SIM_MAX_STEP_DT : remaining;
-      const blend = 1.0 - Math.exp(-3.0 * dt);
-      this.stepLayer(this.snow.far, this.farState, simTime, dt, blend);
-      this.stepLayer(this.snow.near, this.nearState, simTime, dt, blend);
-      simTime += dt;
-      remaining -= dt;
-    }
-    this.time = capped ? target : simTime;
-  }
-
-  draw(ctx, inFront, minX, maxX) {
-    const list = inFront ? this.snow.near : this.snow.far;
-    const state = inFront ? this.nearState : this.farState;
-    const xs = state.x;
-    const ys = state.y;
-    const t = this.time;
+  draw(ctx, inFront, minX, maxX, phase, duration) {
+    const list = inFront ? this.near : this.far;
+    const falls = inFront ? 2 : 1;
+    const laps = Math.max(falls, Math.round(falls * duration / POSTCARD_DURATION));
+    const turn = TWO_PI * phase;
     const bucketCoords = this.bucketCoords;
     const bucketCounts = this.bucketCounts;
     bucketCounts.fill(0);
 
     ctx.fillStyle = "#FFFFFF";
 
-    for (let i = 0; i < list.length; i++) {
-      const px = xs[i];
+    for (const flake of list) {
+      // Reset drift only between falls, when the flake is outside the frame.
+      const fall = flake.start + phase * laps;
+      const progress = fall - Math.floor(fall);
+      const swing = Math.sin(turn + flake.angle);
+      const wave = Math.sin(2 * turn + flake.angle);
+      const sway = (4 + this.wind * 0.32) * swing + 3 * wave;
+      const drift = this.wind * (0.45 + 0.55 * flake.depth) * duration * progress / laps;
+      const x = flake.x + drift + sway;
+      const px = x - STAGE_SPAN_X * Math.floor(x / STAGE_SPAN_X) - STAGE_WRAP_X;
       if (px < minX || px > maxX) continue;
-      const py = ys[i];
-      const flake = list[i];
-      const twinkle = 0.9 + 0.1 * Math.sin(t * 2.1 + flake.angle);
-      const alpha = flake.alpha * twinkle;
+      const py = progress * STAGE_SPAN_Y + STAGE_TOP_Y + 14 * Math.sin(turn + 2 * flake.angle);
+      const alpha = flake.alpha * (0.9 + 0.1 * wave);
       const s = flake.size;
       if (flake.crystal) {
-        const swing = Math.sin(t * flake.swayRate + flake.angle);
         ctx.globalAlpha = alpha;
         ctx.save();
         ctx.translate(px, py);
@@ -573,73 +465,6 @@ class PostcardSnowSimulation {
   }
 }
 
-class PostcardSnow {
-  constructor(card, crystalArt) {
-    const preset = WIND_PRESETS[card.wind] || WIND_PRESETS.Breeze;
-    this.swirl = preset.swirl;
-    this.drift = preset.drift;
-    this.near = [];
-    this.far = [];
-
-    const count = DENSITY_COUNTS[card.density] ?? 420;
-    const modePreset =
-      crystalArt && card.mode !== "natural"
-        ? crystalArt.manifest.presets.modes.find((m) => m.id === card.mode) || null
-        : null;
-    const sizeScale =
-      crystalArt && crystalArt.manifest.presets.sizeScales
-        ? crystalArt.manifest.presets.sizeScales[card.size] ?? 1.0
-        : 1.0;
-
-    let seed = 0x91c4ea39n;
-    const MASK64 = 0xffffffffffffffffn;
-    const MULT = 6364136223846793005n;
-    const INC = 1442695040888963407n;
-    const sample = () => {
-      seed = (seed * MULT + INC) & MASK64;
-      return Number(seed >> 32n) / 4294967296;
-    };
-
-    for (let i = 0; i < count; i++) {
-      const depth = sample();
-      const roll = sample();
-      const variant = sample();
-      let size = (1.4 + 3.0 * depth) * (0.8 + 0.45 * variant);
-      let alpha = 0.28 + 0.6 * depth;
-      let crystal = null;
-
-      if (modePreset && depth > modePreset.minDepth && roll < modePreset.crystalShare) {
-        const accent = depth > 0.86 && roll < modePreset.rareHeroShare;
-        const range = accent ? modePreset.rareHeroSizePt : modePreset.crystalSizePt;
-        size = (range[0] + (range[1] - range[0]) * depth) * sizeScale;
-        const op = modePreset.crystalAlpha;
-        alpha = op[0] + (op[1] - op[0]) * depth;
-        const pool = accent || size >= 15.5 ? crystalArt.all : crystalArt.small;
-        crystal = pool[Math.min(pool.length - 1, Math.floor(variant * pool.length))];
-      }
-
-      const angle = sample() * TWO_PI;
-      const fracAngle = angle - Math.floor(angle);
-      const flake = {
-        x: sample() * STAGE_SPAN_X,
-        start: sample(),
-        depth,
-        angle,
-        swayRate: 0.6 + 0.8 * fracAngle,
-        size,
-        alpha,
-        crystal,
-      };
-      if (depth > 0.9) this.near.push(flake);
-      else this.far.push(flake);
-    }
-  }
-
-  createSimulation() {
-    return new PostcardSnowSimulation(this);
-  }
-}
-
 // --- PostcardCard Descriptor & Renderer ---
 
 export function postcardLightAt(date = new Date()) {
@@ -674,35 +499,47 @@ export function postcardSpecKey(spec) {
   return JSON.stringify(spec);
 }
 
+function artwork(name, loading) {
+  return loading.catch(() => {
+    throw new Error(`The ${name} artwork is unavailable. Reinstall Mistle to restore it.`);
+  });
+}
+
+/** The crystals, with how many, how large and how clear they are in this snow. */
+async function loadCrystals({ mode, size }) {
+  const { manifest, all, small } = await loadFlakeCrystals();
+  const { modes, sizeScales } = manifest.presets;
+  const preset = modes.find((m) => m.id === mode);
+  const scale = sizeScales[size];
+  const { minDepth, crystalShare, rareHeroShare, crystalSizePt, rareHeroSizePt, crystalAlpha } = preset;
+  const numbers = [scale, minDepth, crystalShare, rareHeroShare];
+  const ranges = [crystalSizePt, rareHeroSizePt, crystalAlpha];
+  if (
+    ![...numbers, ...ranges.flat()].every(Number.isFinite) ||
+    ranges.some((range) => range.length !== 2) ||
+    Math.min(scale, ...crystalSizePt, ...rareHeroSizePt) <= 0
+  ) {
+    throw new Error(`The preset of ${mode} snow is incomplete.`);
+  }
+  return { all, small, preset, scale };
+}
+
 export async function loadPostcardScene(spec, hostInfo) {
   if (!spec.scene) {
     throw new Error("Choose a Mistle scene in Wallpaper to make a postcard.");
   }
-  const bgUrl = wallpaperPreviewUrl(hostInfo, spec.scene, spec.time);
-  const cachedGifts = getCachedGiftsAtlas();
-  const [background, treeAtlas, giftsAtlas, outfitAtlas, crystalArt] = await Promise.all([
-    loadImage(bgUrl).catch(() => {
-      throw new Error("The scene artwork is unavailable. Reinstall Mistle to restore it.");
-    }),
-    spec.tree
-      ? loadTreeAtlas().catch(() => {
-          throw new Error("The tree artwork is unavailable. Reinstall Mistle to restore it.");
-        })
-      : Promise.resolve(null),
-    spec.tree
-      ? (cachedGifts ? Promise.resolve(cachedGifts) : loadGiftsAtlas().catch(() => null))
-      : Promise.resolve(null),
-    spec.balls.length > 0 && spec.style !== "plain"
-      ? loadSnowmanAtlas().catch(() => {
-          throw new Error("The character artwork is unavailable. Reinstall Mistle to restore it.");
-        })
-      : Promise.resolve(null),
-    spec.mode !== "natural"
-      ? loadFlakeCrystals().catch(() => null)
-      : Promise.resolve(null),
+  const ownGifts =
+    spec.tree && !spec.tree.plain && spec.treeGifts?.enabled && spec.treeGifts.items.length > 0;
+  const dressed = spec.balls.length > 0 && spec.style !== "plain";
+  const [background, treeAtlas, giftsAtlas, outfitAtlas, crystals] = await Promise.all([
+    artwork("scene", loadImage(wallpaperPreviewUrl(hostInfo, spec.scene, spec.time))),
+    spec.tree ? artwork("tree", loadTreeAtlas()) : null,
+    ownGifts ? artwork("tree", loadGiftsAtlas()) : null,
+    dressed ? artwork("character", loadSnowmanAtlas()) : null,
+    spec.mode !== "natural" ? artwork("crystal", loadCrystals(spec)) : null,
   ]);
 
-  const snow = new PostcardSnow(spec, crystalArt);
+  const snow = new PostcardSnow(spec, crystals);
   return { spec, background, treeAtlas, giftsAtlas, outfitAtlas, snow };
 }
 
@@ -713,13 +550,34 @@ function makeOffscreen(w, h) {
   return c;
 }
 
+export function postcardTreeLayout(spec, portrait) {
+  let scale = 1.4 * Math.sqrt(spec.treeSize / 100);
+  if (!spec.balls.length) return { scale, center: 640 };
+
+  // Include overhanging gifts in the space between the crop and the snowman.
+  let minX = 0;
+  let maxX = 130;
+  if (!spec.tree.plain && spec.treeGifts?.enabled) {
+    for (const item of spec.treeGifts.items) {
+      const half = TREE_GIFT_STYLES.find((style) => style.id === item.style).width / 2;
+      minX = Math.min(minX, item.x - half);
+      maxX = Math.max(maxX, item.x + half);
+    }
+  }
+  const left = portrait ? 448 : 0;
+  const right = 677;
+  scale = Math.min(scale, (right - left) / (maxX - minX));
+  const center = Math.min(right - (maxX - 65) * scale, Math.max(565, left + (65 - minX) * scale));
+  return { scale, center };
+}
+
 export class PostcardRenderer {
-  constructor(scene, aspectId, preview = false) {
+  constructor(scene, aspectId, preview = false, duration = POSTCARD_DURATION) {
     const aspect = POSTCARD_ASPECTS.find((a) => a.id === aspectId) || POSTCARD_ASPECTS[0];
     this.width = preview ? (aspect.id === "landscape" ? 800 : 288) : aspect.width;
     this.height = preview ? (aspect.id === "landscape" ? 450 : 512) : aspect.height;
     this.scene = scene;
-    this.snowSim = scene.snow.createSimulation();
+    this.duration = duration;
     this.scale = this.height / 720;
     this.visibleHalfW = this.width / (2 * this.scale);
     this.minStageX = 640 - this.visibleHalfW - 20;
@@ -753,8 +611,7 @@ export class PostcardRenderer {
     drawSnowGround(ctx, spec.time === "night");
 
     if (spec.tree && treeAtlas) {
-      const scale = 1.4 * Math.sqrt(spec.treeSize / 100);
-      const center = spec.balls.length === 0 ? 640 : 565;
+      const { scale, center } = postcardTreeLayout(spec, this.width < this.height);
       drawContactShadow(ctx, center, 657, 67 * scale);
       ctx.save();
       ctx.translate(center - 65 * scale, 657 - 200 * scale);
@@ -779,14 +636,15 @@ export class PostcardRenderer {
   }
 
   drawAt(ctx, seconds = 0) {
-    this.snowSim.advanceTo(seconds);
+    const cycle = seconds / this.duration;
+    const phase = cycle - Math.floor(cycle);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.backdrop, 0, 0, this.width, this.height);
 
     ctx.save();
     this.applyStageTransform(ctx);
-    this.snowSim.draw(ctx, false, this.minStageX, this.maxStageX);
+    this.scene.snow.draw(ctx, false, this.minStageX, this.maxStageX, phase, this.duration);
     ctx.restore();
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -794,7 +652,7 @@ export class PostcardRenderer {
 
     ctx.save();
     this.applyStageTransform(ctx);
-    this.snowSim.draw(ctx, true, this.minStageX, this.maxStageX);
+    this.scene.snow.draw(ctx, true, this.minStageX, this.maxStageX, phase, this.duration);
     ctx.restore();
   }
 }
@@ -823,7 +681,7 @@ export function startPostcardMp4Export(
   { duration = POSTCARD_DURATION, fps = POSTCARD_FPS, onProgress, onDone } = {}
 ) {
   const jobId = allocExportJobId();
-  const renderer = new PostcardRenderer(scene, aspectId, false);
+  const renderer = new PostcardRenderer(scene, aspectId, false, duration);
   const totalFrames = duration * fps;
   const canvas = makeOffscreen(renderer.width, renderer.height);
   const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });

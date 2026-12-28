@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use effects_core::retry::RetryBackoff;
 use effects_core::wallpaper::skein::{self, Sky, Strip, Watch};
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND,
@@ -65,17 +66,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
 use super::{
-    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, Light,
-    MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow,
-    build_uniforms, classify_topology, disabled_by_env, due, flock_pixels, flock_surface,
-    has_eligible_target, next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
-    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size, wait_ms,
+    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, GPU_STEADY_NS, IdleWait,
+    Light, MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot,
+    TopLevelWindow, build_uniforms, classify_topology, disabled_by_env, due, flock_pixels,
+    flock_surface, has_eligible_target, motion_driver_preference, next_frame_wait_ms,
+    plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted,
+    resolve_logical_rect, surface_for_client_size, wait_ms,
 };
 use crate::geometry::PixelRect;
-use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
+use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu};
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
-    BeginAction, LatencyGate, PresentOutcome, RetryBackoff, classify_overlay_device_loss,
+    BeginAction, LatencyGate, PresentOutcome, classify_overlay_device_loss,
     classify_present_hresult, resolve_overlay_device_loss,
 };
 use crate::scene::aurora::MotionRenderer;
@@ -581,6 +583,7 @@ fn position_attached_child(
     .map_err(|err| format!("SetWindowPos on ambient child failed: {err}"))
 }
 
+#[derive(Debug)]
 enum SurfaceError {
     DeviceLost(DeviceLoss),
     Failed(String),
@@ -766,7 +769,7 @@ impl Layer {
     /// Acquires the back buffer non-blockingly, draws on it via `paint`, and presents.
     ///
     /// Returns `Ok(true)` when a frame was presented, `Ok(false)` when skipped because the
-    /// previous frame was still in flight or drawing returned false.
+    /// previous frame was still in flight.
     fn draw_and_present(
         &mut self,
         gpu: &Gpu,
@@ -795,10 +798,10 @@ impl Layer {
         }
         let rtv = self.rtv.as_ref().expect("cached back-buffer RTV");
         if !paint(rtv, self.size.buffer_width, self.size.buffer_height) {
-            if let Some(loss) = gpu.device_loss() {
-                return Err(SurfaceError::DeviceLost(loss));
-            }
-            return Ok(false);
+            return Err(gpu.device_loss().map_or_else(
+                || SurfaceError::Failed("the picture could not be drawn".into()),
+                SurfaceError::DeviceLost,
+            ));
         }
 
         let hr = unsafe { self.swap_chain.Present(0, DXGI_PRESENT(0)) };
@@ -1263,7 +1266,6 @@ impl HostState {
                 return;
             }
             self.topology = discovered;
-            self.topology_retry.reset();
             need_reconcile = true;
             stats::event(format!("scene motion · attached topology {discovered:?}"));
         }
@@ -1276,17 +1278,17 @@ impl HostState {
                 return;
             }
             let preference =
-                recovery_driver_preference(self.gpu_retry.failures(), self.gpu_was_hardware);
+                motion_driver_preference(self.gpu_retry.failures(), self.gpu_was_hardware);
             match Gpu::new_with_preference(preference)
                 .map_err(|err| err.to_string())
                 .and_then(|gpu| {
+                    // A card that comes up has had its turn, whatever fails on it next.
+                    self.gpu_was_hardware = gpu.info().driver == Driver::Hardware;
                     let renderer = MotionRenderer::new(gpu.device(), gpu.context())?;
                     Ok(MotionGpu { renderer, gpu })
                 }) {
                 Ok(mgpu) => {
-                    self.gpu_was_hardware = mgpu.gpu.info().driver == Driver::Hardware;
                     self.gpu = Some(mgpu);
-                    self.gpu_retry.reset();
                     need_reconcile = true;
                 }
                 Err(err) => {
@@ -1301,6 +1303,7 @@ impl HostState {
             if !self.reconcile_monitors(&desired) {
                 return;
             }
+            self.topology_retry.reset();
             self.reconcile_needed = false;
             self.last_reconcile_ns = Some(now_ns);
         } else {
@@ -1513,6 +1516,7 @@ impl HostState {
     fn render_due_frames(&mut self) {
         let now = stats::since_start();
         let mut device_loss_reason: Option<String> = None;
+        let mut presented = false;
         self.frame_busy = false;
         let wind = self.state.weather.at(now, 1.0).presets.1;
 
@@ -1567,6 +1571,7 @@ impl HostState {
                         }
                         mon.clock = Some(next_clock);
                         mon.light = light;
+                        presented = true;
                     }
                     Ok(false) => {
                         self.frame_busy = true;
@@ -1586,6 +1591,9 @@ impl HostState {
 
         if let Some(reason) = device_loss_reason {
             self.handle_device_loss(&reason);
+        } else if presented {
+            // A device that came up can still fail with every surface, or with the second frame.
+            self.gpu_retry.record_success(self.now_ns(), GPU_STEADY_NS);
         }
     }
 
@@ -1864,7 +1872,7 @@ mod tests {
     };
     use super::*;
     use crate::gpu::readback_bgra;
-    use crate::gpu::test_support::create_warp_device;
+    use crate::gpu::test_support::{create_warp_device, open_warp_gpu_for_composition};
 
     #[test]
     fn warp_motion_renderer_draws_all_four_scenes_premultiplied_within_1152_cap() {
@@ -1948,6 +1956,20 @@ mod tests {
         let birds = pixels.chunks_exact(4).filter(|px| px[3] > 0).count();
         assert!(birds > 200, "geese cover {birds} pixels");
         assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+    }
+
+    #[test]
+    fn a_picture_that_could_not_be_drawn_is_not_taken_for_a_busy_queue() {
+        let Some(gpu) = open_warp_gpu_for_composition() else {
+            return;
+        };
+        let root = (gpu.dcomp().with(|dcomp| unsafe { dcomp.CreateVisual() })).expect("root");
+        let size = capped_surface_size(640, 360).unwrap();
+        let mut layer = Layer::new(&gpu, &root, None, size, 0.0).expect("layer");
+        let failed = layer.draw_and_present(&gpu, |_, _, _| false);
+        assert!(matches!(failed, Err(SurfaceError::Failed(_))), "{failed:?}");
+        let presented = layer.draw_and_present(&gpu, |_, _, _| true);
+        assert!(matches!(presented, Ok(true)), "{presented:?}");
     }
 
     #[test]

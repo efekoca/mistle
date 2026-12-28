@@ -38,11 +38,11 @@ fn catmull_rom(keys: &[f32; 8], phase: f32) -> f32 {
     b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
 }
 
-fn delta([x, y]: [f32; 2], [u, v]: [f32; 2]) -> [f32; 2] {
+pub(crate) fn delta([x, y]: [f32; 2], [u, v]: [f32; 2]) -> [f32; 2] {
     [x - u, y - v]
 }
 
-fn transform([x, y]: [f32; 2], [c, s]: [f32; 2], [dx, dy]: [f32; 2]) -> [f32; 2] {
+pub(crate) fn transform([x, y]: [f32; 2], [c, s]: [f32; 2], [dx, dy]: [f32; 2]) -> [f32; 2] {
     [x + c * dx - s * dy, y + s * dx + c * dy]
 }
 

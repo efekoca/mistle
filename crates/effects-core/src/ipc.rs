@@ -9,8 +9,8 @@ use crate::effects_break::{Clock, EffectsBreak};
 use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
-    CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
-    SnowmanStyle, WINDS,
+    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer,
+    Settings, SnowmanStyle, WINDS,
 };
 
 /// Raised whenever a change would break the other side.
@@ -19,7 +19,9 @@ pub const VERSION: u32 = 3;
 /// The longest line either side accepts, newline included.
 pub const MAX_LINE: usize = 64 * 1024;
 
-/// Home to the agent. Each sets a value rather than toggling one, so sending one twice is harmless.
+/// Home to the agent. A setting is given its value rather than toggled, so sending it twice stores
+/// the same. What it asks of the system, actions on the desktop and breaks happen again each time:
+/// never resend a command because its answer was lost.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -97,6 +99,12 @@ pub enum Command {
     SetCatEnabled {
         enabled: bool,
     },
+    SetCozyBox {
+        on: bool,
+    },
+    SetCatPurr {
+        on: bool,
+    },
     SetCatCoat {
         coat: CatCoat,
     },
@@ -130,6 +138,8 @@ pub enum Command {
         all: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed: Option<Snowballs>,
     },
     /// Saves the offered memory card, replacing the kept one.
     KeepMemory,
@@ -265,6 +275,10 @@ pub struct State {
     pub snowplow_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cozy_box: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_purr: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_coat: Option<CatCoat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,6 +435,16 @@ impl Command {
         serde_json::from_str(line).map_err(|e| format!("bad command: {e}"))
     }
 
+    /// Only a connected display can add an entry to the persistent list of disabled screens.
+    pub fn check_screen(&self, connected: impl FnOnce(&str) -> bool) -> Result<(), String> {
+        if let Self::SetScreen { key, on: false } = self
+            && !connected(key)
+        {
+            return Err("The selected display is no longer connected.".into());
+        }
+        Ok(())
+    }
+
     pub fn invalidates_snowball_undo(&self) -> bool {
         matches!(
             self,
@@ -476,6 +500,10 @@ impl Message {
     pub fn line(&self) -> String {
         let mut line = serde_json::to_string(self).expect("messages serialise");
         line.push('\n');
+        // Quoting a rejected command can make its error longer than the input.
+        if line.len() > MAX_LINE && matches!(self, Self::Error { .. }) {
+            return "{\"type\":\"error\",\"message\":\"line too long\"}\n".into();
+        }
         line
     }
 }
@@ -484,6 +512,21 @@ impl Settings {
     /// Applies a command to the saved settings; a preview changes nothing here.
     pub fn apply(&mut self, command: &Command) -> Result<(), String> {
         self.apply_at(command, Clock::new(std::time::SystemTime::now(), None))
+    }
+
+    /// `apply_at` while a recipe on trial may show its own resting breeze. Holding that one keeps
+    /// Breeze, whatever was chosen before.
+    pub fn apply_shown(
+        &mut self,
+        command: &Command,
+        now: Clock,
+        resting_trial: bool,
+    ) -> Result<(), String> {
+        self.apply_at(command, now)?;
+        if resting_trial && matches!(command, Command::HoldWind { .. }) {
+            self.wind = Some(WINDS[DEFAULT_WIND].0.into());
+        }
+        Ok(())
     }
 
     pub fn apply_at(&mut self, command: &Command, now: Clock) -> Result<(), String> {
@@ -538,6 +581,8 @@ impl Settings {
             Command::SetFlakeMode { mode } => self.flake_mode = Some(*mode),
             Command::SetFlakeSize { size } => self.flake_size = Some(*size),
             Command::SetCatEnabled { enabled } => self.cat_enabled = Some(*enabled),
+            Command::SetCozyBox { on } => self.cozy_box = Some(*on),
+            Command::SetCatPurr { on } => self.cat_purr = Some(*on),
             Command::SetCatCoat { coat } => self.cat_coat = Some(*coat),
             Command::SetCatName { name } => self.cat_name = Some(name.clone()),
             Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
@@ -657,6 +702,8 @@ mod tests {
             "invite_hesper",
             "end_hesper_visit",
             "set_cat_enabled",
+            "set_cozy_box",
+            "set_cat_purr",
             "set_cat_coat",
             "set_cat_name",
             "set_hesper_auto",
@@ -775,8 +822,6 @@ mod tests {
             Some(crate::effects_break::MAX_MINUTES)
         );
         assert_eq!(state.break_until_ms, None);
-        let trial = state.recipe_trial.unwrap();
-        assert_eq!(Recipe::decode(&trial.code), Ok(trial.recipe));
         let own = Recipe::of(&Settings::default());
         assert_eq!(state.recipe, Some(own.code()));
         assert_eq!(state.tree, Some(Tree::default()));
@@ -791,6 +836,8 @@ mod tests {
         assert_eq!(state.snowplow_running, Some(false));
         assert_eq!(state.snowplow_available, Some(true));
         assert_eq!(state.cat_enabled, Some(false));
+        assert_eq!(state.cozy_box, Some(false));
+        assert_eq!(state.cat_purr, Some(false));
         assert_eq!(state.cat_coat, Some(CatCoat::Ginger));
         assert_eq!(
             state.cat_name.as_deref(),
@@ -816,6 +863,23 @@ mod tests {
     }
 
     #[test]
+    fn an_example_recipe_is_only_on_trial_during_a_preview() {
+        let states = examples().filter(|(_, v)| v["type"] == "state");
+        let mut trials = 0;
+        for (line, _) in states {
+            let Message::State(state) = serde_json::from_str(line).unwrap() else {
+                unreachable!()
+            };
+            if let Some(trial) = state.recipe_trial {
+                assert!(state.previewing && !state.paused, "{line}");
+                assert_eq!(Recipe::decode(&trial.code), Ok(trial.recipe));
+                trials += 1;
+            }
+        }
+        assert_eq!(trials, 1);
+    }
+
+    #[test]
     fn outstanding_save_errors_are_optional_on_v3() {
         let (_, mut value) = examples().find(|(_, v)| v["type"] == "state").unwrap();
         value["settings_error"] = serde_json::json!("Write failed");
@@ -837,6 +901,8 @@ mod tests {
             "snowplow_running",
             "snowplow_available",
             "cat_enabled",
+            "cozy_box",
+            "cat_purr",
             "cat_coat",
             "cat_name",
             "cat_default_name",
@@ -998,6 +1064,32 @@ mod tests {
             sent(&mut s, off);
             assert_eq!(s.snowfall(), snowing, "{off}");
         }
+    }
+
+    #[test]
+    fn box_and_purr_are_optional_and_independent_of_the_cat_switch() {
+        for disk in [
+            r#"{"fps":20}"#,
+            r#"{"fps":20,"cozy_box":"yes","cat_purr":1}"#,
+        ] {
+            let mut settings: Settings = serde_json::from_str(disk).unwrap();
+            assert!(!settings.cozy_box());
+            assert!(!settings.cat_purr());
+            assert_eq!(settings.fps(), 20);
+            settings
+                .apply(&Command::SetCatEnabled { enabled: false })
+                .unwrap();
+            for on in [true, false] {
+                settings.apply(&Command::SetCozyBox { on }).unwrap();
+                settings.apply(&Command::SetCatPurr { on }).unwrap();
+                settings = serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+                assert_eq!(settings.cozy_box(), on);
+                assert_eq!(settings.cat_purr(), on);
+                assert!(!settings.cat_enabled());
+            }
+        }
+        assert!(Command::parse(r#"{"type":"set_cozy_box","on":1}"#).is_err());
+        assert!(Command::parse(r#"{"type":"set_cat_purr","on":1}"#).is_err());
     }
 
     #[test]
@@ -1277,6 +1369,35 @@ mod tests {
             );
             assert_eq!(settings, before);
         }
+    }
+
+    #[test]
+    fn invented_screen_keys_never_fill_the_settings_file() {
+        let mut settings = Settings::default();
+        let mut send = |key: String| {
+            let cmd = Command::SetScreen { key, on: false };
+            cmd.check_screen(|key| key == "1-2-3")?;
+            settings.apply(&cmd)
+        };
+        assert!(send("4-5-6".into()).is_err());
+        assert!(send("a".repeat(62_000)).is_err());
+        send("1-2-3".into()).unwrap();
+        assert_eq!(settings.screens_off, ["1-2-3"]);
+    }
+
+    #[test]
+    fn rejecting_a_long_preset_name_keeps_the_reply_within_one_line() {
+        let mut input = String::from(r#"{"type":"set_wind","name":""#);
+        input.push_str(&"x".repeat(MAX_LINE - input.len() - 3));
+        input.push_str("\"}\n");
+        assert_eq!(input.len(), MAX_LINE);
+        let message = Command::parse(&input).unwrap().check().unwrap_err();
+        let reply = Message::Error { message }.line();
+        assert!(reply.len() <= MAX_LINE);
+        assert!(matches!(
+            serde_json::from_str(&reply),
+            Ok(Message::Error { .. })
+        ));
     }
 
     #[test]

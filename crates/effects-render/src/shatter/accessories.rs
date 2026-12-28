@@ -8,6 +8,25 @@ enum AccessoryKind {
     Hat,
 }
 
+fn crossing(a: [f64; 2], b: [f64; 2], low: [f64; 2], high: [f64; 2]) -> Option<[f64; 2]> {
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for i in 0..2 {
+        let delta = b[i] - a[i];
+        if delta == 0. {
+            if !(low[i]..=high[i]).contains(&a[i]) {
+                return None;
+            }
+            continue;
+        }
+        let start = (low[i] - a[i]) / delta;
+        let end = (high[i] - a[i]) / delta;
+        enter = enter.max(start.min(end));
+        leave = leave.min(start.max(end));
+    }
+    let mid = (enter + leave) / 2.;
+    (enter <= leave).then(|| std::array::from_fn(|i| a[i] + mid * (b[i] - a[i])))
+}
+
 pub(super) fn dismiss_touched_accessories(
     accessories: &mut Vec<Accessory>,
     params: &Params,
@@ -37,13 +56,14 @@ pub(super) fn dismiss_touched_accessories(
         let half_w = 0.5 * acc.size[0] * acc.scale[0] + 4.0;
         let half_h = 0.5 * acc.size[1] * acc.scale[1] + 6.0;
         if let Some((a, b)) = pointer_sweep {
-            let min_x = a[0].min(b[0]) - half_w;
-            let max_x = a[0].max(b[0]) + half_w;
-            let min_y = a[1].min(b[1]) - half_h;
             // The shader lifts the sprite by the local pile. Only its upper bound is on the CPU.
             let lift = crate::max_height(slot) + params.heap[slot / 4][slot % 4];
-            let max_y = a[1].max(b[1]) + half_h + f64::from(lift);
-            if acc.x >= min_x && acc.x <= max_x && acc.y >= min_y && acc.y <= max_y {
+            let low = [acc.x - half_w, acc.y - half_h - f64::from(lift)];
+            let high = [acc.x + half_w, acc.y + half_h];
+            if let Some([x, y]) = crossing(a, b, low, high)
+                && (acc.foreground
+                    || !occluded_surface_point(x, y, params.surface[slot].order, params))
+            {
                 return false;
             }
         }
@@ -340,7 +360,7 @@ impl Accessory {
         self.time += STEP;
         self.vx *= 1. - drag * STEP;
         self.vy += (GRAVITY - self.vy * drag) * STEP;
-        if let Some([x, speed]) = bed.blade([self.x, self.y], 0.) {
+        if let Some([x, speed]) = bed.blade(self.surface, false, [self.x, self.y], 0.) {
             self.x = x;
             self.vx = self.vx.max(speed);
         }

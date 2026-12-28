@@ -1,13 +1,10 @@
 use super::*;
 use effects_core::{
     Window,
-    objects::{CatCommand, CatTarget, Desk, SNOW_BINS},
+    objects::{CatCommand, CatTarget, Desk},
     star_path::Stage as PathStage,
 };
 
-/// Maximum snow burial in points when snow height readback is unavailable.
-const UNRELIABLE_BURIAL: f64 = 6.0;
-const UNRELIABLE_SCALE: f64 = 0.75;
 /// Cursor speed in pt/s that reaches full pendulum deflection.
 const PENDULUM_VEL_SCALE: f64 = 600.0;
 /// Maximum deflection in degrees (`maxVelocityDeflectionDeg.hips` / `reduceMotion.maxDeflectionDeg`).
@@ -16,6 +13,15 @@ const PENDULUM_OMEGA: [f64; 2] = [16.0, 12.0];
 const PENDULUM_ZETA: [f64; 2] = [0.45, 1.0];
 /// Tolerance for `f32` anchor rounding when detecting vertical drag direction.
 const CARRY_Y_EPS: f64 = 1e-3;
+
+/// How far the snow can lift her at most. A shattered snowman can lift either end of a leap above
+/// the ambient pile.
+fn max_lift(drawing: &Drawing, snow: &Snow) -> f64 {
+    let u = &drawing.uniforms;
+    let heaps = snow.params().heap.as_flattened();
+    let heap = |slot: u32| heaps.get(slot as usize).copied().unwrap_or(0.);
+    f64::from(crate::max_height(0) + heap(u.slot).max(heap(u.from_slot)))
+}
 
 /// Damped pendulum driven by horizontal cursor speed while the cat is carried.
 #[derive(Clone, Copy, Debug, Default)]
@@ -139,8 +145,12 @@ impl Cat {
         let [width, floor] = snow.params().screen.map(f64::from);
         let margin = self.schedule.timing().edge_margin.min(width * 0.5);
         let x = anchor[0].clamp(margin, width - margin);
+        self.hold_over_box([x, anchor[1]]);
         let dock = ledge(snow).filter(|d| (d.x..=d.x + d.width).contains(&x));
-        let (slot, base) = dock.map_or((0, floor), |d| (DOCK, d.y));
+        let (slot, base) = match self.nest.filter(|_| self.over_box) {
+            Some(nest) => (SLOTS, nest.seat()),
+            None => dock.map_or((0, floor), |d| (DOCK, d.y)),
+        };
         let fresh = self.bed.fresh(snow, slot);
         let touches = |[dx, dy]: [f32; 2]| {
             let support = if fresh {
@@ -203,7 +213,7 @@ impl Cat {
         match command {
             Some(CatCommand::Drop { anchor }) => {
                 let grounded = self.carry_to(snow, anchor, false);
-                self.perch = if grounded {
+                self.perch = if grounded || self.over_box {
                     None
                 } else {
                     self.drop_edge(snow, view, anchor)
@@ -218,21 +228,38 @@ impl Cat {
 
     pub(super) fn finish_frame(&mut self, snow: &Snow, active: bool) {
         self.needs_bed = active
+            || self.passing.guest
             || self.perch.is_some()
             || self.flight.is_some()
-            || matches!(self.state, State::Carried | State::Dangle | State::Land)
-            || self.pointer_near(snow);
+            || matches!(
+                self.state,
+                State::Carried | State::Dangle | State::Land | State::Vault
+            )
+            || self.pointer_near(snow)
+            || self.may_greet(snow);
+    }
+
+    fn may_greet(&self, snow: &Snow) -> bool {
+        let (Some(at), Some(drawing)) = (snow.pointer_here(), self.visible()) else {
+            return false;
+        };
+        let lift = max_lift(drawing, snow);
+        let head = drawing.bare_head();
+        head.is_some_and(|head| attention::may_reach(at, head, lift))
     }
 
     pub fn pointer_near(&self, snow: &Snow) -> bool {
-        let Some((_, at)) = snow.pointer else {
+        let (Some(at), Some(drawing)) = (snow.pointer_here(), self.visible()) else {
             return false;
         };
-        // Include the highest floor pile before the first readback arrives.
-        let mut bounds = self.space();
-        bounds.y -= 22.;
-        bounds.height += 22.;
-        bounds.contains(at) && self.visible().is_some()
+        // A crouching tail or falling paw can reach past the space set aside for a visitor.
+        let corners = &drawing.vertices[..4];
+        let spans = |i: usize, lift: f64| {
+            let p = at[i] - f64::from(drawing.uniforms.anchor[i]);
+            corners.iter().any(|v| f64::from(v.world[i]) <= p + lift)
+                && corners.iter().any(|v| f64::from(v.world[i]) >= p)
+        };
+        spans(0, 0.) && spans(1, max_lift(drawing, snow))
     }
 
     pub fn hit_target(
@@ -246,6 +273,7 @@ impl Cat {
         let drawing = self.visible()?;
         let out_of_reach = match self.state {
             State::Pounce | State::Carried | State::Dangle | State::Startled => true,
+            State::Hop | State::HopOut => true,
             State::Alarm | State::Spin | State::Dash | State::Leap | State::Alight => true,
             State::Climb => self.stage != Stage::Hold,
             State::Land => !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall()),
@@ -256,24 +284,11 @@ impl Cat {
         }
         let params = snow.params();
         let u = &drawing.uniforms;
-        let clinging = self.state == State::Climb;
-        let reliable = clinging || self.bed.fresh(snow, u.slot as usize);
-        let lift = if reliable {
-            self.bed.cat_lift(u, snow)
-        } else {
-            0.
-        };
-        let anchor = [u.anchor[0], u.anchor[1] - lift].map(f64::from);
-        let mut target = CatTarget::new(anchor, params.screen.map(f64::from));
-        target.falling = self.state == State::Land;
-        for mut part in drawing.parts.iter().flatten().copied() {
-            part.center[0] += anchor[0];
-            part.center[1] += anchor[1];
-            if !reliable {
-                part.axes = part.axes.map(|a| a * UNRELIABLE_SCALE);
-            }
-            target.push_part(part);
-        }
+        let anchor = [u.anchor[0], u.anchor[1] - self.bed.cat_lift(u, snow)].map(f64::from);
+        let outline = drawing.outline(anchor)?;
+        let mut target = CatTarget::new(anchor, params.screen.map(f64::from), outline);
+        target.falling = self.state == State::Land || self.schedule.vault_airborne();
+        target.boxed = self.behind_box;
         if let Some(d) = snow.dock() {
             target.push_occluder(d);
         }
@@ -295,12 +310,9 @@ impl Cat {
         }
         let x0 = anchor[0] - REACH;
         let width = 2. * REACH;
-        let tops = if reliable {
-            self.bed.crests(snow, x0, width)
-        } else {
-            [anchor[1] - UNRELIABLE_BURIAL; SNOW_BINS]
-        };
-        target.set_snow(x0, width, tops);
+        if !self.schedule.in_box() {
+            target.set_snow(x0, width, self.bed.crests(snow, x0, width));
+        }
         Some(target)
     }
 }
@@ -360,7 +372,7 @@ mod tests {
                 .cat
                 .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
                 .unwrap();
-            let head = target.parts()[0].center;
+            let [head, ..] = testing::parts(&self.cat, &target);
             self.desk.set_cat(Some(target));
             assert!(self.desk.grab(head, self.cat.elapsed_ms / 1000.));
             (

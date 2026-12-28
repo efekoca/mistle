@@ -54,6 +54,7 @@ impl CatSchedule {
     // Lane occupancy can change even while the active clock is frozen.
     pub(super) fn signals(&mut self, events: &[Event]) {
         let blocked = self.blocked();
+        self.guest = None;
         for &event in events {
             match event {
                 Event::Pause => {
@@ -64,6 +65,7 @@ impl CatSchedule {
                 Event::SnowfallStopped => self.beats.cancel_snow_watch_pending(),
                 Event::HesperStart => {
                     self.visiting = true;
+                    self.greeted = false;
                     self.watch =
                         !matches!(self.state, Sleep | LieDown | Carried | Dangle | SitFront);
                 }
@@ -71,6 +73,10 @@ impl CatSchedule {
                     self.visiting = false;
                     self.watch = false;
                     self.lantern = false;
+                }
+                Event::HesperNear { x, .. } => {
+                    self.guest = Some(x);
+                    self.watch = false;
                 }
                 Event::LanternRaised => self.lantern = self.visiting,
                 Event::PlowPassing(active) => {
@@ -101,9 +107,24 @@ impl CatSchedule {
         let mut near = None;
         let mut plow_near = false;
         let mut refuge = None;
+        let mut burst = None;
         for &event in events {
             match event {
+                Event::Lifted { x, height }
+                    if self.state == Sit
+                        && self.stage == Stage::Hold
+                        && !self.reduced
+                        && !self.passed()
+                        && !self.retreating() =>
+                {
+                    let ahead = (x - self.x) * self.facing.sign();
+                    if (0. ..=self.timing.notice_radius).contains(&ahead) && height > 0. {
+                        self.beats.follow(height / ahead.max(NOSE));
+                    }
+                }
+                Event::Shattered { .. } => burst = Some(event),
                 Event::Pressed => {
+                    self.interrupt_retreat();
                     self.cancel_play();
                     self.beats.stop_snow_watch(self.now, &self.timing);
                     self.beats.stop_seated(self.now, &self.timing);
@@ -117,13 +138,14 @@ impl CatSchedule {
                 Event::Dropped { x } => drop = Some(x),
                 Event::SupportLowered => lowered = true,
                 Event::Petted => pet = true,
+                Event::HesperNear { strokes: true, .. } => (pet, self.greeted) = (true, true),
                 Event::SnowAccumulated => self.snow = true,
                 Event::PlowNear => plow_near = true,
                 Event::Flee(to) => refuge = Some(to),
                 Event::BallNear(b) => near = Some(b),
-                Event::BallContact { id, speed, rear } => {
+                Event::BallContact { id, speed, .. } => {
                     if speed >= self.timing.impact_speed && self.impact != Some(id) {
-                        hit = Some((id, rear));
+                        hit = Some(event);
                     }
                 }
                 Event::BallGone(id) => {
@@ -131,13 +153,7 @@ impl CatSchedule {
                         self.impact = None;
                     }
                     if self.ball.is_some_and(|b| b.id == id) {
-                        match self.state {
-                            Bat | Pounce => {
-                                self.ball = None;
-                                self.caught = false;
-                            }
-                            _ => self.cancel_play(),
-                        }
+                        self.lose_ball();
                     }
                 }
                 Event::Caught(id)
@@ -149,6 +165,9 @@ impl CatSchedule {
                 _ => {}
             }
         }
+        if self.plow {
+            self.hush();
+        }
         if pickup && (GROUNDED.contains(&self.state) || self.catching_fall() || self.fleeing()) {
             self.enter(Carried);
             self.ball = None;
@@ -156,8 +175,19 @@ impl CatSchedule {
         if let Some(x) = drop {
             self.drop_at(x, surface);
         }
+        if self.vault_airborne() {
+            // A hit or a stroke may last only one frame. The plow and Hesper are
+            // checked again on the new ground.
+            self.nap.after_landing = hit
+                .or(self.nap.after_landing)
+                .or(pet.then_some(Event::Petted))
+                .or(burst);
+            return false;
+        }
         let fell = lowered && self.dock && self.fall();
-        if let Some((id, rear)) = hit.filter(|_| GROUNDED.contains(&self.state)) {
+        if let Some(Event::BallContact { id, rear, .. }) =
+            hit.filter(|_| GROUNDED.contains(&self.state))
+        {
             self.impact = Some(id);
             self.enter(Startled);
             (self.struck, self.rear, self.snow) = (true, rear, true);
@@ -181,6 +211,14 @@ impl CatSchedule {
             self.pet();
         } else if let Some(b) = near {
             self.notice(b);
+        } else if let Some(Event::Shattered {
+            x,
+            dock,
+            radius,
+            ago,
+        }) = burst
+        {
+            self.burst(x, dock, radius, ago);
         }
         fell
     }
@@ -188,6 +226,9 @@ impl CatSchedule {
     fn pet(&mut self) {
         if GROUNDED.contains(&self.state) {
             self.mood.pet(self.now);
+        }
+        if self.purr_on() {
+            return;
         }
         if self.state == Petted && self.stage != Stage::Exit {
             self.pet_until = self.now + self.timing.pet_sway;
@@ -220,10 +261,11 @@ impl CatSchedule {
 
     pub(super) fn place(&mut self, x: f64, surface: Surface) {
         let margin = self.timing.edge_margin;
-        self.x = surface.anchor(x, margin);
+        let boxed = self.drop_into_box();
+        self.x = boxed.unwrap_or_else(|| surface.anchor(x, margin));
         (self.span, self.dock) = surface.span(self.x, margin);
         let [a, b] = self.span;
-        if b - a >= 2. * margin {
+        if boxed.is_none() && b - a >= 2. * margin {
             self.x = self.x.clamp(a + margin, b - margin);
         }
         // Where it comes down it meets the plow anew.
@@ -233,6 +275,16 @@ impl CatSchedule {
     /// Fall from the last displayed position, even if the edge disappeared
     /// during the previous landing's descent or recovery.
     pub fn leave_edge(&mut self, x: f64, surface: Surface, distances: [f64; 2]) {
+        if self.nap.inside
+            && self.nap.x.is_some()
+            && !self.over_rim()
+            && matches!(self.state, Alarm | Spin | Dash)
+        {
+            // The destination vanished, but she hasn't left the box yet.
+            self.enter(Startled);
+            self.flinch_in_place = true;
+            return;
+        }
         if self.state == Land {
             self.marker = 0;
         } else {
@@ -241,6 +293,16 @@ impl CatSchedule {
         self.place(x, surface);
         self.fall_ms = CatTiming::fall_ms(distances[self.dock as usize]);
         self.clock.reset(self.land_duration());
+    }
+
+    /// The game is over, but she finishes a swat or a leap that is under way.
+    pub(super) fn lose_ball(&mut self) {
+        if matches!(self.state, Bat | Pounce) {
+            self.ball = None;
+            self.caught = false;
+        } else {
+            self.cancel_play();
+        }
     }
 
     pub(super) fn cancel_play(&mut self) {
@@ -346,15 +408,22 @@ impl CatSchedule {
     }
 
     fn notice(&mut self, b: Ball) {
-        if self.visiting || self.plow || self.struck || (self.working && !b.user_thrown) {
+        if self.nap.inside
+            || self.visiting
+            || self.plow
+            || self.struck
+            || (self.working && !b.user_thrown)
+        {
             return;
         }
         let tracking = self.ball.is_some_and(|ball| ball.id == b.id);
         match self.state {
-            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch => {}
+            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch | Shy => {}
             SitToStand | StandToSit if tracking => {}
             // It gave way.
             Shove if tracking && b.speed > 0. => return self.cancel_play(),
+            // She breaks off a purr for it.
+            Petted if tracking || self.purr.lasts(self.now) => {}
             _ => return,
         }
         if !tracking && b.speed < self.timing.notice_speed {
@@ -363,6 +432,8 @@ impl CatSchedule {
         if b.speed < self.timing.impact_speed
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
+            self.interrupt_retreat();
+            self.hush();
             self.ball = Some(b);
         } else if tracking {
             self.cancel_play();

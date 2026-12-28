@@ -1,7 +1,9 @@
 use super::*;
 use effects_core::DENSITIES;
 use effects_core::cat::Beat;
-use effects_core::visit::{Arrival, Plan};
+use effects_core::objects::Desk;
+use effects_core::visit::{Arrival, CatPlace, Plan};
+use effects_core::{ObjectLayer, Window};
 
 const IDLE: Option<IdleSample> = Some(IdleSample {
     idle_ms: 25_000,
@@ -93,7 +95,7 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let space = cat.space();
     let mut visit = Plan::new(SIZE, None, &[], None, Arrival::Invited)
         .unwrap()
-        .avoid(space, &[], None)
+        .meet(CatPlace { space, seat: None }, &[], None)
         .start();
     let mut blink = 0;
     let mut watching = false;
@@ -101,14 +103,12 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let mut raised = false;
     while visit.running() {
         visit.step(1. / 30., SIZE, None, false);
-        if let Some([a, b]) = visit.greeting_span() {
-            assert!(b <= space.x || a >= space.x + space.width);
-        }
         let f = cat.step(&snow, IDLE, &visit, &plow);
         watching |= f.state == State::SitFront;
         exiting |= f.stage == Stage::Exit;
         if visit.lantern_raised() && !raised {
             assert_eq!(f.beat, Some((Beat::SlowBlink, 0.)));
+            assert!(!visit.bounds().unwrap().intersects(&space));
             raised = true;
         }
         blink += usize::from(f.beat == Some((Beat::SlowBlink, 0.)));
@@ -116,6 +116,75 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     }
     assert!(watching && exiting && raised);
     assert_eq!(blink, 1);
+}
+
+#[test]
+fn hesper_comes_to_the_cat_and_strokes_it_whatever_it_was_doing() {
+    let dock = Some(Rect::new(60., 240., 780., 60.));
+    let plow = Plow::default();
+    let browser = [Window {
+        id: 1,
+        frame: Rect::new(0., 0., 900., 240.),
+        seen: 0.,
+    }];
+    for (dock, windows, idle, seed) in [
+        (None, &[][..], IDLE, 1),
+        (dock, &[], IDLE, 2),
+        (dock, &[], None, 3),
+        // The cat stands in front of it.
+        (dock, &browser, IDLE, 2),
+    ] {
+        let mut snow = Snow::new(900., 300., DENSITIES[0].1, 30.);
+        snow.set_dock(dock);
+        let desk = &mut Desk::new(900., 300., &[]);
+        snow.set_desktop(desk, ObjectLayer::Front);
+        let step = |cat: &mut Cat, visit: &Visit| {
+            let now = cat.elapsed_ms.round() as u64;
+            cat.elapsed_ms += 1000. / 30.;
+            let view = View {
+                windows,
+                dock,
+                fade: None,
+            };
+            let f = cat.step_at(&snow, idle, (visit, &plow), now, &[], view);
+            (f.state, f.x, f.facing)
+        };
+        // The walk is over and the cat back in its seat by the time Hesper is there.
+        let walk = idle.map(|_| State::Walk);
+        let rest = [State::Sit, State::Loaf, State::LieDown, State::Sleep];
+        for before in rest.into_iter().chain(walk) {
+            let mut cat = Cat::new(seed, &snow, CatTiming::default());
+            cat.set_frames(Some(testing::fixture_frames()));
+            while step(&mut cat, &Visit::default()).0 != before {}
+            let place = cat.place();
+            let objects = Some((&*desk, ObjectLayer::Front));
+            let mut visit = Plan::new([900., 300.], dock, windows, objects, Arrival::Invited)
+                .unwrap()
+                .meet(place, windows, dock)
+                .start();
+            let mut states = vec![before];
+            let (mut stroked, mut petted) = (0, 0);
+            while visit.running() {
+                visit.step(1. / 30., [900., 300.], dock, false);
+                let (state, x, facing) = step(&mut cat, &visit);
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                if visit.strokes() {
+                    let at = (x - place.seat.unwrap()).abs();
+                    assert!(at < 0.01 && facing == Facing::Left, "{before:?} {at}");
+                    stroked += 1;
+                    petted += usize::from(state == State::Petted);
+                }
+                assert!(cat.visible().is_some());
+            }
+            assert!((78..=82).contains(&stroked), "{before:?} {stroked}");
+            assert_eq!(petted, stroked);
+            // It looks after Hesper.
+            let after = [State::Petted, State::Sit, State::Turn, State::Sit];
+            assert!(states.ends_with(&after), "{states:?}");
+        }
+    }
 }
 
 #[test]
@@ -389,7 +458,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     let clear = cat
         .hit_target(&snow, &[], &visit, &plow, None)
         .expect("visible cat has target");
-    let head = clear.parts()[0].center;
+    let [head, ..] = testing::parts(&cat, &clear);
     assert!(clear.hit_rect(head).is_some());
 
     // Window covering the cat blocks clicks.
@@ -427,19 +496,14 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     );
     cat.set_bed(&rows(12), (&snow).into());
     let lifted = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-    assert!(lifted.parts()[0].center[1] < clear.parts()[0].center[1] - 5.0);
+    assert!(lifted.anchor[1] < clear.anchor[1] - 5.0);
 
-    // Unreliable snow sample shrinks hit parts and trims the bottom 6 pt.
-    for _ in 0..3 {
+    // A copy of the snow that comes late changes nothing under the pointer.
+    for _ in 0..30 {
         snow.step(&[], &[]);
+        let late = cat.hit_target(&snow, &[], &visit, &plow, None);
+        assert_eq!(late, Some(lifted));
     }
-    let cautious = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-    assert!(cautious.parts()[0].axes[0] < clear.parts()[0].axes[0]);
-    assert!(
-        cautious
-            .hit_rect([clear.anchor[0], clear.anchor[1] - 2.0])
-            .is_none()
-    );
 
     // Window-drag fade >= 1.0 over the cat blocks clicks.
     cat.set_bed(&rows(0), (&snow).into());
@@ -514,6 +578,8 @@ fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery()
     cat.step(&snow, working, &visit, &plow);
     assert!(cat.drawing.preview_frame().is_some());
     plow.start(SIZE, snow.dock());
+    // It is too close already to run from.
+    plow.step(0.5, SIZE, snow.dock(), false, false);
 
     let mut saw_startled = false;
     let mut saw_watch_clip = false;
@@ -730,7 +796,7 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     let target = cat_air
         .hit_target(&snow_air, &[], &visit, &plow, None)
         .unwrap();
-    let head = target.parts()[0].center;
+    let [head, ..] = testing::parts(&cat_air, &target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.0));
     desk.drag([head[0] + 40., head[1] - 60.], 0.1);
@@ -847,18 +913,27 @@ fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_coo
         assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
     }
 
-    // Transitioning from no snowfall (count == 0) to falling snow triggers Watch after 0.6-1.5 s.
+    // Snow can start again before the old flakes finish draining.
+    let mut sky = effects_core::weather::Chosen::DEFAULT;
     let mut snow = Snow::new(320., 180., DENSITIES[0].1, 30.);
-    snow.set_power_scale(0.0);
+    sky.snowfall = false;
+    snow.follow(&sky.at(0., 1.));
+    for _ in 0..300 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
     cat.set_frames(Some(testing::fixture_frames()));
     for _ in 0..10 {
         assert_eq!(cat.step(&snow, working, &visit, &plow).beat, None);
     }
-    snow.set_power_scale(1.0);
+    sky.snowfall = true;
+    snow.follow(&sky.at(10., 1.));
     let mut saw_watch_at = None;
     let mut watch_frames = 0usize;
     for i in 0..240 {
+        snow.step(&[], &[]);
         let f = cat.step(&snow, working, &visit, &plow);
         if let Some((Beat::Watch, _)) = f.beat {
             saw_watch_at.get_or_insert(i);

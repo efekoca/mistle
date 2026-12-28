@@ -29,12 +29,14 @@ impl Scene {
     }
 
     pub(super) fn prepare_snowman_atlas(&self, commands: &Commands) -> Option<&Resources> {
-        let gpu = self.snowman_gpu.get_or_init(|| Resources {
-            pipeline: render_pipeline(&self.library, "snowman_vs", "snowman_fs"),
-            // Down to 1/16 size for a starter snowball on a 1x screen.
-            atlas: atlas_levels(&self.library, WIDTH, HEIGHT, ATLAS, 5),
-            ready: Cell::new(false),
-        });
+        let gpu = self.snowman_gpu.get_or(|| {
+            Some(Resources {
+                pipeline: render_pipeline(&self.library, "snowman_vs", "snowman_fs")?,
+                // Down to 1/16 size for a starter snowball on a 1x screen.
+                atlas: atlas_levels(&self.library, WIDTH, HEIGHT, ATLAS, 5)?,
+                ready: Cell::new(false),
+            })
+        })?;
         // A paused frame may never commit. Retry until the first draw is submitted.
         if !gpu.ready.get() {
             let blit = commands.blitCommandEncoder()?;

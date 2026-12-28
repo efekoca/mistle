@@ -56,8 +56,8 @@ impl Cat {
         }
         let flakes = snow.falling();
         if flakes == 0
+            || self.schedule.in_box()
             || d.amount == d.full
-            || self.hidden
             || self.stage != Stage::Hold
             || !matches!(
                 self.state,
@@ -79,7 +79,7 @@ impl Cat {
 }
 
 impl Drawing {
-    fn sheltered(&self, view: View<'_>, bed: &Bed, snow: &Snow) -> bool {
+    pub(super) fn sheltered(&self, view: View<'_>, bed: &Bed, snow: &Snow) -> bool {
         if self.count() == 0 {
             return true;
         }
@@ -109,6 +109,7 @@ fn shed_ms(state: State) -> Option<u64> {
         State::Start | State::Walk | State::Stop => Some(SHED_MS),
         State::Hug => Some(HUG_SHED_MS),
         State::Spin | State::Dash | State::Leap | State::Climb | State::Alight => Some(RUN_SHED_MS),
+        State::Hop | State::HopOut | State::Vault => Some(RUN_SHED_MS),
         _ => None,
     }
 }
@@ -185,7 +186,7 @@ fn front(amount: f32) -> f32 {
 impl Cat {
     pub(crate) fn coat(&self) -> (f32, [f32; 2]) {
         let d = &self.drawing;
-        let amount = if self.hidden || d.count() < 2 {
+        let amount = if d.count() < 2 {
             0.
         } else {
             d.uniforms.dusting * d.release.remaining
@@ -202,8 +203,7 @@ impl Cat {
         let (after, anchor) = self.coat();
         let dt = f64::from(snow.params.dt);
         let d = &self.drawing;
-        if !self.hidden
-            && dt > 0.
+        if dt > 0.
             && after < before
             && let Some((_, pixels)) = d.preview_frame()
         {

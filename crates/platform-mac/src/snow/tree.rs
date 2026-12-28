@@ -1,8 +1,11 @@
-//! One back-to-front batch in the desktop pass. Only a visible tree needs the atlas.
+//! Desktop sprite batches. The tree and Cozy Box load their own atlases on first draw.
 
 use super::*;
 use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
-use effects_render::{atlas::gift_sprite_spec, lights};
+use effects_render::{
+    atlas::{TreeSprite as Sprite, gift_sprite_spec},
+    lights,
+};
 
 #[cfg(test)]
 mod tests;
@@ -35,20 +38,18 @@ pub(super) struct Resources {
     cache: RefCell<Cache>,
 }
 
+#[derive(Default)]
 struct Cache {
-    atlas: Texture,
+    atlas: Lazy<Texture>,
     batch: Option<Batch>,
 }
 
 impl Resources {
-    fn new(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Self {
-        Self {
-            pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            cache: RefCell::new(Cache {
-                atlas: tree_texture(library, gifts),
-                batch: None,
-            }),
-        }
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        Some(Self {
+            pipeline: render_pipeline(library, "tree_vs", "tree_fs")?,
+            cache: RefCell::default(),
+        })
     }
 }
 
@@ -56,9 +57,9 @@ fn separate_boxes(gifts: TreeGifts) -> bool {
     gifts.enabled && !gifts.is_empty() && gifts != TreeGifts::default()
 }
 
-fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Texture {
+fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Option<Texture> {
     use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture};
-    let texture = atlas_texture(library, WIDTH, HEIGHT, ATLAS);
+    let texture = atlas_texture(library, WIDTH, HEIGHT, ATLAS)?;
     if separate_boxes(gifts) {
         // Reuse the original strip, keeping the atlas dimensions and filtering identical.
         // Skip the two transparent points above and below the boxes.
@@ -85,7 +86,7 @@ fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> T
             );
         }
     }
-    texture
+    Some(texture)
 }
 
 #[derive(Clone, Copy)]
@@ -113,15 +114,21 @@ const BULBS: usize = lights::BULBS.len();
 // Base, gifts, wire, star, the bulbs with their light and an ornament/foreground branch pair per
 // slot.
 const CAPACITY: usize = 3 + MAX_GIFTS + 2 * BULBS + 2 * SLOTS.len();
-// Mirrors TreeSprite in tree.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Sprite {
-    origin: [f32; 2],
-    size: [f32; 2],
-    tile: [f32; 2],
-    glow: f32,
-    scale: f32,
+
+pub(super) struct BoxResources {
+    pipeline: Render,
+    atlas: Texture,
+}
+
+impl BoxResources {
+    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Option<Self> {
+        let [w, h] = atlas::COZY_BOX_SIZE;
+        let data = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
+        Some(Self {
+            pipeline: render_pipeline(library, "tree_vs", "cozy_box_fs")?,
+            atlas: atlas_texture(library, w, h, data)?,
+        })
+    }
 }
 
 impl Layout {
@@ -200,7 +207,7 @@ impl Scene {
             cache.batch = None;
             // A previous frame can still be sampling the old texture.
             if separate_boxes(old) != separate_boxes(gifts) {
-                cache.atlas = tree_texture(&self.library, gifts);
+                cache.atlas = Lazy::default();
             }
         }
     }
@@ -228,37 +235,78 @@ impl Scene {
     }
 
     pub(super) fn draw_tree(&self, enc: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
-        let Some(frame) = self.tree.get() else {
-            return;
-        };
-        let gpu = self
-            .tree_gpu
-            .get_or_init(|| Resources::new(&self.library, self.tree_gifts.get()));
+        if let Some(frame) = self.tree.get()
+            && self.draw_tree_frame(enc, frame).is_none()
+        {
+            self.miss(|unseen| unseen.tree = true);
+        }
+    }
+
+    fn draw_tree_frame(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        frame: Frame,
+    ) -> Option<()> {
+        let gpu = self.tree_gpu.get_or(|| Resources::new(&self.library))?;
+        let gifts = self.tree_gifts.get();
         let mut cache = gpu.cache.borrow_mut();
         let Cache { atlas, batch } = &mut *cache;
+        let atlas = atlas.get_or(|| tree_texture(&self.library, gifts))?;
         let batch = match batch {
             Some(batch) if batch.layout == frame.layout => batch,
-            slot => slot.insert(frame.layout.build(self.tree_gifts.get())),
+            slot => slot.insert(frame.layout.build(gifts)),
         };
         let Layout { tree, reduced, .. } = batch.layout;
         let sprites = &mut batch.sprites[batch.lights.clone()];
         for i in 0..sprites.len() / 2 {
             [sprites[i].glow, sprites[i + BULBS].glow] = lights::glow(&tree, reduced, i, frame.now);
         }
-        enc.setRenderPipelineState(&gpu.pipeline);
-        unsafe {
-            enc.setVertexBytes_length_atIndex(
-                NonNull::from(&batch.sprites).cast(),
-                size_of_val(&batch.sprites),
-                8,
-            );
-            enc.setFragmentTexture_atIndex(Some(atlas), 0);
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                batch.count,
-            );
+        draw_sprites(enc, &gpu.pipeline, atlas, &batch.sprites, batch.count);
+        Some(())
+    }
+
+    pub fn set_cozy_box(&self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+        if base.is_none() && self.cozy_box.get().is_some() {
+            self.cozy_box_gpu.take();
         }
+        self.cozy_box
+            .set(base.map(|at| atlas::CozyBox::new(at, inside, foreground)));
+    }
+
+    pub(super) fn draw_box(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        frame: atlas::CozyBox,
+        after_cat: bool,
+    ) {
+        let slot = self.cozy_box_gpu.borrow();
+        let Some(gpu) = slot.get_or(|| BoxResources::new(&self.library)) else {
+            self.miss(|unseen| unseen.cozy_box = true);
+            return;
+        };
+        let layers = frame.layers(after_cat);
+        let mut sprites = [Sprite::default(); CAPACITY];
+        sprites[..layers.len()].copy_from_slice(layers);
+        draw_sprites(enc, &gpu.pipeline, &gpu.atlas, &sprites, layers.len());
+    }
+}
+
+fn draw_sprites(
+    enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    pipeline: &Render,
+    atlas: &Texture,
+    sprites: &[Sprite; CAPACITY],
+    count: usize,
+) {
+    enc.setRenderPipelineState(pipeline);
+    unsafe {
+        enc.setVertexBytes_length_atIndex(NonNull::from(sprites).cast(), size_of_val(sprites), 8);
+        enc.setFragmentTexture_atIndex(Some(atlas), 0);
+        enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
+            MTLPrimitiveType::TriangleStrip,
+            0,
+            4,
+            count,
+        );
     }
 }

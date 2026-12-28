@@ -475,10 +475,12 @@ export function computeCatControls(state) {
   return {
     enabled,
     coat: state.cat_coat,
+    cozyBox: state.cozy_box,
+    purr: state.cat_purr,
     name: state.cat_name,
     placeholder: state.cat_default_name,
     limit: state.cat_name_limit,
-    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window.`,
+    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.`,
   };
 }
 

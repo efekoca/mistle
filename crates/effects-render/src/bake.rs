@@ -10,7 +10,7 @@ use std::path::Path;
 
 use png::{BitDepth, ColorType, Info, Transformations};
 
-use crate::atlas::{GIFTS_SIZE, PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
+use crate::atlas::{COZY_BOX_SIZE, GIFTS_SIZE, PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -388,6 +388,27 @@ pub fn tree_over_gifts(tree_png: &Path, gifts_png: &Path) -> Result<Vec<u8>> {
 pub fn tree_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
     let pixels = decode_bgra(path, TREE_SIZE, target, "tree")?;
     validate_tree(&pixels)?;
+    Ok(pixels)
+}
+
+pub fn cozy_box_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
+    let pixels = decode_bgra(path, COZY_BOX_SIZE, target, "cozy box")?;
+    let [w, h] = COZY_BOX_SIZE;
+    for layer in pixels.chunks_exact(w * h * 2) {
+        let mut visible = false;
+        for (i, pixel) in layer.chunks_exact(4).enumerate() {
+            if pixel[3] != 0 {
+                let (x, y) = (i % w, i / w);
+                if x < 3 || x >= w - 3 || y < 3 || y >= h / 2 - 3 {
+                    return Err(Error::msg("Missing cozy box gutter"));
+                }
+                visible |= pixel[3] == 255;
+            }
+        }
+        if !visible {
+            return Err(Error::msg("Missing cozy box layer"));
+        }
+    }
     Ok(pixels)
 }
 
@@ -912,7 +933,8 @@ mod tests {
         };
 
         type SheetBaker = fn(&Path, TargetColorSpace) -> Result<Vec<u8>>;
-        let sheets: [(&str, &str, SheetBaker); 4] = [
+        let sheets: [(&str, &str, SheetBaker); 5] = [
+            ("cozy-box", "CozyBox.png", cozy_box_in),
             ("tree", "Tree.png", tree_in),
             ("plow", "Plow.png", plow_in),
             ("visitor", "Visitor.png", visitor_in),
@@ -1005,7 +1027,10 @@ mod tests {
 
         // sRGB / untagged sources: compare against CoreGraphics P3 conversion, max diff <= 1.
         type Baker = fn(&Path) -> Result<Vec<u8>>;
-        let srgb_cases: [(&str, &str, &str, Baker); 3] = [
+        let srgb_cases: [(&str, &str, &str, Baker); 4] = [
+            ("cozy-box", "tree-pixels.swift", "CozyBox.png", |p| {
+                cozy_box_in(p, TargetColorSpace::DisplayP3)
+            }),
             ("tree", "tree-pixels.swift", "Tree.png", tree),
             ("plow", "plow-pixels.swift", "Plow.png", plow),
             ("snowman", "snowman-pixels.swift", "Snowman.png", snowman),

@@ -19,7 +19,13 @@ import { desktopWall, wallTracks } from './desktop-wall.js';
 import { brace, openInAir } from './desktop-landing.js';
 import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
+import { boxTracks, desktopBox } from './desktop-box.js';
+import { desktopRouse, rouseTracks } from './desktop-rouse.js';
+import { burstTracks, desktopBurst } from './desktop-burst.js';
 import { desktopShove, shoveTracks } from './desktop-shove.js';
+import { desktopRub, rubTracks } from './desktop-rub.js';
+import { desktopPurr, purrTracks } from './desktop-purr.js';
+import { desktopShy, shyTracks } from './desktop-shy.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
 import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
@@ -44,7 +50,14 @@ export const tracks = {
   ...fleeTracks,
   ...wallTracks,
   ...shoveTracks,
+  ...shyTracks,
+  ...boxTracks,
+  ...rouseTracks,
+  ...burstTracks,
+  ...rubTracks,
+  ...purrTracks,
 };
+export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...boxTracks, ...burstTracks };
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
 
@@ -101,13 +114,15 @@ export function captureStage(stage) {
     jaw();
     const f = {
       loaf: 110 * u, curl: 110 + (asleepAt - 110) * u,
-      sleep: asleepAt, dream: asleepAt, wake: wakeAt + (curlFrames - wakeAt) * u,
+      sleep: asleepAt, dream: asleepAt, purrAsleep: asleepAt, wake: wakeAt + (curlFrames - wakeAt) * u,
     }[id];
     if (f !== undefined) {
       // A seamless 192-frame breath. A twitch is a separate scheduled beat.
       const restTime = id === 'sleep' ? 192 * (1 + u) : id === 'wake' ? 90 * curve(0.76, 0, u) : 0;
       const dreamTime = id === 'dream' ? 386 + 36 * u : undefined;
-      curlPose(cat, f, { nesting: true, restTime, dreamTime });
+      if (id === 'purrAsleep') desktopPurr(cat, id, u);
+      // In a fall the lying coat opens with the legs.
+      else curlPose(cat, f, { nesting: curve(0.6, 0, entry?.t ?? 0), restTime, dreamTime });
       // The original curl tucks the root a little closer to the hips.
       // Ease it out of the shared seated pose at both ends of the take.
       const seated = 1 - curve(0, 27, f) * curve(curlFrames, 810, f);
@@ -158,10 +173,19 @@ export function captureStage(stage) {
           breatheSeated(cat, u);
           break;
         case 'shove': case 'shoveNear': desktopShove(cat, id, u); break;
+        case 'rub': desktopRub(cat, u); break;
+        case 'purr': desktopPurr(cat, id, u); break;
+        case 'shy': desktopShy(cat, u); flight = {}; break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:
           if (Object.hasOwn(fleeTracks, id)) flight = desktopFlee(cat, id, u);
           else if (Object.hasOwn(wallTracks, id)) flight = desktopWall(cat, id, u);
+          else if (Object.hasOwn(boxTracks, id)) flight = desktopBox(cat, id, u);
+          else if (id === 'burst') flight = desktopBurst(cat, u);
+          else if (Object.hasOwn(rouseTracks, id)) {
+            flight = desktopRouse(cat, id, u);
+            contact(flight.fold);
+          }
           if (flight) break;
           if (!Object.hasOwn(playTracks, id)) throw Error('Unknown capture ' + id);
           play = desktopPlay(cat, id, u);
@@ -177,7 +201,7 @@ export function captureStage(stage) {
     let lightSide = flight?.lightSide ?? (Object.hasOwn(turnTracks, id) ? curve(1, 0.42, u) : 1);
     if (entry) {
       clearLife(cat);
-      contact();
+      contact(f === undefined ? undefined : 0);
       const eased = openInAir(cat, entry.t);
       az += (-63 - az) * eased;
       lightSide += (1 - lightSide) * eased;

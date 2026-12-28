@@ -864,13 +864,22 @@ impl App {
             Command::SeparateSnowman { screen } => {
                 self.grant(screen.as_deref(), |_| Wish::Separate)
             }
-            Command::RemoveSnowballs { all: true, screen } => match screen {
+            Command::RemoveSnowballs {
+                all: true,
+                screen,
+                confirmed,
+            } => match screen {
                 Some(_) => Err("Choose one display or all displays.".into()),
-                None => self.desktop.remove_snowballs(SnowballScope::All),
+                None => (self.desktop).remove_snowballs(SnowballScope::All, confirmed),
             },
-            Command::RemoveSnowballs { all: false, screen } => self
-                .target(screen.as_deref())
-                .and_then(|(key, _)| self.desktop.remove_snowballs(SnowballScope::Screen(&key))),
+            Command::RemoveSnowballs {
+                all: false,
+                screen,
+                confirmed,
+            } => self.target(screen.as_deref()).and_then(|(key, _)| {
+                let here = SnowballScope::Screen(&key);
+                self.desktop.remove_snowballs(here, confirmed)
+            }),
             Command::UndoRemoveSnowballs => {
                 let off = &self.control.settings().screens_off;
                 let on: Vec<_> = self
@@ -948,7 +957,7 @@ impl App {
             });
             let resident = self.resident.as_ref().filter(|r| r.output == *id);
             let plan = plan.map(|plan| match resident {
-                Some(resident) => plan.avoid(resident.cat.space(), windows, dock),
+                Some(resident) => plan.meet(resident.cat.place(), windows, dock),
                 None => plan,
             });
             let better = |plan: &Plan| {
@@ -1452,7 +1461,7 @@ impl App {
                 visit.watch([x - frame.x, y - frame.y]);
             }
             let back = visit.covered() && idle.is_some_and(returned);
-            let blocked = visit.guarded() && !Visit::clear_path(room.size, panel, &local.windows);
+            let blocked = visit.guarded() && !visit.clear_path(room.size, panel, &local.windows);
             if back || blocked {
                 visit.end();
             }
@@ -1519,8 +1528,7 @@ impl App {
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
         let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
-            let params = snow.params();
-            let hover = |at| params.desktop_hover(desk, at, &local.windows, panel, layer);
+            let hover = |at| snow.desktop_hover(desk, at, &local.windows, panel, layer);
             let mut areas = desktop::grips(desk, grip.as_ref(), layer);
             areas.extend(pointer.and_then(hover).map(|area| area.rect));
             areas

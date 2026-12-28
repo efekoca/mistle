@@ -100,6 +100,7 @@ impl Cat {
         if let Some(edge) = &mut self.perch {
             edge.reproject = true;
         } else if previous_width != width {
+            self.nest = None;
             self.schedule.resize_floor(previous_width, width);
             self.dock_y = None;
         }

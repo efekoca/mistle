@@ -149,7 +149,7 @@ extension PictureTests {
             XCTAssertNotEqual(start, try pixels(renderer.frame(at: 1 / 30)))
             XCTAssertNotEqual(start, try pixels(renderer.frame(at: 179 / 30)))
             let url = try still("picture_\(aspect)")
-            let png = try await PostcardExport(scene: scene, aspect: aspect).picture(to: url)
+            let png = try await PostcardExport(scene: scene, aspect: aspect).picture(to: PostcardDestination(chosen: url))
             XCTAssertEqual(png, try Data(contentsOf: url))
             let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
             let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -285,7 +285,7 @@ extension PictureTests {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mov")
             defer { try? FileManager.default.removeItem(at: file) }
             if aspect == .portrait { try Data("previous movie".utf8).write(to: file) }
-            try await PostcardExport(scene: scene, aspect: aspect).clip(to: file)
+            try await PostcardExport(scene: scene, aspect: aspect).clip(to: PostcardDestination(chosen: file))
             let asset = AVURLAsset(url: file)
             let duration = try await asset.load(.duration)
             XCTAssertEqual(duration.seconds, 6)
@@ -321,7 +321,8 @@ extension PictureTests {
         let original = Data("previous movie".utf8)
         try original.write(to: file)
         let task = Task {
-            try await PostcardExport(scene: scene, aspect: .landscape).clip(to: file) { fraction in
+            let target = PostcardDestination(chosen: file)
+            try await PostcardExport(scene: scene, aspect: .landscape).clip(to: target) { fraction in
                 if fraction > 0 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
@@ -330,6 +331,62 @@ extension PictureTests {
             XCTFail("Cancelled encode succeeded")
         } catch is CancellationError {}
         XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testPostcardClipReplacesOnlyTheFileThePanelAskedAbout() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (clip, url) = (folder.appendingPathComponent("clip.mov"), folder.appendingPathComponent("Winter.mov"))
+        func write(_ text: String, to file: URL) throws { try Data(text.utf8).write(to: file) }
+        func saved() throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
+        func refuses(_ target: PostcardDestination) throws {
+            try write("clip", to: clip)
+            XCTAssertThrowsError(try target.receive(clip)) {
+                XCTAssertEqual($0.localizedDescription, PostcardError.nameTaken.localizedDescription)
+            }
+        }
+
+        let free = PostcardDestination(chosen: url)
+        try write("arrived meanwhile", to: url)
+        try refuses(free)
+        XCTAssertEqual(try saved(), "arrived meanwhile")
+
+        var confirmed = PostcardDestination(chosen: url)
+        try write("another one, longer than the first", to: url)
+        try refuses(confirmed)
+        XCTAssertEqual(try saved(), "another one, longer than the first")
+
+        confirmed = PostcardDestination(chosen: url)
+        try confirmed.receive(clip)
+        XCTAssertEqual(try saved(), "clip")
+
+        confirmed = PostcardDestination(chosen: url)
+        try FileManager.default.removeItem(at: url)
+        try write("clip", to: clip)
+        try confirmed.receive(clip)
+        XCTAssertEqual(try saved(), "clip")
+    }
+
+    func testPostcardPictureKeepsAFileThatCameWhileItWasDrawn() async throws {
+        let scene = try await loadCard(postcardState)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let job = PostcardJob()
+        job.start(scene, to: PostcardDestination(chosen: url))
+        try Data("another picture".utf8).write(to: url)
+        while job.progress != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(job.message, PostcardError.nameTaken.localizedDescription)
+        XCTAssertEqual(try Data(contentsOf: url), Data("another picture".utf8))
+
+        // Home waits for it before it quits, but not for ever.
+        job.start(scene, to: PostcardDestination(chosen: url))
+        await job.waitForEnd(atMost: .zero)
+        XCTAssertNotNil(job.task)
+        await job.waitForEnd()
+        XCTAssertNil(job.task)
+        XCTAssertNil(job.message)
+        XCTAssertNotNil(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
     }
 
     func testPostcardSection() async throws {

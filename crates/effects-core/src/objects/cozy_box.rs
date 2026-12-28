@@ -1,0 +1,271 @@
+use super::placement::{Motion, free_x, saved_positions};
+use super::{BTreeMap, Desk, Desks, Hold, Window, shelf};
+use crate::{
+    ObjectLayer, Rect,
+    cat::{REACH, box_room},
+};
+
+const HALF: f64 = 46.0;
+const HEIGHT: f64 = 35.5;
+/// How far from its middle the cat leaps in from on the left and lands again on the right.
+pub(crate) const LEAP: [f64; 2] = [112., 98.];
+/// With room to stop and turn there as well.
+const ROOM: [f64; 2] = [LEAP[0] + REACH + 18., LEAP[1] + REACH];
+
+#[derive(Default)]
+pub(super) struct Placement {
+    enabled: bool,
+    initial_x: Option<f64>,
+    pub(super) saved_x: Option<f64>,
+    target: Option<[f64; 2]>,
+    motion: Motion,
+}
+
+pub(super) struct Drag {
+    offset: [f64; 2],
+    at: [f64; 2],
+    moved: bool,
+}
+
+pub(super) fn saved_x<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, f64>, D::Error> {
+    saved_positions(deserializer, HALF)
+}
+
+impl Desks {
+    /// Cancel a box gesture even on a display whose rendering is paused.
+    pub fn hide_cozy_box(&mut self) -> bool {
+        let mut held = false;
+        for (_, desk) in &mut self.desks {
+            held |= desk.dragging_cozy_box();
+            desk.set_cozy_box(false);
+        }
+        held
+    }
+}
+
+impl Desk {
+    pub fn set_cozy_box(&mut self, enabled: bool) {
+        if self.cozy_box.enabled == enabled {
+            return;
+        }
+        self.cozy_box.enabled = enabled;
+        if !enabled {
+            if self.dragging_cozy_box() {
+                self.hold = None;
+            }
+            self.cozy_box.target = None;
+            self.cozy_box.motion = Motion::default();
+        }
+    }
+
+    /// Whether it is before the windows. In the hand it stays behind them if the cat is `inside`.
+    pub fn cozy_box_front(&self, layer: ObjectLayer, inside: bool) -> bool {
+        match layer {
+            ObjectLayer::Front => true,
+            ObjectLayer::Moving => self.dragging_cozy_box() && !inside,
+            ObjectLayer::Behind => false,
+        }
+    }
+
+    pub fn dragging_cozy_box(&self) -> bool {
+        matches!(self.hold, Some(Hold::CozyBox(_)))
+    }
+
+    /// Bottom centre of cozy-box.svg in screen points.
+    pub fn cozy_box_base(&self) -> Option<[f64; 2]> {
+        Some(self.cozy_box.motion.shown(self.cozy_box.target?))
+    }
+
+    /// The same while it is neither held nor on its way.
+    pub fn resting_cozy_box(&self) -> Option<[f64; 2]> {
+        let rests = !self.dragging_cozy_box() && self.cozy_box.motion.is_over();
+        self.cozy_box_base().filter(|_| rests)
+    }
+
+    /// Whether the front of the box hides a cat in it at `at`.
+    pub(super) fn behind_box(&self, at: [f64; 2]) -> bool {
+        self.cozy_box_base().is_some_and(|[x, y]| {
+            let (across, up) = (at[0] - x, y - at[1]);
+            // Its foot rises from the corner in front to both sides.
+            let foot = if across < 14.5 {
+                (14.5 - across) * 8.5 / 60.5
+            } else {
+                (across - 14.5) * 8.5 / 31.5
+            };
+            across.abs() <= HALF && (foot..foot + 19.).contains(&up)
+        })
+    }
+
+    /// Its left and right end if it stands at height `y`.
+    pub(super) fn box_span(&self, y: f64) -> Option<(f64, f64)> {
+        self.cozy_box
+            .target
+            .filter(|at| at[1] == y)
+            .map(|[x, _]| (x - HALF, x + HALF))
+    }
+
+    /// Unbroken stretches of ground, excluding the rounded ends of the Dock.
+    fn box_surfaces(&self) -> impl Iterator<Item = ([f64; 2], f64)> {
+        let mut spans = [([0., self.width], self.floor), ([0.; 2], 0.), ([0.; 2], 0.)];
+        if let Some(d) = self
+            .last_dock
+            .filter(|d| d.y + d.height > self.floor - HEIGHT && d.y < self.floor)
+        {
+            let end = d.x + d.width;
+            spans[0] = ([0., d.x.min(self.width)], self.floor);
+            spans[1] = ([end.max(0.), self.width], self.floor);
+            if shelf(Some(d), self.floor).is_some() {
+                let round = 0.25 * d.height;
+                let left = if d.x > 0. { d.x + round } else { 0. };
+                let right = if end < self.width {
+                    end - round
+                } else {
+                    self.width
+                };
+                spans[2] = ([left, right], d.y);
+            }
+        }
+        spans
+            .into_iter()
+            .filter(|([l, r], y)| r - l >= 2. * HALF && *y >= HEIGHT)
+    }
+
+    fn box_support(&self, x: f64) -> Option<[f64; 2]> {
+        self.box_surfaces()
+            .map(|([l, r], y)| [x.clamp(l + HALF, r - HALF), y])
+            .min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()))
+    }
+
+    fn first_box_x(&self, windows: &[Window]) -> Option<f64> {
+        let preferred = self.width * 0.75;
+        // `room` to whatever stands or floats there. Her leaps only need the ground.
+        let find = |room: [f64; 2], leaps: bool, windows: &[Window]| {
+            self.box_surfaces()
+                .filter_map(|(ground, y)| {
+                    let least = box_room(ground, self.last_dock, self.floor);
+                    let more = [0, 1].map(|i| (least[i] - room[i]).max(0.) * f64::from(leaps));
+                    let span = [ground[0] + more[0], ground[1] - more[1]];
+                    let blocked = self.blocked(y, HEIGHT, None, self.tree_bounds(), windows);
+                    free_x(preferred, span, room, blocked)
+                })
+                .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
+        };
+        let clear = |windows: &[Window]| {
+            let rooms = [ROOM, LEAP, [HALF; 2]].into_iter();
+            let mut spots = rooms
+                .filter_map(|room| find(room, true, windows))
+                .peekable();
+            let first = spots.peek().copied();
+            let spot = spots.find(|&x| x >= self.width * 0.5).or(first);
+            spot.or_else(|| find([HALF; 2], false, windows))
+        };
+        clear(windows)
+            .or_else(|| clear(&[]))
+            .or_else(|| self.box_support(preferred).map(|p| p[0]))
+    }
+
+    fn box_target(&self) -> Option<[f64; 2]> {
+        if let Some(Hold::CozyBox(drag)) = &self.hold {
+            let [x, y] = drag.at;
+            let [supported, bottom] = self.box_support(x)?;
+            // The hand can cross a Dock end freely above its top.
+            if self.last_dock.is_some_and(|dock| y <= dock.y) {
+                return Some([x.clamp(HALF, self.width - HALF), y.max(HEIGHT)]);
+            }
+            return Some([supported, y.clamp(HEIGHT, bottom)]);
+        }
+        self.box_support(self.cozy_box.saved_x.or(self.cozy_box.initial_x)?)
+    }
+
+    pub(super) fn box_after_dock(&mut self, from: Option<[f64; 2]>) {
+        if !self.cozy_box.enabled {
+            return;
+        }
+        let target = self.box_target();
+        if target.is_none() && self.dragging_cozy_box() {
+            self.hold = None;
+        }
+        self.cozy_box.target = target;
+        self.cozy_box.motion.moved(from, target, [0.; 2]);
+    }
+
+    pub(super) fn step_box(&mut self, dt: f64, windows: &[Window]) {
+        if !self.cozy_box.enabled {
+            return;
+        }
+        if self.cozy_box.target.is_none() {
+            if self.cozy_box.saved_x.is_none() && self.cozy_box.initial_x.is_none() {
+                self.cozy_box.initial_x = self.first_box_x(windows);
+            }
+            self.cozy_box.target = self.box_target();
+        }
+        self.cozy_box.motion.step(dt);
+    }
+
+    pub fn cozy_box_hit(&self, at: [f64; 2]) -> Option<Rect> {
+        let [x, y] = self.cozy_box_base().filter(|_| !self.unseen.cozy_box)?;
+        // Inset the sloped rim and base. Leave the contact shadow click-through.
+        for (top, bottom, left, right) in [
+            (35., 32., -16., -11.),
+            (32., 29., -26., 8.),
+            (29., 26., -36., 28.),
+            (26., 8.5, -46., 46.),
+            (8.5, 6., -28., 36.),
+            (6., 3., -6., 25.),
+            (3., 1., 8., 18.),
+        ] {
+            let band = Rect::new(x + left, y - top, right - left, top - bottom);
+            if band.contains(at) {
+                return Some(band);
+            }
+        }
+        None
+    }
+
+    pub(super) fn grab_box(&mut self, at: [f64; 2]) -> bool {
+        if self.cozy_box_hit(at).is_none() {
+            return false;
+        }
+        let base = self.cozy_box_base().unwrap();
+        self.hold = Some(Hold::CozyBox(Drag {
+            offset: [base[0] - at[0], base[1] - at[1]],
+            at: base,
+            moved: false,
+        }));
+        self.cozy_box.target = Some(base);
+        self.cozy_box.motion = Motion::at_rest();
+        true
+    }
+
+    pub(super) fn drag_box(&mut self, at: [f64; 2]) {
+        let shown = self.cozy_box_base();
+        let Some(Hold::CozyBox(drag)) = &mut self.hold else {
+            return;
+        };
+        if at.iter().all(|v| v.is_finite()) {
+            let was = drag.at;
+            drag.at = [at[0] + drag.offset[0], at[1] + drag.offset[1]];
+            let push = std::array::from_fn(|i| (drag.at[i] - was[i]).abs() + 1.);
+            drag.moved = true;
+            let target = self.box_target();
+            self.cozy_box.target = target;
+            self.cozy_box.motion.moved(shown, target, push);
+        }
+    }
+
+    pub(super) fn release_box(&mut self, drag: Drag) {
+        let shown = self.cozy_box_base();
+        if drag.moved
+            && let Some([x, _]) = self.box_support(drag.at[0])
+        {
+            self.cozy_box.saved_x = Some(x);
+            self.unsaved = true;
+        }
+        self.box_after_dock(shown);
+    }
+}
+
+#[cfg(test)]
+mod tests;

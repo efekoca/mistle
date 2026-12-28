@@ -49,17 +49,27 @@ impl Login {
 struct Known {
     login: Option<Login>,
     changes: u32,
+    pending: bool,
 }
 
 impl Known {
-    /// Ignores an answer to a question asked before the last change. True if it says something new.
-    fn answer(&mut self, changes: u32, login: Login) -> bool {
-        changes == self.changes && self.login.replace(login) != Some(login)
+    fn question(&mut self) -> Option<u32> {
+        (!std::mem::replace(&mut self.pending, true)).then_some(self.changes)
     }
 
-    fn change(&mut self, login: Login) {
-        self.changes += 1;
-        self.login = Some(login);
+    /// Ignores an answer to a question asked before the last change. True if it says something new.
+    fn answer(&mut self, changes: u32, login: Login) -> bool {
+        if changes != self.changes {
+            return false;
+        }
+        self.pending = false;
+        self.login.replace(login) != Some(login)
+    }
+
+    fn change(&mut self) -> u32 {
+        self.pending = true;
+        self.changes = self.changes.wrapping_add(1);
+        self.changes
     }
 }
 
@@ -72,15 +82,18 @@ pub(crate) fn current() -> Option<Login> {
     KNOWN.with_borrow(|known| known.login)
 }
 
-/// Asks macOS again and tells Home if the answer changed. A busy Mac can take seconds to answer,
-/// so the main thread doesn't wait for it.
+/// Where macOS is asked. A busy Mac can take seconds to answer, so the main thread doesn't wait.
+static QUESTIONS: LazyLock<DispatchRetained<DispatchQueue>> =
+    LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.login", None));
+
+/// Asks macOS again and tells Home if the answer changed.
 pub(crate) fn refresh() {
-    static QUESTIONS: LazyLock<DispatchRetained<DispatchQueue>> =
-        LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.login", None));
     if !available() {
         return;
     }
-    let changes = KNOWN.with_borrow(|known| known.changes);
+    let Some(changes) = KNOWN.with_borrow_mut(Known::question) else {
+        return;
+    };
     QUESTIONS.exec_async(move || {
         let login = Login::from_status(status(&service()));
         DispatchQueue::main().exec_async(move || {
@@ -99,15 +112,25 @@ fn needs_change(current: isize, on: bool) -> bool {
     }
 }
 
-pub(crate) fn set(on: bool) -> Result<(), String> {
+/// Changes the login item, and hands `then` the result once macOS has answered.
+pub(crate) fn set(on: bool, then: impl FnOnce(Result<(), String>) + Send + 'static) {
     if !available() {
-        return Err("Launch at Login works only from the Mistle app.".to_owned());
+        then(Err(
+            "Launch at Login works only from the Mistle app.".to_owned()
+        ));
+        return;
     }
-    let service = service();
-    let result = change(&service, on);
-    let login = Login::from_status(status(&service));
-    KNOWN.with_borrow_mut(|known| known.change(login));
-    result
+    let changes = KNOWN.with_borrow_mut(Known::change);
+    QUESTIONS.exec_async(move || {
+        let service = service();
+        let result = change(&service, on);
+        let login = Login::from_status(status(&service));
+        DispatchQueue::main().exec_async(move || {
+            KNOWN.with_borrow_mut(|known| known.answer(changes, login));
+            crate::control::publish();
+            then(result);
+        });
+    });
 }
 
 fn change(service: &AnyObject, on: bool) -> Result<(), String> {
@@ -149,6 +172,18 @@ mod tests {
     }
 
     #[test]
+    fn refresh_shares_an_outstanding_login_check() {
+        let mut known = Known::default();
+        let asked = known.question().unwrap();
+        assert_eq!(known.question(), None);
+        let change = known.change();
+        assert!(!known.answer(asked, Login::from_status(ENABLED)));
+        assert_eq!(known.question(), None);
+        assert!(known.answer(change, Login::from_status(NOT_REGISTERED)));
+        assert_eq!(known.question(), Some(change));
+    }
+
+    #[test]
     fn a_late_answer_does_not_undo_a_change() {
         let (off, on) = (
             Login::from_status(NOT_REGISTERED),
@@ -157,10 +192,11 @@ mod tests {
         let mut known = Known::default();
         assert!(known.answer(0, off));
         assert!(!known.answer(0, off));
-        known.change(on);
+        let change = known.change();
+        assert!(!known.answer(0, off));
+        assert!(known.answer(change, on));
         assert!(!known.answer(0, off));
         assert_eq!(known.login, Some(on));
-        assert!(known.answer(1, off));
     }
 
     #[test]
@@ -168,8 +204,10 @@ mod tests {
         assert!(!available());
         assert!(current().is_none());
         for on in [true, false] {
+            let (told, answer) = std::sync::mpsc::channel();
+            set(on, move |result| told.send(result).unwrap());
             assert_eq!(
-                set(on).unwrap_err(),
+                answer.try_recv().unwrap().unwrap_err(),
                 "Launch at Login works only from the Mistle app."
             );
         }

@@ -4,8 +4,12 @@ import Foundation
 import ImageIO
 
 let paths = CommandLine.arguments
-let gifts = paths.count == 3 && URL(fileURLWithPath: paths[1]).lastPathComponent == "Gifts.png"
-let (width, height) = gifts ? (324, 132) : (1200, 732)
+let sheet = paths.count == 3 ? URL(fileURLWithPath: paths[1]).lastPathComponent : ""
+let (width, height) = switch sheet {
+case "Gifts.png": (324, 132)
+case "CozyBox.png": (324, 246)
+default: (1200, 732)
+}
 let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 guard paths.count == 3,
     let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: paths[1]) as CFURL, nil),
@@ -26,7 +30,10 @@ func validate(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
     }
     precondition(n > w * h / 16 && n < w * h * 9, "Missing or opaque tree sprite at \(x), \(y)")
 }
-if gifts {
+if sheet == "CozyBox.png" {
+    validate(0, 0, 108, 41)
+    validate(0, 41, 108, 41)
+} else if sheet == "Gifts.png" {
     validate(1, 8, 34, 34)
     validate(37, 2, 28, 40)
     validate(67, 12, 40, 30)

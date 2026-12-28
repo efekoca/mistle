@@ -11,3 +11,4 @@ All measurements come from the development Mac: M2 Pro, macOS 27.0.1. "ms/s" mea
 5. [Colour is premultiplied after encoding](0005-encoded-colour.md)
 6. [Kiri is rendered ahead of time](0006-rendered-cat.md)
 7. [The overlay lies just above the Dock](0007-above-the-dock.md)
+8. [One picture for the whole Windows desktop](0008-winter-on-the-windows-desktop.md)

@@ -12,7 +12,7 @@ use objc2_foundation::{
 };
 
 use super::art::{self, Art};
-use super::layout::{Control, Group, Layout, RADIUS, SWITCH, inset, rect};
+use super::layout::{BAR, Control, Group, Layout, RADIUS, SWITCH, inset, rect};
 
 type Color = Retained<NSColor>;
 
@@ -167,34 +167,24 @@ impl Text {
     }
 }
 
-const HINT_HEIGHT: f64 = 44.;
-const KEY: f64 = 36.;
-
-/// "Press [esc] to show everything", over whatever wallpaper there is.
-fn hint_texts(p: &Palette) -> [Text; 3] {
-    [
-        Text::new("Press", 14., 0.23, &p.text),
-        Text::new("esc", 12., 0.23, &p.soft),
-        Text::new("to show everything again", 14., 0.23, &p.text),
-    ]
-}
-
-pub fn hint_frame() -> NSRect {
-    let [press, _, rest] = hint_texts(&Palette::new(true));
-    let width = 22. + press.width() + 8. + KEY + 8. + rest.width() + 22.;
-    rect(0., 0., width.ceil(), HINT_HEIGHT)
-}
-
-pub fn hint(bounds: NSRect) {
+/// The tiles over "Press [esc] to show everything again", on whatever wallpaper there is.
+pub fn bar(bounds: NSRect, tiles: [Control; BAR], art: &Art) {
+    const KEY: f64 = 36.;
     let p = &Palette::new(true);
-    let [press, key, rest] = hint_texts(p);
-    let radius = HINT_HEIGHT / 2.;
     p.canvas.colorWithAlphaComponent(0.92).setFill();
-    path(bounds, radius).fill();
-    stroke(inset(bounds, 0.5), radius - 0.5, 1., &p.edge);
-    let middle = bounds.mid().y;
-    press.at(22., middle);
-    let cap = rect(22. + press.width() + 8., middle - 12., KEY, 24.);
+    path(bounds, RADIUS).fill();
+    stroke(inset(bounds, 0.5), RADIUS - 0.5, 1., &p.edge);
+    for tile in tiles {
+        draw_control(tile, p, art, false);
+    }
+    let press = Text::new("Press", 13., 0.23, &p.text);
+    let key = Text::new("esc", 12., 0.23, &p.soft);
+    let rest = Text::new("to show everything again", 13., 0.23, &p.text);
+    let width = press.width() + 8. + KEY + 8. + rest.width();
+    let start = (bounds.mid().x - width / 2.).round();
+    let middle = (tiles[0].frame.max().y + bounds.max().y) / 2.;
+    press.at(start, middle);
+    let cap = rect(start + press.width() + 8., middle - 12., KEY, 24.);
     p.secondary(cap);
     key.centered(cap.mid().x, middle);
     rest.at(cap.max().x + 8., middle);

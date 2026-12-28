@@ -1,7 +1,7 @@
 use super::*;
 use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, IdleSample, State};
-use effects_core::{CatCoat, plow::Plow};
-use effects_render::cat::Cat;
+use effects_core::{CatCoat, objects::CatTarget, plow::Plow};
+use effects_render::cat::{Cat, testing};
 
 mod desktop;
 mod three;
@@ -22,11 +22,14 @@ fn frame(state: State, facing: Facing) -> CatFrame<'static> {
         stride: 0.,
         root_scale: 1.,
         close: false,
+        bursts: false,
         glance: 1.,
         travel: 0.,
         on_dock: false,
+        boxed: None,
         reduced: false,
         beat: None,
+        purr: None,
         events: &[],
         next_change_ms: None,
     }
@@ -80,6 +83,13 @@ fn a_grasped_ball_follows_the_cat_through_layer_changes() {
             assert!(pixels.iter().all(|&c| c == 0));
         }
     }
+
+    stage.scene.refuse_ball_in_paws();
+    stage.draw(&[]);
+    let whole = stage.target.front_pixels().1;
+    let snowy = |pixels: &[u8]| pixels.chunks_exact(4).filter(|p| p[0] > 200).count();
+    let [before, after] = [&clear, &whole].map(|p| snowy(p));
+    assert!(after.abs_diff(before) < before / 20, "{before} {after}");
 }
 
 #[test]
@@ -174,9 +184,15 @@ impl Stage {
         })
     }
 
-    fn cat_target(&self) -> effects_core::objects::CatTarget {
+    fn cat_target(&self) -> CatTarget {
         self.scene
             .cat_hit_target(&self.snow, &[], &self.visit, &Plow::default())
             .unwrap()
+    }
+
+    /// The head, the chest and the hips on the screen.
+    fn cat_parts(&self, target: &CatTarget) -> [[f64; 2]; 3] {
+        self.scene
+            .with_cat(|cat| testing::parts(cat.unwrap(), target))
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::overlay::Target;
 use crate::still::off_glass;
-use effects_core::visitor::{Motion, sample};
+use effects_core::visitor::{Motion, Petting, sample};
 use effects_core::{DENSITIES, Rect, Window, plow, tree::Tree, visit::Visit};
 use effects_render::Snow;
 use objc2_core_foundation::CGSize;
@@ -93,6 +93,26 @@ impl Canvas {
     fn draw(&self, pose: Option<Pose>) -> Vec<u8> {
         self.scene.set_visitor(pose, self.anchor, self.clip);
         self.render()
+    }
+
+    fn half_faded(&self, pose: Pose) -> Vec<u8> {
+        self.scene.set_visitor(Some(pose), self.anchor, self.clip);
+        self.scene.set_visitor_opacity(0.5);
+        self.render()
+    }
+
+    /// Lays snow this many points deep on the floor before every frame.
+    fn bury(&mut self, depth: u32) {
+        let heights = [depth * 256; COLS];
+        let pile = unsafe {
+            self.queue.device().newBufferWithBytes_length_options(
+                NonNull::from(&heights).cast(),
+                size_of_val(&heights),
+                MTLResourceOptions::StorageModeShared,
+            )
+        };
+        self.copies = vec![(pile.unwrap(), 0, 0)];
+        self.params.boots = [57., 71., 0.5, 1.];
     }
 
     fn render(&self) -> Vec<u8> {
@@ -408,17 +428,7 @@ fn visitor_passes_in_front_of_everything_with_the_boots_in_the_snow() {
         canvas.scene.set_tree(Tree::default(), None, 0., 0., true);
         canvas.params.ball_count = 0;
         const DEPTH: usize = 8;
-        let heights = [DEPTH as u32 * 256; COLS];
-        let pile = unsafe {
-            canvas.queue.device().newBufferWithBytes_length_options(
-                NonNull::from(&heights).cast(),
-                size_of_val(&heights),
-                MTLResourceOptions::StorageModeShared,
-            )
-        }
-        .unwrap();
-        canvas.copies.push((pile, 0, 0));
-        canvas.params.boots = [57., 71., 0.5, 1.];
+        canvas.bury(DEPTH as u32);
         let snow = canvas.draw(None);
         let standing = canvas.draw(pose);
         let row = 4 * W * s;
@@ -432,5 +442,71 @@ fn visitor_passes_in_front_of_everything_with_the_boots_in_the_snow() {
         }
         let soles = &standing[(surface - s) * row..][..row];
         assert!(soles.chunks_exact(4).filter(|p| p[3] > 240).count() > 8 * s);
+    });
+}
+
+#[test]
+fn what_stands_behind_a_fading_visitor_shows_through() {
+    each_canvas(|canvas, _| {
+        canvas.anchor[1] = H as f32;
+        let pose = sample(STAND, false);
+        let visitor = canvas.half_faded(pose);
+        let tree = Tree {
+            enabled: true,
+            ..Tree::default()
+        };
+        let place = Some([64., H as f64]);
+        canvas.scene.set_tree(tree, place, 0.6, 0., true);
+        let desktop = canvas.draw(None);
+        assert_over(&visitor, &desktop, &canvas.half_faded(pose));
+    });
+}
+
+/// Often enough to catch the widest sweep of the scarf, the lantern and the arms.
+fn every_motion() -> impl Iterator<Item = Motion> {
+    let every = |step: f32, end: f32| (0..=(end / step) as u32).map(move |i| i as f32 * step);
+    let pet = |approach, stroke| {
+        Motion::Pet(Petting {
+            approach,
+            stroke,
+            crown: [63., -30.],
+            ground: 0.,
+            breath: 0.,
+        })
+    };
+    let stand = |seconds| Motion::Stand {
+        seconds,
+        blink: false,
+    };
+    every(1.4, 56.)
+        .map(|distance| Motion::Walk { distance })
+        .chain(every(0.25, 1.).map(|walk| Motion::Blend { walk }))
+        .chain(every(0.4, 5.).map(stand))
+        .chain(every(0.1, 2.5).map(|seconds| Motion::Lift { seconds }))
+        .chain(every(0.1, 3.1).map(move |approach| pet(approach, 0.)))
+        .chain(every(0.2, 3.).map(move |stroke| pet(3.1, stroke)))
+}
+
+#[test]
+fn a_fading_visitor_loses_nothing_in_any_pose_or_snow() {
+    fn check(canvas: &Canvas, pose: Pose, what: &dyn std::fmt::Debug) {
+        let full = canvas.draw(Some(pose));
+        let bare = canvas.draw(None);
+        for (i, (&a, b)) in canvas.half_faded(pose).iter().zip(&full).enumerate() {
+            let expected = (u16::from(*b) + u16::from(bare[i])).div_ceil(2);
+            let off = i32::from(a) - i32::from(expected);
+            assert!((-2..=2).contains(&off), "{what:?}, byte {i}: {off}");
+        }
+    }
+    each_canvas(|canvas, _| {
+        canvas.anchor = [52.3, 88.6];
+        for motion in every_motion() {
+            check(canvas, sample(motion, false), &motion);
+        }
+        // As deep as a broken snowman leaves it.
+        canvas.anchor[1] = H as f32;
+        canvas.params.heap[0][0] = 9.;
+        canvas.bury(31);
+        check(canvas, sample(STAND, false), &"deep snow");
     });
 }

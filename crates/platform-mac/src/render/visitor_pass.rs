@@ -156,6 +156,28 @@ impl Stage {
 }
 
 #[test]
+fn an_overlay_without_surfaces_never_takes_a_visit_or_the_cat() {
+    let mut first = Stage::new([256, 128], 1, 30, None);
+    first.target = Target::new(&first.queue.device(), CGSize::new(0., 128.), 1.);
+    let bad = first.display(0, Windows::default());
+    let good = Stage::new([256, 128], 1, 30, None).display(1, Windows::default());
+    let screens = [&bad, &good];
+    for event in [Event::Hesper, Event::Plow] {
+        try_start_event(event, screens.into_iter(), None).unwrap();
+        assert_eq!(bad.running(), None);
+        assert_eq!(good.running(), Some(event));
+        good.cancel_events();
+    }
+    good.update_cat_in(
+        screens.into_iter(),
+        &good.snow.borrow(),
+        None,
+        effects_core::CatCoat::Black,
+    );
+    assert!(good.scene.has_cat());
+}
+
+#[test]
 fn queued_requests_share_one_visit_and_never_choose_a_fading_display() {
     let windows = Windows::default();
     let screens = [0, 1].map(|i| Stage::new([256, 128], 1, 30, None).display(i, windows.clone()));

@@ -15,6 +15,7 @@ use effects_core::wallpaper::{Light, MotionScene};
 use effects_core::weather::Chosen;
 
 use crate::geometry::PixelRect;
+use crate::gpu::{DriverPreference, HARDWARE_RECOVERY_ATTEMPTS, recovery_driver_preference};
 use crate::scene::aurora;
 use crate::wallpaper::WallpaperTime;
 
@@ -33,6 +34,23 @@ pub const DISABLE_ENV_VAR: &str = "MISTLE_NO_DESKTOP_MOTION";
 /// Initial and maximum GPU recovery back-off intervals (ns) for the wallpaper-motion device.
 pub(crate) const GPU_RETRY_INITIAL_NS: u64 = 1_000_000_000;
 pub(crate) const GPU_RETRY_MAX_NS: u64 = 30_000_000_000;
+/// How long a new device has to draw before the failures of the one before it are forgotten.
+#[cfg(windows)]
+pub(crate) const GPU_STEADY_NS: u64 = 10_000_000_000;
+
+/// The driver for the light's next device after `failures` in a row. A graphics card whose device
+/// comes up and still never shows a picture must not keep the software driver from its turn.
+pub(crate) const fn motion_driver_preference(
+    failures: u32,
+    was_hardware: bool,
+) -> DriverPreference {
+    let past = failures.saturating_sub(HARDWARE_RECOVERY_ATTEMPTS);
+    if was_hardware && past % 2 == 1 {
+        DriverPreference::WarpOnly
+    } else {
+        recovery_driver_preference(failures, was_hardware)
+    }
+}
 
 /// Milliseconds until the next frame is due (`0` if due immediately, at least `1` when waiting).
 pub fn next_frame_wait_ms(last: Option<f64>, now: f64, power_saving: bool) -> u32 {
@@ -1254,25 +1272,37 @@ mod tests {
 
     #[test]
     fn gpu_retry_backoff_holds_hardware_only_for_about_15_seconds_before_warp() {
-        use crate::gpu::{DriverPreference, recovery_driver_preference};
-        use crate::overlay::RetryBackoff;
+        use effects_core::retry::RetryBackoff;
 
         let mut backoff = RetryBackoff::new(GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS);
         // Simulate `handle_device_loss` recording the initial failure, then failed rebuild attempts.
         let mut elapsed_ns = 0u64;
         elapsed_ns += backoff.record_failure(elapsed_ns);
-        while recovery_driver_preference(backoff.failures(), true) == DriverPreference::HardwareOnly
-        {
+        while motion_driver_preference(backoff.failures(), true) == DriverPreference::HardwareOnly {
             elapsed_ns += backoff.record_failure(elapsed_ns);
         }
         assert_eq!(
-            recovery_driver_preference(backoff.failures(), true),
+            motion_driver_preference(backoff.failures(), true),
             DriverPreference::HardwareThenWarp
         );
         assert_eq!(elapsed_ns, 15_000_000_000);
         assert_eq!(
-            recovery_driver_preference(1, false),
+            motion_driver_preference(1, false),
             DriverPreference::HardwareThenWarp
         );
+    }
+
+    #[test]
+    fn a_card_that_comes_up_and_shows_nothing_gives_the_software_driver_a_turn() {
+        // Whether the card's driver, which always makes a device, is the one that is asked first.
+        let mut was_hardware = false;
+        let drivers: Vec<_> = (0..10)
+            .map(|failures| {
+                let preference = motion_driver_preference(failures, was_hardware);
+                was_hardware = preference != DriverPreference::WarpOnly;
+                if was_hardware { 'h' } else { 'w' }
+            })
+            .collect();
+        assert_eq!(drivers.iter().collect::<String>(), "hhhhhwhwhw");
     }
 }

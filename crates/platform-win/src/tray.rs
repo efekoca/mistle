@@ -91,7 +91,8 @@ pub struct MenuModel {
 }
 
 impl MenuModel {
-    pub fn from_panel(panel: &Panel) -> Self {
+    /// `esc` tells whether that key brings back what is hidden.
+    pub fn from_panel(panel: &Panel, esc: bool) -> Self {
         let mut actions = Vec::new();
         let mut item = |b: Button, check: Check| {
             let id = b.enabled().then(|| {
@@ -100,7 +101,7 @@ impl MenuModel {
             });
             let text = match b.action {
                 Action::Dock => "Taskbar Support",
-                Action::ShowElse => "Show Everything\tEsc",
+                Action::ShowElse if esc => "Show Everything\tEsc",
                 _ => b.label,
             };
             Entry::Item {
@@ -268,7 +269,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         "Remove Snowballs…" => Some(3),
         "Run Snowplow" => Some(9),
         "End Visit" => Some(4),
-        "Show Everything\tEsc" => Some(1),
+        "Show Everything" | "Show Everything\tEsc" => Some(1),
         "1 Hour" => Some(2),
         "Very heavy" => Some(6),
         "Blizzard" => Some(3),
@@ -474,7 +475,12 @@ pub fn add_with_guid_recovery(
         return (true, true);
     }
     // `NIF_GUID` also fails if registered under another exe path (e.g. debug vs release).
-    (try_add(false), false)
+    if try_add(false) {
+        (true, false)
+    } else {
+        // Explorer may not have started yet. Retry the normal identity when it does.
+        (false, true)
+    }
 }
 
 /// Handles `TaskbarCreated`: modifies the existing icon in place when Explorer still tracks it,
@@ -540,7 +546,7 @@ mod tests {
     }
 
     fn build(settings: &Settings, context: Context, mins: u64) -> MenuModel {
-        let m = MenuModel::from_panel(&Panel::new(settings, context, |_| mins));
+        let m = MenuModel::from_panel(&Panel::new(settings, context, |_| mins), true);
         fn visit(entries: &[Entry], ids: &mut BTreeSet<u16>, m: &MenuModel) {
             for e in entries {
                 match e {
@@ -780,6 +786,20 @@ mod tests {
     }
 
     #[test]
+    fn show_everything_names_esc_only_while_the_key_does_it() {
+        let hidden = Context {
+            else_hidden: true,
+            ..ctx()
+        };
+        let panel = Panel::new(&Settings::default(), hidden, |_| 0);
+        for (esc, text) in [(true, "Show Everything\tEsc"), (false, "Show Everything")] {
+            let menu = MenuModel::from_panel(&panel, esc);
+            assert!(menu.entries().iter().any(|entry| label(entry) == text));
+            assert_eq!(menu_mnemonic_offset(text), Some(1));
+        }
+    }
+
+    #[test]
     fn every_mac_panel_action_is_reachable() {
         let mut s = Settings::default();
         let mut seen = build(
@@ -1011,6 +1031,26 @@ mod tests {
     }
 
     #[test]
+    fn a_late_explorer_can_add_the_icon_with_its_usual_guid() {
+        let (added, guid) = add_with_guid_recovery(true, |_| false, || {});
+        assert!(!added);
+        let mut adds = 0;
+        let mut registered = false;
+        for _ in 0..2 {
+            assert!(readd_or_modify(
+                &mut registered,
+                |added| *added,
+                |added| {
+                    adds += 1;
+                    *added = add_with_guid_recovery(guid, |guid| guid, || {}).0;
+                    *added
+                },
+            ));
+        }
+        assert_eq!(adds, 1);
+    }
+
+    #[test]
     fn readd_prefers_modify_in_place_and_only_falls_back_to_add_on_failure() {
         let mut add_called = false;
         assert!(readd_or_modify(
@@ -1165,7 +1205,7 @@ mod tests {
         for b in &mut panel.wind {
             b.checked = false;
         }
-        let fallback = MenuModel::from_panel(&panel);
+        let fallback = MenuModel::from_panel(&panel, true);
         let fallback_top: Vec<&str> = fallback.entries().iter().map(label).collect();
         assert!(fallback_top.contains(&"Density"));
         assert!(fallback_top.contains(&"Wind"));

@@ -153,6 +153,18 @@ impl Action {
         )
     }
 
+    /// The title over the reason why it was refused.
+    pub fn refusal(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Make => "Can’t Make a Snowball",
+            Self::Remove => "No Snowballs Were Removed",
+            Self::UndoRemove => "No Snowballs Were Restored",
+            Self::Plow => "Can’t Run the Snowplow",
+            Self::Invite => "Can’t Invite Hesper",
+            _ => return None,
+        })
+    }
+
     pub fn command(self, settings: &Settings) -> Option<Command> {
         Some(match self {
             Self::Pause | Self::Resume => Command::SetPaused {
@@ -376,6 +388,12 @@ impl Panel {
         }
     }
 
+    /// The tiles that also show while everything else is hidden.
+    pub fn stage(&self) -> [Button; 3] {
+        let [make, _, plow, visit] = self.tiles;
+        [make, plow, visit]
+    }
+
     pub fn durations(&self) -> Option<[Button; 3]> {
         self.break_line
             .is_none()
@@ -399,6 +417,21 @@ mod tests {
             can_hide_else: true,
             else_hidden: false,
         }
+    }
+
+    #[test]
+    fn what_the_desktop_can_refuse_has_a_title_for_the_reason() {
+        let panel = Panel::new(
+            &Settings::default(),
+            Context {
+                can_undo_remove: true,
+                ..context()
+            },
+            |_| 0,
+        );
+        let mut asked = panel.tiles.into_iter().chain(panel.undo_remove);
+        assert!(asked.all(|button| button.action.refusal().is_some()));
+        assert_eq!(panel.primary.action.refusal(), None);
     }
 
     #[test]
