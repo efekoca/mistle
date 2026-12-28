@@ -10,7 +10,7 @@ It follows the pointer so that you can brush snow away, and it notices when you 
 
 It checks which app is in front so that it can pause for games and full-screen apps. On Windows, it can also go through the names of the running programs to see whether Steam started that app. It checks the battery and the time of day, and on the Mac whether the computer runs hot.
 
-When Mistle starts, it looks up the name of your account and of your home folder. It needs them only to leave them out of crash reports.
+When Mistle starts, it looks up the name of your account and of your home folder. It needs them to find its own files and to leave both out of crash reports.
 
 On the Mac, Dock Support is optional and needs the Accessibility permission. macOS asks for it only when you turn Dock Support on. Mistle uses it to find the Dock, to see when a window is minimized and to put away menu bar apps while Hide Everything Else is on. It uses it for nothing else.
 
