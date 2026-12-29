@@ -11,13 +11,14 @@ cp scripts/release-linux.sh "$tmp/repo/scripts/"
 printf '#!/bin/bash\nexec "%s/scripts/fetch-sparkle.sh" "$1"\n' "$root" > "$tmp/repo/scripts/fetch-sparkle.sh"
 chmod +x "$tmp/repo/scripts/fetch-sparkle.sh"
 
-export STEPS="$tmp/steps" PUBLIC="$tmp/public" FAIL="$tmp/fail" SPARKLE_KEY_FILE="$tmp/key"
+export STEPS="$tmp/steps" PUBLIC="$tmp/public" FAIL="$tmp/fail" NOTES="$tmp/notes" SPARKLE_KEY_FILE="$tmp/key"
 cat > "$tmp/bin/gh" <<'E2'
 #!/bin/bash
 set -e
 echo "$1 $2" >> "$STEPS"
 case "$1 $2" in
-    "release view") echo false ;;
+    "release view") if [[ "$*" == *body* ]]; then cat "$NOTES"; else echo false; fi ;;
+    "release edit") printf '%s\n' "${@: -1}" > "$NOTES" ;;
     "workflow run") echo "https://github.com/efekoca/mistle/actions/runs/42" ;;
     "run watch") [[ "$3" == 42 && ! -e "$FAIL" ]] ;;
     "run download")
@@ -29,7 +30,7 @@ case "$1 $2" in
             echo "deb for $m" > "$dir/mistle_${m#*:}.deb"
         done ;;
     "release download") cp "$PUBLIC/SHA256SUMS" SHA256SUMS 2>/dev/null || echo "0  Mistle.dmg" > SHA256SUMS ;;
-    "release upload") shift 4; cp "$@" "$PUBLIC" ;;
+    "release upload") shift 4; cp "${@%%#*}" "$PUBLIC" ;;
 esac
 E2
 chmod +x "$tmp/bin/gh"
@@ -37,6 +38,7 @@ head -c 32 /dev/urandom | base64 > "$SPARKLE_KEY_FILE"
 release() { PATH="$tmp/bin:$PATH" "$tmp/repo/scripts/release-linux.sh" 99.0.0 > "$tmp/log" 2>&1; }
 fail() { echo "FAIL: $*" >&2; cat "$tmp/log" >&2; exit 1; }
 
+echo "- Something new" > "$NOTES"
 touch "$FAIL"
 ! release || fail "a failed run did not stop the release"
 rm "$FAIL"
@@ -47,6 +49,8 @@ release || fail "the release"
 [[ "$(tail -1 "$STEPS")" == "release edit" ]] || fail "it became the latest release too soon, or never"
 release || fail "the same release again"
 [[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 5 ]] || fail "the checksums: $(cat "$PUBLIC/SHA256SUMS")"
+
+[[ "$(grep -c "Which file to download" "$NOTES")" == 1 && "$(tail -1 "$NOTES")" == "- Something new" ]] || fail "the notes: $(cat "$NOTES")"
 
 swift - "$SPARKLE_KEY_FILE" > "$tmp/public.hex" <<'E2'
 import CryptoKit

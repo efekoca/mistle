@@ -57,8 +57,29 @@ grep -vE '\.(AppImage|deb)$' SHA256SUMS > sums || true
 shasum -a 256 "${packages[@]}" >> sums
 mv sums SHA256SUMS
 # The announcement goes last, when what it announces is there.
-gh release upload "$tag" --clobber "${packages[@]}" ./*.blocks SHA256SUMS
+gh release upload "$tag" --clobber ./*.blocks SHA256SUMS \
+    "Mistle-x86_64.AppImage#Linux, Intel or AMD: Mistle-x86_64.AppImage" \
+    "Mistle-aarch64.AppImage#Linux, ARM: Mistle-aarch64.AppImage" \
+    "mistle_amd64.deb#Debian and Kubuntu, Intel or AMD: mistle_amd64.deb" \
+    "mistle_arm64.deb#Debian and Kubuntu, ARM: mistle_arm64.deb"
 gh release upload "$tag" --clobber linux-update.txt
-gh release edit "$tag" --latest
+
+notes=$(gh release view "$tag" --json body --jq .body)
+files="https://github.com/efekoca/mistle/releases/download/$tag"
+[[ "$notes" == *"### Which file to download"* ]] || notes="### Which file to download
+
+| Your computer | File |
+| --- | --- |
+| Mac | [Mistle.dmg]($files/Mistle.dmg) |
+| Windows | [Microsoft Store](https://apps.microsoft.com/detail/9NFV7KSD8BFF) |
+| Linux, Intel or AMD | [Mistle-x86_64.AppImage]($files/Mistle-x86_64.AppImage) |
+| Linux, ARM | [Mistle-aarch64.AppImage]($files/Mistle-aarch64.AppImage) |
+
+Most Linux computers have an Intel or AMD processor. On Debian 13 and Kubuntu 26.04 you can also take the .deb for [Intel or AMD]($files/mistle_amd64.deb) or for [ARM]($files/mistle_arm64.deb). The other files below are for updates.
+
+### What's new
+
+$notes"
+gh release edit "$tag" --latest --notes "$notes"
 rm -rf "$work"
 echo "$tag has its Linux packages and is the latest release."

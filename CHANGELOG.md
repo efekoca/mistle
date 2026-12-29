@@ -12,7 +12,7 @@ Mistle comes to Linux, as a beta. On the Mac nothing changes, and on Windows 1.1
 - On a touch screen, you can move the snowballs, Kiri and the tree with a finger.
 - Hide Everything Else puts away windows, panels and the icons on the desktop. Esc brings them back.
 - Postcards and clips are saved from the settings window, as on the Mac.
-- There is an AppImage that updates itself, and a .deb for Debian 13 and Kubuntu 26.04. Both come for x86_64 and ARM64.
+- There is an AppImage that updates itself, and a .deb for Debian 13 and Kubuntu 26.04. Both come for Intel and AMD, and for ARM.
 - It is a beta because it has only been tested in virtual machines so far. Computers with an NVIDIA card are the least tested. If something goes wrong on yours, please [tell us](https://github.com/efekoca/mistle/issues/new/choose).
 
 ## 1.1.4
