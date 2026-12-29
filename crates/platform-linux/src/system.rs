@@ -53,6 +53,7 @@ mod bus {
     use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Variant, fdo};
 
     use super::{Change, Session, takes_no_time};
+    use crate::gnome;
 
     const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
@@ -80,11 +81,19 @@ mod bus {
             interface: "net.hadess.PowerProfiles",
         },
     ];
-    const LOCK: Object = Object {
-        service: "org.freedesktop.ScreenSaver",
-        path: "/org/freedesktop/ScreenSaver",
-        interface: "org.freedesktop.ScreenSaver",
-    };
+    /// Under the common name, and under GNOME's own.
+    const LOCKS: [Object; 2] = [
+        Object {
+            service: "org.freedesktop.ScreenSaver",
+            path: "/org/freedesktop/ScreenSaver",
+            interface: "org.freedesktop.ScreenSaver",
+        },
+        Object {
+            service: "org.gnome.ScreenSaver",
+            path: "/org/gnome/ScreenSaver",
+            interface: "org.gnome.ScreenSaver",
+        },
+    ];
     const SETTINGS: Object = Object {
         service: "org.freedesktop.portal.Desktop",
         path: "/org/freedesktop/portal/desktop",
@@ -136,8 +145,9 @@ mod bus {
 
     async fn session(on: impl Fn(Session)) -> zbus::Result<()> {
         let bus = Connection::session().await?;
+        let lock = &LOCKS[usize::from(gnome::here())];
         let signals = [
-            (LOCK.path, LOCK.interface, "ActiveChanged"),
+            (lock.path, lock.interface, "ActiveChanged"),
             (SETTINGS.path, SETTINGS.interface, "SettingChanged"),
         ];
         let mut news = listen(&bus, &signals).await?;
@@ -145,10 +155,12 @@ mod bus {
         loop {
             let reduced = setting(&bus, "org.freedesktop.appearance", "reduced-motion").await;
             let speed = setting(&bus, "org.kde.kdeglobals.KDE", "AnimationDurationFactor").await;
+            let moves = setting(&bus, "org.gnome.desktop.interface", "enable-animations").await;
             let state = Session {
                 reduce_motion: reduced.is_some_and(|v| v == "1")
-                    || speed.is_some_and(|v| takes_no_time(&v)),
-                locked: call(&bus, &LOCK, "GetActive", &()).await.unwrap_or(false),
+                    || speed.is_some_and(|v| takes_no_time(&v))
+                    || moves.is_some_and(|v| v == "false"),
+                locked: call(&bus, lock, "GetActive", &()).await.unwrap_or(false),
             };
             if told.replace(state) != Some(state) {
                 on(state);
@@ -231,8 +243,19 @@ mod bus {
 
     /// A setting as text, whatever its type.
     async fn setting(bus: &Connection, group: &str, key: &str) -> Option<String> {
-        let value: OwnedVariant = call(bus, &SETTINGS, "ReadOne", &(group, key)).await?;
-        match &*value {
+        let value: Option<OwnedVariant> = call(bus, &SETTINGS, "ReadOne", &(group, key)).await;
+        let value = match value {
+            Some(value) => value,
+            // Older portals have only this one.
+            None => call(bus, &SETTINGS, "Read", &(group, key)).await?,
+        };
+        text(&value)
+    }
+
+    fn text(value: &Variant<'_>) -> Option<String> {
+        match value {
+            Variant::Variant(value) => text(value),
+            Variant::Bool(b) => Some(b.to_string()),
             Variant::Str(s) => Some(s.to_string()),
             Variant::U32(n) => Some(n.to_string()),
             Variant::I32(n) => Some(n.to_string()),

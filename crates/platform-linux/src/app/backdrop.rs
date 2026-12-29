@@ -18,11 +18,13 @@ use effects_core::wallpaper::{Light, MotionScene};
 use effects_render::motion::artwork;
 
 use super::{App, Event, clock, eased, local_seconds_at, unix_seconds};
+use crate::gnome;
 use crate::ipc::Kept;
+use crate::kwin::Screen;
 use crate::motion::Motion;
 use crate::overlay::{Page, Place};
 use crate::plasma::when_ready;
-use crate::wallpaper::{Changes, Plasma, Wallpapers};
+use crate::wallpaper::{Changes, Desktops, Wallpapers};
 
 /// Plasma makes the desktop of a new screen or activity a moment after KWin has it.
 const MOMENT: Duration = Duration::from_secs(3);
@@ -46,7 +48,7 @@ struct View {
 }
 
 pub struct Backdrop {
-    wallpapers: Wallpapers<Plasma>,
+    wallpapers: Wallpapers<Desktops>,
     /// What the pictures keep to, as every client hears it.
     pub kept: Kept,
     /// When Plasma last gave a sign: right after one, what it is asked for won't keep the snow
@@ -80,7 +82,7 @@ impl Backdrop {
             .map(Library::load);
         let folder = profile::data().join("wallpapers");
         Self {
-            wallpapers: Wallpapers::new(library.unwrap_or_default(), folder, Plasma),
+            wallpapers: Wallpapers::new(library.unwrap_or_default(), folder, Desktops::here()),
             kept: Kept::new(settings.map(WallpaperTime::load).unwrap_or_default().into()),
             answered: None,
             asked: None,
@@ -110,6 +112,12 @@ impl Backdrop {
         self.answered = Some(Instant::now());
     }
 
+    /// Notes where the screens are.
+    pub fn see(&self, screens: &[Screen]) {
+        let at = screens.iter().map(|s| [s.x, s.y, s.w, s.h]);
+        self.wallpapers.shell().see(at);
+    }
+
     pub fn settle_soon(&mut self) {
         self.settle = Some(Instant::now() + MOMENT);
     }
@@ -123,10 +131,14 @@ impl Backdrop {
 }
 
 impl App {
-    /// Has `Event::Desktops` come once Plasma has its desktops up and answers.
+    /// Has `Event::Desktops` come once Plasma has its desktops up and answers. GNOME's settings
+    /// always do.
     pub fn await_desktops(&mut self) {
         self.backdrop.asked = Some(Instant::now());
         let mailbox = self.mailbox.clone();
+        if gnome::here() {
+            return mailbox.post(Event::Desktops);
+        }
         when_ready(move || mailbox.post(Event::Desktops));
     }
 

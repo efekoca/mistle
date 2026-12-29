@@ -1,6 +1,7 @@
 //! What the page says on Linux where its words are Windows'. Longer phrases come first.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 const WORDS: [(&str, &str); 28] = [
     (
@@ -61,7 +62,7 @@ const WORDS: [(&str, &str); 28] = [
     ("Taskbar Support", "Panel Support"),
     ("Windows & Taskbar", "Windows & Panel"),
     ("Window & taskbar layout", "Window & panel layout"),
-    ("Windows tells Mistle", "KWin tells Mistle"),
+    ("Windows tells Mistle", "the desktop tells Mistle"),
     ("the Windows clipboard", "the clipboard"),
     ("Windows Power Saver", "Power Save mode"),
     ("in Power Saver", "in Power Save mode"),
@@ -75,16 +76,39 @@ const WORDS: [(&str, &str); 28] = [
     ("Mistle Home for Windows", "Mistle Home"),
 ];
 
+/// And in GNOME, which has docks where Plasma has panels.
+const IN_GNOME: [(&str, &str); 6] = [
+    (
+        "the top edge of the panel",
+        "the top edge of a dock at the bottom of the screen",
+    ),
+    ("when the panel moves", "when the dock moves"),
+    ("The panel stays", "The dock stays"),
+    ("the panel", "the dock"),
+    ("Panel Support", "Dock Support"),
+    ("Windows & Panel", "Windows & Dock"),
+];
+
 pub fn here(text: &str) -> Cow<'_, str> {
-    WORDS
-        .iter()
-        .fold(text.into(), |text: Cow<'_, str>, (there, here)| {
-            if text.contains(there) {
-                text.replace(there, here).into()
-            } else {
-                text
-            }
-        })
+    static GNOME: LazyLock<bool> = LazyLock::new(|| {
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        desktops
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("GNOME"))
+    });
+    told(text, *GNOME)
+}
+
+fn told(text: &str, gnome: bool) -> Cow<'_, str> {
+    let more = IN_GNOME.iter().filter(|_| gnome);
+    let words = WORDS.iter().chain(more);
+    words.fold(text.into(), |text: Cow<'_, str>, (there, here)| {
+        if text.contains(there) {
+            text.replace(there, here).into()
+        } else {
+            text
+        }
+    })
 }
 
 #[cfg(test)]
@@ -94,13 +118,24 @@ mod tests {
 
     #[test]
     fn every_phrase_is_still_on_the_page() {
-        for (i, (there, _)) in WORDS.iter().enumerate() {
+        let words: Vec<_> = WORDS.iter().chain(&IN_GNOME).collect();
+        for (i, (there, _)) in words.iter().enumerate() {
             let found = sources().any(|(_, text)| {
-                let before = WORDS[..i].iter();
+                let before = words[..i].iter();
                 let text = before.fold(text.to_owned(), |t, (a, b)| t.replace(a, b));
                 text.contains(there)
             });
             assert!(found, "the page no longer says: {there}");
+        }
+    }
+
+    #[test]
+    fn gnomes_page_knows_no_panel() {
+        for (name, text) in sources() {
+            let shown = told(text, true);
+            for word in ["the panel", "Panel Support", "KWin", "Plasma"] {
+                assert!(!shown.contains(word), "{name}: {word}");
+            }
         }
     }
 

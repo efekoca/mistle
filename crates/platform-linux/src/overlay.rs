@@ -15,7 +15,7 @@ use wayland_client::protocol::{
     wl_surface::WlSurface,
 };
 use wayland_client::{
-    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
 };
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1;
@@ -38,6 +38,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
+use crate::gnome;
 use crate::scene::{Painter, Target};
 use crate::vulkan::SHORT;
 use effects_render::motion::canvas;
@@ -45,6 +46,7 @@ use effects_render::motion::canvas;
 mod card;
 mod chain;
 mod colour;
+mod cursor;
 mod hand;
 mod idle;
 mod keys;
@@ -95,10 +97,40 @@ pub struct Output {
     pub model: String,
     /// What the user's things on this screen are kept under.
     pub key: String,
-    /// Its size in points, where surfaces have to be told.
-    points: Option<[u32; 2]>,
+    /// What surfaces go by where they have to be told their size.
+    extent: Extent,
     /// By `Place`.
     covers: [Option<Cover>; PLACES],
+}
+
+/// How large an output is, as the compositor tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Extent {
+    /// In the compositor's own measure.
+    logical: [u32; 2],
+    /// In pixels, as the user sees it: a screen on its side is higher than wide.
+    pixels: [u32; 2],
+    turned: bool,
+    /// Pixels to a point, rounded up.
+    scale: u32,
+}
+
+impl Extent {
+    /// In points. GNOME may measure in pixels, whatever the scale is.
+    fn points(&self) -> Option<[u32; 2]> {
+        let [width, height] = self.pixels;
+        let seen = if self.turned {
+            [height, width]
+        } else {
+            [width, height]
+        };
+        let scale = if self.logical == seen {
+            self.scale.max(1)
+        } else {
+            1
+        };
+        Some(self.logical.map(|n| n / scale)).filter(|size| !size.contains(&0))
+    }
 }
 
 /// How surfaces get over the windows.
@@ -135,7 +167,9 @@ struct Cover {
     surface: WlSurface,
     role: Role,
     /// Lets a picture be finer than the surface is large.
-    fine: Option<(WpViewport, WpFractionalScaleV1)>,
+    fine: Option<WpViewport>,
+    /// Tells how much finer it should be.
+    tells: Option<WpFractionalScaleV1>,
     /// Lets the compositor fade the pictures.
     veil: Option<WpAlphaModifierSurfaceV1>,
     /// Pixels to a point, in parts of `WHOLE`.
@@ -169,7 +203,7 @@ impl Cover {
         if let Some(veil) = &self.veil {
             veil.set_multiplier((strength.clamp(0.0, 1.0) * f64::from(u32::MAX)) as u32);
         }
-        if let Some((viewport, _)) = &self.fine
+        if let Some(viewport) = &self.fine
             && self.shown.replace(size) != Some(size)
         {
             let [width, height] = size.points.map(|n| n as i32);
@@ -197,8 +231,10 @@ impl Drop for Cover {
         if let Some(told) = &self.told {
             told.destroy();
         }
-        if let Some((viewport, scale)) = &self.fine {
-            scale.destroy();
+        if let Some(tells) = &self.tells {
+            tells.destroy();
+        }
+        if let Some(viewport) = &self.fine {
             viewport.destroy();
         }
         if let Some(veil) = &self.veil {
@@ -206,6 +242,34 @@ impl Drop for Cover {
         }
         self.role.destroy();
         self.surface.destroy();
+    }
+}
+
+impl Output {
+    fn holds(&self, cover: u32) -> bool {
+        self.covers.iter().flatten().any(|c| c.id == cover)
+    }
+
+    /// Has the windows that lie on it as layers fill it.
+    fn fit(&mut self) {
+        let points = self.extent.points();
+        for cover in self.covers.iter_mut().flatten() {
+            let Role::Window(_, window) = &cover.role else {
+                continue;
+            };
+            let size = points.map(|[width, height]| match cover.place {
+                Place::Sky([_, rows]) => [width, rows],
+                _ => [width, height],
+            });
+            if let Some([width, height]) = size.map(|s| s.map(|n| n as i32)) {
+                window.set_min_size(width, height);
+                window.set_max_size(width, height);
+            }
+            cover.points = size;
+            if cover.fine.is_some() && cover.tells.is_none() {
+                cover.scale = WHOLE * self.extent.scale.max(1);
+            }
+        }
     }
 }
 
@@ -222,7 +286,8 @@ struct State {
     compositor: WlCompositor,
     shm: WlShm,
     shell: Shell,
-    fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
+    fine: Option<WpViewporter>,
+    scales: Option<WpFractionalScaleManagerV1>,
     veils: Option<WpAlphaModifierV1>,
     colours: Option<colour::Colours>,
     outputs: Vec<Output>,
@@ -250,7 +315,7 @@ impl State {
             make: String::new(),
             model: String::new(),
             key: String::new(),
-            points: None,
+            extent: Extent::default(),
             covers: Default::default(),
         });
     }
@@ -316,24 +381,33 @@ impl Overlay {
             .map_err(|e| format!("Wayland registry: {e}"))?;
         let handle = queue.handle();
         let seat: Option<WlSeat> = globals.bind(&handle, 1..=5, ()).ok();
+        let compositor: WlCompositor = globals
+            .bind(&handle, 4..=6, ())
+            .map_err(|e| format!("wl_compositor: {e}"))?;
+        let shm: WlShm = globals
+            .bind(&handle, 1..=1, ())
+            .map_err(|e| format!("wl_shm: {e}"))?;
+        let pictures = || {
+            let surface = compositor.create_surface(&handle, ());
+            cursor::Pictures::new(connection.clone(), shm.clone(), surface)
+        };
+        let hand = seat.clone();
+        let hand =
+            hand.map(|s| hand::Hand::new(s, globals.bind(&handle, 1..=1, ()).ok(), pictures));
         let mut state = State {
-            compositor: globals
-                .bind(&handle, 4..=6, ())
-                .map_err(|e| format!("wl_compositor: {e}"))?,
-            shm: globals
-                .bind(&handle, 1..=1, ())
-                .map_err(|e| format!("wl_shm: {e}"))?,
+            compositor,
+            shm,
             shell: match globals.bind(&handle, 1..=4, ()) {
                 Ok(layers) => Shell::Layers(layers),
-                Err(_) => globals
+                // Without the extension they would be windows like any other.
+                Err(_) if gnome::here() => globals
                     .bind(&handle, 1..=1, ())
                     .and_then(|base| Ok(Shell::Windows(base, globals.bind(&handle, 1..=3, ())?)))
-                    .map_err(|e| format!("this desktop can't show Mistle: {e}"))?,
+                    .map_err(|e| format!("GNOME can't show Mistle: {e}"))?,
+                Err(e) => return Err(format!("this desktop can't show Mistle: {e}")),
             },
-            fine: globals
-                .bind(&handle, 1..=1, ())
-                .ok()
-                .zip(globals.bind(&handle, 1..=1, ()).ok()),
+            fine: globals.bind(&handle, 1..=1, ()).ok(),
+            scales: globals.bind(&handle, 1..=1, ()).ok(),
             veils: globals.bind(&handle, 1..=1, ()).ok(),
             colours: globals
                 .bind(&handle, 1..=1, ())
@@ -343,9 +417,9 @@ impl Overlay {
             idle: globals
                 .bind(&handle, 1..=1, ())
                 .ok()
-                .zip(seat.clone())
+                .zip(seat)
                 .map(|(notifier, seat)| idle::Idle::new(notifier, seat)),
-            hand: seat.map(|seat| hand::Hand::new(seat, globals.bind(&handle, 1..=1, ()).ok())),
+            hand,
             keys: keys::Keys::default(),
             gone: Vec::new(),
             covers: 0,
@@ -475,7 +549,7 @@ impl Overlay {
                 window.set_title(format!("{name} {top} {}", output.name));
                 window.set_app_id(LAYER.into());
                 // GNOME maximises a window this large if it can grow.
-                if let Some([width, height]) = output.points.map(|p| p.map(|n| n as i32)) {
+                if let Some([width, height]) = output.extent.points().map(|p| p.map(|n| n as i32)) {
                     let height = match place {
                         Place::Sky([_, rows]) => rows as i32,
                         _ => height,
@@ -489,12 +563,15 @@ impl Overlay {
         let nothing = state.compositor.create_region(&handle, ());
         surface.set_input_region(Some(&nothing));
         nothing.destroy();
-        let fine = state.fine.as_ref().map(|(viewporter, scales)| {
-            (
-                viewporter.get_viewport(&surface, &handle, ()),
-                scales.get_fractional_scale(&surface, &handle, id),
-            )
-        });
+        let fine = state.fine.as_ref();
+        let fine = fine.map(|viewporter| viewporter.get_viewport(&surface, &handle, ()));
+        let scales = state.scales.as_ref().filter(|_| fine.is_some());
+        let tells = scales.map(|scales| scales.get_fractional_scale(&surface, &handle, id));
+        // Without that word the output's own scale has to do.
+        let scale = match (&fine, &tells) {
+            (Some(_), None) => WHOLE * output.extent.scale.max(1),
+            _ => WHOLE,
+        };
         let veils = state.veils.as_ref();
         let veil = veils.map(|v| v.get_surface(&surface, &handle, ()));
         surface.commit();
@@ -504,8 +581,9 @@ impl Overlay {
             surface,
             role,
             fine,
+            tells,
             veil,
-            scale: WHOLE,
+            scale,
             points: None,
             shown: None,
             waiting: false,
@@ -737,16 +815,8 @@ impl Dispatch<XdgSurface, u32> for State {
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             surface.ack_configure(serial);
-            let room = state.outputs.iter().find_map(|output| {
-                let cover = output.covers.iter().flatten().find(|c| c.id == id)?;
-                let [width, height] = output.points?;
-                Some(match cover.place {
-                    Place::Sky([_, rows]) => [width, rows],
-                    _ => [width, height],
-                })
-            });
-            if let Some(cover) = state.cover(id) {
-                cover.points = room;
+            if let Some(output) = state.outputs.iter_mut().find(|o| o.holds(id)) {
+                output.fit();
             }
         }
     }
@@ -766,7 +836,7 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
         };
         match event {
             zxdg_output_v1::Event::LogicalSize { width, height } => {
-                output.points = Some([width, height].map(|n| n.max(0) as u32));
+                output.extent.logical = [width, height].map(|n| n.max(0) as u32);
             }
             zxdg_output_v1::Event::Name { name } if output.name.is_empty() => output.name = name,
             _ => {}
@@ -849,15 +919,35 @@ impl Dispatch<WlOutput, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let gnome = matches!(state.shell, Shell::Windows(..));
         let Some(known) = state.outputs.iter_mut().find(|o| &o.output == output) else {
             return;
         };
         match event {
             wl_output::Event::Name { name } => known.name = name,
             wl_output::Event::Description { description } => known.description = description,
-            wl_output::Event::Geometry { make, model, .. } => {
+            wl_output::Event::Geometry {
+                make,
+                model,
+                transform,
+                ..
+            } => {
                 (known.make, known.model) = (make, model);
+                // Every other one is a quarter turn.
+                let turn = transform.into_result().map_or(0, u32::from);
+                known.extent.turned = turn % 2 == 1;
             }
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => {
+                known.extent.pixels = [width, height].map(|n| n.max(0) as u32);
+            }
+            wl_output::Event::Scale { factor } => known.extent.scale = factor.max(1) as u32,
+            // All of the above has come.
+            wl_output::Event::Done if gnome => known.fit(),
             _ => {}
         }
     }
@@ -903,3 +993,36 @@ delegate_noop!(State: ignore WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ignore WpViewporter);
 delegate_noop!(State: ignore WpViewport);
 delegate_noop!(State: ignore WpFractionalScaleManagerV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_output_measured_in_pixels_has_fewer_points() {
+        let extent = |logical, pixels, turned, scale| Extent {
+            logical,
+            pixels,
+            turned,
+            scale,
+        };
+        let points = |extent: Extent| extent.points();
+        let large = [3200, 2000];
+        assert_eq!(points(extent(large, large, false, 2)), Some([1600, 1000]));
+        assert_eq!(
+            points(extent([1600, 1000], large, false, 2)),
+            Some([1600, 1000])
+        );
+        assert_eq!(points(extent(large, large, false, 1)), Some(large));
+        // One and a half pixels to a point count as two.
+        assert_eq!(
+            points(extent([2133, 1333], large, false, 2)),
+            Some([2133, 1333])
+        );
+        assert_eq!(
+            points(extent([2000, 3200], large, true, 2)),
+            Some([1000, 1600])
+        );
+        assert_eq!(points(Extent::default()), None);
+    }
+}

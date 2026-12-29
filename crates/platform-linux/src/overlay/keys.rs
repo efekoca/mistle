@@ -93,7 +93,7 @@ impl Overlay {
                 _ => KeyboardInteractivity::Exclusive,
             });
             let view = state.fine.as_ref();
-            let view = view.map(|(viewporter, _)| viewporter.get_viewport(&surface, &handle, ()));
+            let view = view.map(|viewporter| viewporter.get_viewport(&surface, &handle, ()));
             surface.commit();
             state.keys.sheets.push(Sheet {
                 output: output.id,

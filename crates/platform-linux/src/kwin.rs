@@ -1,5 +1,6 @@
-//! Window frames from KWin. A script loaded into KWin at run time reports every window over
-//! D-Bus: a full list when windows come, go or restack, and one window as it moves.
+//! Window frames from the desktop. A script loaded into KWin at run time, or the extension in
+//! GNOME, reports every window over D-Bus: a full list when windows come, go or restack, and one
+//! window as it moves.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -93,6 +94,10 @@ pub struct Reported {
     /// Tucked away by KWin, like a panel that hides itself.
     #[serde(default)]
     pub hidden: bool,
+    /// How far above the edge a dock floats, where the desktop says so. Then its frame goes from
+    /// its top down to the edge.
+    #[serde(default)]
+    pub gap: Option<f64>,
     /// On the current virtual desktop and activity.
     pub here: bool,
     /// Has the keyboard.
@@ -343,9 +348,9 @@ impl Windows {
             self.known
                 .iter()
                 .filter(move |k| k.window.kind == kind && self.shown(&k.window))
-                .map(|k| k.window.frame().relative_to(screen))
+                .map(|k| (k.window.frame().relative_to(screen), k.window.gap))
         };
-        let frame = shown(Kind::Dock).find(|f| {
+        let (frame, gap) = shown(Kind::Dock).find(|(f, _)| {
             f.width > f.height
                 && f.x < screen.width
                 && f.x + f.width > 0.0
@@ -356,8 +361,11 @@ impl Windows {
         if reserved <= 0.0 {
             return None;
         }
+        if let Some(gap) = gap {
+            return Some(Bar { rect: frame, gap });
+        }
         let margin = ((frame.height - reserved) / 2.0).max(0.0);
-        let near = shown(Kind::App).any(|w| w.intersects(&frame));
+        let near = shown(Kind::App).any(|(w, _)| w.intersects(&frame));
         let (gap, height) = if near {
             (0.0, reserved)
         } else {
@@ -609,6 +617,19 @@ mod tests {
         floating.screens[0].area = Some([0.0, 0.0, 1600.0, 1000.0]);
         windows.report(floating, 4.0);
         assert_eq!(windows.panel(&SCREEN), None, "one that hides itself");
+    }
+
+    #[test]
+    fn a_dock_that_says_how_it_floats_is_taken_at_its_word() {
+        let (mut windows, report) = listed();
+        let mut dock = with(&report, "{k}", |k| {
+            (k.x, k.y, k.w, k.h) = (500.0, 924.0, 600.0, 76.0);
+            k.gap = Some(10.0);
+        });
+        dock.screens[0].area = Some([0.0, 32.0, 1600.0, 884.0]);
+        windows.report(dock, 2.0);
+        let rect = Rect::new(500.0, 924.0, 600.0, 76.0);
+        assert_eq!(windows.panel(&SCREEN), Some(Bar { rect, gap: 10.0 }));
     }
 
     #[test]

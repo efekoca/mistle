@@ -9,7 +9,7 @@ use crate::update::Offer;
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
-pub use bus::{Tray, last_word};
+pub use bus::{Tray, ask, last_word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -96,8 +96,14 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// `cats` when there is one to let in.
-    pub fn new(panel: &Panel, settings: &Settings, cats: bool, offer: Offer) -> Self {
+    /// `cats` when there is one to let in. The desktop calls what lies along its bottom a `shelf`.
+    pub fn new(
+        panel: &Panel,
+        settings: &Settings,
+        cats: bool,
+        offer: Offer,
+        shelf: &'static str,
+    ) -> Self {
         let say = |text: String| Entry::Item {
             text,
             mark: Mark::None,
@@ -106,11 +112,10 @@ impl Shown {
         };
         let item = |b: Button, mark| Entry::Item {
             text: match b.action {
-                Action::Dock => "Panel Support",
-                Action::Remove => "Remove Snowballs",
-                _ => b.label,
-            }
-            .into(),
+                Action::Dock => format!("{shelf} Support"),
+                Action::Remove => "Remove Snowballs".into(),
+                _ => b.label.into(),
+            },
             mark,
             action: Some(Choice::Panel(b.action)),
             enabled: b.availability == Availability::Enabled,
@@ -195,7 +200,7 @@ mod tests {
             else_hidden: state == State::Paused,
         };
         let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
-        Shown::new(&panel, settings, true, Offer::None)
+        Shown::new(&panel, settings, true, Offer::None, "Panel")
     }
 
     fn texts(entries: &[Entry]) -> Vec<&str> {

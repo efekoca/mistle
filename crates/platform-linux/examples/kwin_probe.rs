@@ -53,6 +53,7 @@ fn main() {
                     println!("  {} {} {} {} {}", w.id, f.x, f.y, f.width, f.height);
                 }
             }
+            Ok((_, Event::Here(_) | Event::Escaped | Event::Chosen(..))) => {}
             Ok((at, Event::Moved(w))) => {
                 moves += 1;
                 late.push(at - w.t);

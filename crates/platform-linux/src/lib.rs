@@ -11,6 +11,7 @@ pub mod control;
 pub mod crash;
 pub mod desktop;
 pub mod games;
+pub mod gnome;
 pub mod hesper;
 pub mod hide;
 #[cfg(unix)]

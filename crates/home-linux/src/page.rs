@@ -34,6 +34,26 @@ const CARD: [(&str, &str); 2] = [
     ),
 ];
 
+/// Without `:has()`, which the web engine of Qt 6.4 doesn't know.
+const PLAIN: [(&str, &str); 4] = [
+    (
+        ".segments.tabs:has(> :nth-child(4):last-child)",
+        ".segments.tabs.four",
+    ),
+    (
+        "  if (kind !== \"text\") classes.push(kind);\n",
+        "  if (kind !== \"text\") classes.push(kind);\n  if (isTabs && choices.length === 4) classes.push(\"four\");\n",
+    ),
+    (
+        ".postcard-stage:has(.postcard-canvas.portrait)",
+        ".postcard-stage.portrait",
+    ),
+    (
+        "className: \"postcard-stage\",",
+        "className: postcard.aspect === \"portrait\" ? \"postcard-stage portrait\" : \"postcard-stage\",",
+    ),
+];
+
 /// Where the files that came with the program are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folders {
@@ -89,13 +109,16 @@ pub(crate) fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 fn placed(text: &str) -> Cow<'_, str> {
-    (PLACES.iter().chain(&CARD)).fold(text.into(), |text: Cow<'_, str>, (there, here)| {
-        if text.contains(there) {
-            text.replace(there, here).into()
-        } else {
-            text
-        }
-    })
+    (PLACES.iter().chain(&CARD).chain(&PLAIN)).fold(
+        text.into(),
+        |text: Cow<'_, str>, (there, here)| {
+            if text.contains(there) {
+                text.replace(there, here).into()
+            } else {
+                text
+            }
+        },
+    )
 }
 
 fn kind(path: &str) -> Option<&'static str> {
@@ -125,8 +148,19 @@ mod tests {
 
     #[test]
     fn every_piece_that_changes_is_still_on_the_page() {
-        for (there, _) in PLACES.iter().chain(&CARD) {
+        for (there, _) in PLACES.iter().chain(&CARD).chain(&PLAIN) {
             assert!(sources().any(|(_, text)| text.contains(there)), "{there}");
+        }
+    }
+
+    #[test]
+    fn the_page_asks_for_nothing_that_the_oldest_engine_lacks() {
+        let folders = Folders::default();
+        for (name, _) in sources() {
+            let shown = text(&folders, name);
+            let newer = [":has(", "\n  scale:", "\n  translate:", "\n  rotate:"];
+            let found = newer.iter().find(|new| shown.contains(**new));
+            assert_eq!(found.filter(|_| name.ends_with(".css")), None, "{name}");
         }
     }
 

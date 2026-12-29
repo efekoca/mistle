@@ -1,7 +1,7 @@
 #!/bin/bash
 # Packs what scripts/stage-linux.sh laid out into an AppImage and a .deb.
 # Usage: scripts/package-linux.sh <stage> <out>
-# Runs on Debian 13, the oldest system the packages are for. Needs curl, dpkg-dev and squashfs-tools.
+# Runs on Debian 12, the oldest system the packages are for. Needs curl, dpkg-dev and squashfs-tools.
 set -euo pipefail
 [[ $# == 2 && -x "$1/bin/mistle" ]] || { echo "Usage: scripts/package-linux.sh <stage> <out>" >&2; exit 1; }
 stage=$(cd "$1" && pwd)
@@ -57,7 +57,7 @@ Maintainer: Efe Koca <efekoca@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $needs, libvulkan1, libwayland-client0
 Recommends: mesa-vulkan-drivers | vulkan-icd, curl | wget, libpulse0, xdg-utils
-Suggests: plasma-desktop
+Suggests: plasma-desktop | gnome-shell
 Section: x11
 Priority: optional
 Homepage: https://getmistle.app
@@ -66,7 +66,8 @@ Description: Snow for your desktop
  bottom of the screen. Roll snowballs, build snowmen, decorate a tree, and
  watch a cat play with them. Clicks go straight through.
  .
- Mistle needs KDE Plasma on Wayland and a graphics driver with Vulkan.
+ Mistle needs KDE Plasma 6.3 or GNOME 43 or later on Wayland, and a graphics
+ driver with Vulkan.
 CONTROL
 (cd "$root" && find usr -type f -printf '%P\0' | sort -z | sed -z 's|^|usr/|' | xargs -0 md5sum) > "$root/DEBIAN/md5sums"
 chmod -R u+rwX,go+rX,go-w "$root"

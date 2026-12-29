@@ -1,5 +1,6 @@
 //! Programs that Mistle starts.
 
+use std::io;
 use std::process::Command;
 
 /// The program is told when the session ends. The agent holds those signals back for its loop, and
@@ -7,14 +8,23 @@ use std::process::Command;
 #[cfg(unix)]
 pub fn heeding(command: &mut Command) -> &mut Command {
     use std::os::unix::process::CommandExt;
-    // SAFETY: plain calls, allowed between fork and exec; `sigemptyset` initialises the set.
+    // SAFETY: what `heed` calls is allowed between fork and exec.
     unsafe {
         command.pre_exec(|| {
-            let mut none = std::mem::zeroed::<libc::sigset_t>();
-            libc::sigemptyset(&mut none);
-            libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-            Ok(())
+            heed();
+            io::Result::Ok(())
         })
+    }
+}
+
+/// Has the signals that end a session end this program again, unless they are handled.
+#[cfg(unix)]
+pub fn heed() {
+    // SAFETY: plain calls; `sigemptyset` initialises the set.
+    unsafe {
+        let mut none = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigemptyset(&mut none);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
     }
 }
 
