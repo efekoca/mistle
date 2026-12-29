@@ -164,11 +164,12 @@ impl Tray {
             .name("tray".into())
             .spawn(move || {
                 let served = zbus::block_on(async move {
-                    let connection = connection::Builder::session()
-                        .serve_at(ITEM, item)
-                        .serve_at(MENU, menu)
-                        .build()
-                        .await?;
+                    let mut builder = connection::Builder::session();
+                    // Ubuntu's own extension finds these on the bus and would show them beside ours.
+                    if trays {
+                        builder = builder.serve_at(ITEM, item).serve_at(MENU, menu);
+                    }
+                    let connection = builder.build().await?;
                     let _ = ready.send(connection.clone());
                     if trays {
                         register(&connection).await?;
