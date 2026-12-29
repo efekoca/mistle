@@ -17,7 +17,7 @@ const SIZE: [u32; 2] = [480, 320];
 const FPS: f32 = 30.0;
 
 /// `None` skips the test on a machine without Vulkan, unless it has to have it.
-fn painter(test: &str) -> Option<Rc<Painter>> {
+pub fn painter(test: &str) -> Option<Rc<Painter>> {
     match Painter::new(None, None) {
         Ok(painter) => {
             println!("{test} draws on {}", painter.gpu.name);
@@ -159,8 +159,12 @@ fn a_finer_screen_shows_the_same_snow_in_more_pixels() {
     assert!((fine / coarse - 1.0).abs() < 0.1);
 }
 
-/// Writes premultiplied B, G, R, A as R, G, B, A to `target/stills`.
 fn write_png(bgra: &[u8], name: &str) {
+    write_png_of(SIZE, bgra, name);
+}
+
+/// Writes premultiplied B, G, R, A as R, G, B, A to `target/stills`.
+pub fn write_png_of(size: [u32; 2], bgra: &[u8], name: &str) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/stills");
     std::fs::create_dir_all(&dir).unwrap();
     let rgba: Vec<u8> = bgra
@@ -168,7 +172,7 @@ fn write_png(bgra: &[u8], name: &str) {
         .flat_map(|px| [px[2], px[1], px[0], px[3]])
         .collect();
     let file = std::fs::File::create(dir.join(name)).unwrap();
-    let mut encoder = png::Encoder::new(file, SIZE[0], SIZE[1]);
+    let mut encoder = png::Encoder::new(file, size[0], size[1]);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder

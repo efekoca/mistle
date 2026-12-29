@@ -1276,4 +1276,4 @@ impl Drop for Scene {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

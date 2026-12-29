@@ -131,6 +131,8 @@ mod tests {
     use effects_core::wallpaper::{Light, MotionScene};
     use effects_render::motion::artwork;
 
+    use crate::scene::tests::{painter, write_png_of};
+
     const SCREEN: [u32; 2] = [960, 540];
     const DRAWING: [u32; 2] = [3840, 2160];
 
@@ -151,9 +153,19 @@ mod tests {
         pixels.filter(|p| p[3] > 2).count() as f64 / count
     }
 
+    /// The part that shines green, as only the aurora does.
+    fn green(picture: &[u8]) -> f64 {
+        let pixels = picture.chunks_exact(4);
+        let count = pixels.len() as f64;
+        let shines = |p: &&[u8]| p[1] > p[0].max(p[2]).saturating_add(4);
+        pixels.filter(shines).count() as f64 / count
+    }
+
     #[test]
-    fn every_scene_moves_at_night_and_stays_faint_by_day() {
-        let painter = Painter::new(None, None).unwrap();
+    fn every_scene_moves_at_night_and_the_aurora_rests_by_day() {
+        let Some(painter) = painter("light") else {
+            return;
+        };
         let motion = Motion::new(&painter).unwrap();
         use MotionScene::*;
         for scene in [AuroraFjord, AlpineVillage, PineValley, LanternBridge] {
@@ -167,17 +179,26 @@ mod tests {
             // Premultiplied: no colour above its alpha.
             let bright = |p: &[u8]| p[..3].iter().all(|&c| c <= p[3].saturating_add(1));
             assert!(night.chunks_exact(4).all(bright), "{scene:?}");
-            let alpha =
-                |picture: &[u8]| -> u64 { picture.chunks_exact(4).map(|p| u64::from(p[3])).sum() };
-            if scene == AuroraFjord {
-                assert!(alpha(&light(&motion, scene, 780, 30.0)) < alpha(&night));
+            let day = light(&motion, scene, 780, 30.0);
+            for (picture, hour) in [(&night, "night"), (&day, "day")] {
+                let (covers, green) = (covered(picture), green(picture));
+                println!("{scene:?} by {hour}: covers {covers:.4}, green {green:.4}");
+                write_png_of(
+                    SCREEN,
+                    picture,
+                    &format!("linux_light_{scene:?}_{hour}.png"),
+                );
             }
+            assert_eq!(green(&night) > 0.01, scene == AuroraFjord, "{scene:?}");
+            assert_eq!(green(&day), 0.0, "{scene:?}");
         }
     }
 
     #[test]
     fn geese_cross_their_strip_of_the_sky() {
-        let painter = Painter::new(None, None).unwrap();
+        let Some(painter) = painter("geese") else {
+            return;
+        };
         let motion = Motion::new(&painter).unwrap();
         let screen = SCREEN.map(|n| n as f32);
         let mut watch = Watch::default();
