@@ -77,7 +77,7 @@ const WORDS: [(&str, &str); 28] = [
 ];
 
 /// And in GNOME, which has docks where Plasma has panels, and a top bar in place of the tray.
-const IN_GNOME: [(&str, &str); 9] = [
+const IN_GNOME: [(&str, &str); 11] = [
     (
         "the top edge of the panel",
         "the top edge of a dock at the bottom of the screen",
@@ -90,6 +90,14 @@ const IN_GNOME: [(&str, &str); 9] = [
     ("the tray icon", "the icon in the top bar"),
     ("the system tray", "the top bar"),
     ("System Tray", "Top Bar"),
+    (
+        "If you use the AppImage, delete the file.",
+        "If you use the AppImage, delete the file. Without Mistle its GNOME extension does nothing; you can remove it in the Extensions app.",
+    ),
+    (
+        "with your software manager, or delete its AppImage.",
+        "with your software manager, or delete its AppImage. You can remove its GNOME extension in the Extensions app.",
+    ),
 ];
 
 pub fn here(text: &str) -> Cow<'_, str> {

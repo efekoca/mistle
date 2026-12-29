@@ -328,10 +328,9 @@ class Mistle {
             ["notify::above", soon],
             ["workspace-changed", soon],
             ["notify::wm-class", () => this._take(w)],
-            // The keyboard must not go back to it from here on: GNOME would fall over that.
-            ["unmanaging", () => (this._last = this._last === w ? null : this._last)],
+            // From here on it must not get the keyboard back.
             [
-                "unmanaged",
+                "unmanaging",
                 () => {
                     this._forget(w);
                     this._soon();
@@ -345,7 +344,8 @@ class Mistle {
     }
 
     _forget(w) {
-        const { move } = this._watched.get(w);
+        const { ids, move } = this._watched.get(w);
+        for (const id of ids) w.disconnect(id);
         if (move) GLib.source_remove(move);
         this._watched.delete(w);
         this._layers.delete(w);
@@ -418,7 +418,11 @@ class Mistle {
             return;
         }
         const workspace = global.workspace_manager.get_active_workspace();
-        const fits = o => o && !isOurs(o) && !o.minimized && o.located_on_workspace(workspace);
+        const fits = o =>
+            this._watched.has(o) &&
+            !isOurs(o) &&
+            !o.minimized &&
+            o.located_on_workspace(workspace);
         const others = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, workspace);
         const next = [this._last, ...others].find(fits);
         const time = global.display.get_current_time_roundtrip();
