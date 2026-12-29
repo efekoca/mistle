@@ -6,13 +6,13 @@ Mistle brings weather to your desktop. Snow falls over everything you have open,
 
 It's free, it needs no account and it never asks to record your screen.
 
-**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
+**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Download for Windows](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
 
 ![Snow on two windows and the Dock, where Kiri and a snowman sit next to a decorated tree](.github/media/desktop.webp)
 
 ## What it does
 
-- **Snow with somewhere to land.** It collects on window tops, the Dock and the bottom of the screen. Sweep it with the pointer, or call the little plow.
+- **Snow with somewhere to land.** It collects on window tops, the Dock or the taskbar, and the bottom of the screen. Sweep it with the pointer, or call the little plow.
 - **Weather that changes by itself.** Let snow and wind come and go, or stop the falling snow and keep the rest.
 - **Snow you can work under.** It fades in front of your windows, so text stays easy to read. A slider sets how much of it shows.
 - **Things to build.** Roll a snowball and it grows. Stack two or three for a snowman. Drop either from high up and it falls apart.
@@ -25,7 +25,7 @@ Clicks go straight through the snow to the app underneath. Mistle stops drawing 
 
 ## Kiri
 
-Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs up a tree or a window nearby and watches it go by. You can pick Kiri up, choose one of four coats and change the name. Put out a gift box and Kiri naps in it. Turn on the purr and you hear a real cat while you pet Kiri.
+Kiri is a 3D cat who walks along your windows and the Dock or the taskbar, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs up a tree or a window nearby and watches it go by. You can pick Kiri up, choose one of four coats and change the name. Put out a gift box and Kiri naps in it. Turn on the purr and you hear a real cat while you pet Kiri.
 
 ![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
 
@@ -39,9 +39,9 @@ Four winter scenes follow the time of day and never stand still. Clouds, mist an
 
 **Mac.** You need macOS 14 or later, on Apple silicon or Intel. [Download Mistle.dmg](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg), open it and drag Mistle to Applications. When there's a new version, Mistle tells you and installs it once you say yes.
 
-**Windows.** The Windows version lives in this repository as well. It works, but it isn't ready to download yet.
+**Windows.** You need Windows 11, or Windows 10 version 2004 or later, on an Intel, AMD or ARM processor. [Get Mistle from the Microsoft Store](https://apps.microsoft.com/detail/9NFV7KSD8BFF). The Store installs new versions for you.
 
-If you ever want to remove Mistle, open the General tab in Settings and choose Prepare to Remove Mistle first. That puts your own wallpaper back before you delete the app.
+If you ever want to remove Mistle, open the General tab in Settings first and choose Prepare to Remove Mistle, or Prepare to Uninstall on Windows. That puts your own wallpaper back before the app goes.
 
 ## How it's built
 
@@ -85,7 +85,7 @@ Kiri's rendered frames are too large for Git, so a source build runs without the
 
 ## Privacy
 
-Mistle reads where your windows are, not what's in them. It doesn't collect anything. The only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off. [PRIVACY.md](PRIVACY.md) has the details.
+Mistle reads where your windows are, not what's in them. It doesn't collect anything. On the Mac, the only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off. On Windows it asks nothing, because new versions come through the Store. [PRIVACY.md](PRIVACY.md) has the details.
 
 Found a security problem? Please [report it privately](SECURITY.md).
 

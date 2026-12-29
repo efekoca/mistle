@@ -26,10 +26,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px 24px;
+  gap: 16px 12px;
 }
 
-.hero-download span {
+.download-for {
+  white-space: nowrap;
+}
+
+.hero-download p {
   font-size: 0.9em;
   line-height: 1.38;
   text-wrap: balance;
@@ -52,6 +56,13 @@
   transition:
     transform 0.12s,
     color 0.12s linear 0.2s;
+}
+
+@media (max-width: 380px) {
+  .button {
+    gap: 8px;
+    padding: 0 18px 0 14px;
+  }
 }
 
 .button::before,

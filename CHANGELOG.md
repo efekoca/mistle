@@ -23,7 +23,7 @@ Kiri sleeps in the Cozy Box, and Mistle comes to Windows.
 - When you turn the Cozy Box on for the first time while windows are open, it still stands where Kiri has room to get in and out.
 - The recording behind Kiri's Purr no longer has a faint hiss.
 - On the Mac, you can close the settings window while a clip is being saved. Before, the clip was lost.
-- This is the first version for Windows. It runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac. You will find it in the Microsoft Store once it has passed the review there.
+- This is the first version for Windows. It runs on Windows 10 (version 2004 or later) and Windows 11, with an Intel, AMD or ARM processor. It has the same snow, objects, wallpapers and cat as on the Mac. You can get it from the [Microsoft Store](https://apps.microsoft.com/detail/9NFV7KSD8BFF).
 
 There was no version 1.1.3.
 
