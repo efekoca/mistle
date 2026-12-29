@@ -19,8 +19,8 @@ cp "$scripts/release.sh" scripts/
 stub "$tmp/bin/cargo" '[[ -z "${MISTLE_CAT_CAPTURES-}" ]] || exit 1; echo "$name $1" >> "$STEPS"'
 stub "$tmp/bin/gh" '[[ "$2" != view ]] || { [[ -e "$HOME/draft" ]]; exit; }
 echo "gh $2" >> "$STEPS"; touch "$HOME/draft"; [[ ! -e "$HOME/fail-upload" ]] || exit 1
-for f in "$@"; do [[ "$f" != /* || -f "$f" ]] || exit 1; done
-printf "%s\n" "${@##*/}" > "$HOME/sent"; cp "${@: -1}" "$HOME/sums"'
+for f in "$@"; do f=${f%%#*}; [[ "$f" != /* || -f "$f" ]] || exit 1; echo "${f##*/}"; done > "$HOME/sent"
+cp "${@: -1}" "$HOME/sums"'
 stub scripts/notices.py :
 stub scripts/bundle.sh '[[ "$VERSION" == 0.1.0 ]] || exit 1; mkdir -p "$2"; echo bundle >> "$STEPS"'
 stub scripts/test-bundle-updates.sh 'echo updates >> "$STEPS"'

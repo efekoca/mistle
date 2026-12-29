@@ -70,11 +70,10 @@ files=()
 while IFS= read -r name; do files+=("$archive/$name"); done \
     < <(grep -o "/$tag/[^\"]*" "$archive/appcast.xml" | sed 's|.*/||' | sort -u)
 [[ " ${files[*]} " == *" $dmg "* ]] || fail "The feed does not offer $dmg."
-# The website links to releases/latest/download/Mistle.dmg, a name that no version changes.
-files+=("$signed")
-shasum -a 256 "${files[@]}" | sed 's|  .*/|  |' > "$work/SHA256SUMS"
+shasum -a 256 "${files[@]}" "$signed" | sed 's|  .*/|  |' > "$work/SHA256SUMS"
+# The website links to releases/latest/download/Mistle.dmg, a name that no version changes, and
 # getmistle.app/appcast.xml redirects to releases/latest/download/appcast.xml.
-files+=("$archive/appcast.xml" "$work/SHA256SUMS")
+files+=("$signed#Mac: Mistle.dmg" "$archive/appcast.xml" "$work/SHA256SUMS")
 if gh release view "$tag" >/dev/null 2>&1; then
     gh release upload "$tag" --clobber "${files[@]}"
 else
