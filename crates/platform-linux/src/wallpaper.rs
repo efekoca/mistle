@@ -57,6 +57,10 @@ pub trait Shell {
     fn fill(&self) -> &'static str {
         FILL
     }
+    /// The name of its settings.
+    fn settings(&self) -> &'static str {
+        "System Settings"
+    }
     fn desks(&self) -> Result<Vec<Desk>, String>;
     fn dress(&self, id: u32, look: &Look) -> Result<(), String>;
 }
@@ -96,6 +100,10 @@ impl Desktops {
 impl Shell for Desktops {
     fn fill(&self) -> &'static str {
         self.shell().fill()
+    }
+
+    fn settings(&self) -> &'static str {
+        self.shell().settings()
     }
 
     fn desks(&self) -> Result<Vec<Desk>, String> {
@@ -402,7 +410,10 @@ impl<S: Shell> Wallpapers<S> {
         };
         let done = Plan::prepare(next, old.wallpaper, &displays, readable)
             .and_then(|plan| plan.execute(old, current, persist, set))
-            .map_err(|e| e.replace("this Mac", "this computer"));
+            .map_err(|e| {
+                e.replace("this Mac", "this computer")
+                    .replace("System Settings", self.shell.settings())
+            });
         self.look_again();
         if done.is_ok() {
             self.hour = scene.and_then(|scene| self.hour_of(&scene, now));

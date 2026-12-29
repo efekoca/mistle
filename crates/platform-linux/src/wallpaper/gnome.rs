@@ -65,6 +65,10 @@ impl Shell for Gnome {
         FILL
     }
 
+    fn settings(&self) -> &'static str {
+        "Settings"
+    }
+
     fn desks(&self) -> Result<Vec<Desk>, String> {
         let mut told = KEYS.map(|key| crate::gnome::gsettings(&["get", SCHEMA, key]));
         if let Some(Err(e)) = told.iter_mut().find(|t| t.is_err()) {
