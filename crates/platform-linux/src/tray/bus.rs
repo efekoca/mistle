@@ -129,8 +129,8 @@ pub struct Tray {
     connection: Connection,
     /// Where the menu goes in GNOME, and its icon.
     gnome: Option<(gnome::Shell, String)>,
-    /// The number of the last notification: the next one takes its place.
-    note: Arc<Mutex<u32>>,
+    /// The number and title of the last notification: the next one takes its place.
+    note: Arc<Mutex<(u32, String)>>,
 }
 
 impl Tray {
@@ -229,9 +229,29 @@ impl Tray {
         // The service that shows it may have to start first.
         thread::spawn(move || {
             let mut last = last.lock().expect("no panic while held");
-            match zbus::block_on(notify(&connection, *last, &title, &more, None)) {
-                Ok(number) => *last = number,
+            match zbus::block_on(notify(&connection, last.0, &title, &more, None)) {
+                Ok(number) => *last = (number, title),
                 Err(e) => eprintln!("{title}. {more} (no notification: {e})"),
+            }
+        });
+    }
+
+    /// Takes the last notification away if it has this title, which no longer holds.
+    pub fn take_back(&self, title: &'static str) {
+        let (connection, last) = (self.connection.clone(), self.note.clone());
+        thread::spawn(move || {
+            let last = last.lock().expect("no panic while held");
+            if last.1 == title {
+                let ((name, path), number) = (NOTES, (last.0,));
+                let gone = connection.call_method(
+                    Some(name),
+                    path,
+                    Some(name),
+                    "CloseNotification",
+                    &number,
+                );
+                // It may have gone by itself.
+                let _ = zbus::block_on(gone);
             }
         });
     }
