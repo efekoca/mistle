@@ -328,6 +328,8 @@ class Mistle {
             ["notify::above", soon],
             ["workspace-changed", soon],
             ["notify::wm-class", () => this._take(w)],
+            // The keyboard must not go back to it from here on: GNOME would fall over that.
+            ["unmanaging", () => (this._last = this._last === w ? null : this._last)],
             [
                 "unmanaged",
                 () => {
