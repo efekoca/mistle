@@ -29,7 +29,7 @@ pub fn heed() {
 }
 
 /// Whether one of these signals waits for an agent that isn't in its loop.
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub fn is_told_to_end() -> bool {
     // SAFETY: plain calls; `sigpending` fills in the set.
     unsafe {
