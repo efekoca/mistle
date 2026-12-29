@@ -33,7 +33,8 @@ impl App {
             empty: false,
         });
         self.changed = true;
-        self.tell(if self.overlay.has_keyboard() {
+        // GNOME's extension takes the key for itself.
+        self.tell(if crate::gnome::here() || self.overlay.has_keyboard() {
             "Everything else is hidden. Press Esc to show it again."
         } else {
             "Everything else is hidden. Choose Show Everything from the Mistle icon to bring it back."

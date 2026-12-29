@@ -416,7 +416,7 @@ class Mistle {
             return;
         }
         const workspace = global.workspace_manager.get_active_workspace();
-        const fits = o => o && !o.minimized && o.located_on_workspace(workspace);
+        const fits = o => o && !isOurs(o) && !o.minimized && o.located_on_workspace(workspace);
         const others = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, workspace);
         const next = [this._last, ...others].find(fits);
         const time = global.display.get_current_time_roundtrip();

@@ -121,11 +121,13 @@ pub fn enter() -> Result<(), Door> {
 
 async fn find(started: bool) -> Result<(), Door> {
     let bus = connect().await?;
-    let version: OwnedVariant = {
-        let get = (NAME, "ShellVersion");
-        let properties = Some("org.freedesktop.DBus.Properties");
-        let answer = bus.call_method(Some(NAME), "/org/gnome/Shell", properties, "Get", &get);
-        answer.await?.body().deserialize()?
+    let start = Instant::now();
+    let version = loop {
+        match version(&bus).await {
+            // GNOME starts the extension, and this with it, before it can answer.
+            Err(_) if start.elapsed() < PATIENCE => thread::sleep(Duration::from_millis(200)),
+            version => break version?,
+        }
     };
     let major = match &*version {
         Variant::Str(version) => major(version),
@@ -172,6 +174,13 @@ async fn find(started: bool) -> Result<(), Door> {
     }
     turn_on().map_err(zbus::Error::Failure)?;
     Err(Door::Later)
+}
+
+async fn version(bus: &Connection) -> zbus::Result<OwnedVariant> {
+    let get = (NAME, "ShellVersion");
+    let properties = Some("org.freedesktop.DBus.Properties");
+    let answer = bus.call_method(Some(NAME), "/org/gnome/Shell", properties, "Get", &get);
+    answer.await?.body().deserialize()
 }
 
 fn folder() -> PathBuf {
