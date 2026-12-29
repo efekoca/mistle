@@ -62,7 +62,7 @@ const WORDS: [(&str, &str); 28] = [
     ("Taskbar Support", "Panel Support"),
     ("Windows & Taskbar", "Windows & Panel"),
     ("Window & taskbar layout", "Window & panel layout"),
-    ("Windows tells Mistle", "the desktop tells Mistle"),
+    ("Windows tells Mistle", "The desktop tells Mistle"),
     ("the Windows clipboard", "the clipboard"),
     ("Windows Power Saver", "Power Save mode"),
     ("in Power Saver", "in Power Save mode"),
@@ -76,8 +76,8 @@ const WORDS: [(&str, &str); 28] = [
     ("Mistle Home for Windows", "Mistle Home"),
 ];
 
-/// And in GNOME, which has docks where Plasma has panels.
-const IN_GNOME: [(&str, &str); 6] = [
+/// And in GNOME, which has docks where Plasma has panels, and a top bar in place of the tray.
+const IN_GNOME: [(&str, &str); 9] = [
     (
         "the top edge of the panel",
         "the top edge of a dock at the bottom of the screen",
@@ -87,6 +87,9 @@ const IN_GNOME: [(&str, &str); 6] = [
     ("the panel", "the dock"),
     ("Panel Support", "Dock Support"),
     ("Windows & Panel", "Windows & Dock"),
+    ("the tray icon", "the icon in the top bar"),
+    ("the system tray", "the top bar"),
+    ("System Tray", "Top Bar"),
 ];
 
 pub fn here(text: &str) -> Cow<'_, str> {
@@ -130,10 +133,17 @@ mod tests {
     }
 
     #[test]
-    fn gnomes_page_knows_no_panel() {
+    fn gnomes_page_knows_no_panel_and_no_tray() {
         for (name, text) in sources() {
             let shown = told(text, true);
-            for word in ["the panel", "Panel Support", "KWin", "Plasma"] {
+            for word in [
+                "the panel",
+                "Panel Support",
+                " tray",
+                " Tray",
+                "KWin",
+                "Plasma",
+            ] {
                 assert!(!shown.contains(word), "{name}: {word}");
             }
         }

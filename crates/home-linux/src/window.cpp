@@ -241,7 +241,8 @@ int home_run(const Hooks *to, const Start *start) {
     static char name[] = "mistle-home";
     static char *argv[] = {name, nullptr};
     QApplication app(argc, argv);
-    QApplication::setApplicationDisplayName(QStringLiteral("Mistle"));
+    // Through X the desktop knows the window by this one.
+    QApplication::setApplicationName(QStringLiteral("Mistle"));
     QGuiApplication::setDesktopFileName(QStringLiteral("app.getmistle.mistle"));
     // An AppImage isn't in the desktop's icon theme.
     const QString own = QCoreApplication::applicationDirPath() +
