@@ -60,8 +60,8 @@ mv sums SHA256SUMS
 gh release upload "$tag" --clobber ./*.blocks SHA256SUMS \
     "Mistle-x86_64.AppImage#Linux, Intel or AMD: Mistle-x86_64.AppImage" \
     "Mistle-aarch64.AppImage#Linux, ARM: Mistle-aarch64.AppImage" \
-    "mistle_amd64.deb#Debian and Kubuntu, Intel or AMD: mistle_amd64.deb" \
-    "mistle_arm64.deb#Debian and Kubuntu, ARM: mistle_arm64.deb"
+    "mistle_amd64.deb#Debian and Ubuntu, Intel or AMD: mistle_amd64.deb" \
+    "mistle_arm64.deb#Debian and Ubuntu, ARM: mistle_arm64.deb"
 gh release upload "$tag" --clobber linux-update.txt
 
 notes=$(gh release view "$tag" --json body --jq .body)
@@ -75,7 +75,7 @@ files="https://github.com/efekoca/mistle/releases/download/$tag"
 | Linux, Intel or AMD | [Mistle-x86_64.AppImage]($files/Mistle-x86_64.AppImage) |
 | Linux, ARM | [Mistle-aarch64.AppImage]($files/Mistle-aarch64.AppImage) |
 
-On Linux you need KDE Plasma 6.3 or later. GNOME, the usual desktop on Ubuntu and Debian, doesn't work yet. Most Linux computers have an Intel or AMD processor. On Debian 13 and Kubuntu 26.04 you can also take the .deb for [Intel or AMD]($files/mistle_amd64.deb) or for [ARM]($files/mistle_arm64.deb). The other files below are for updates.
+On Linux you need GNOME 43 or later, or KDE Plasma 6.3 or later. On GNOME, Mistle asks you to log out once, and it snows from the next login on. Most Linux computers have an Intel or AMD processor. On Debian 12, Ubuntu 24.04 and their later versions you can also take the .deb for [Intel or AMD]($files/mistle_amd64.deb) or for [ARM]($files/mistle_arm64.deb). The other files below are for updates.
 
 ### What's new
 
