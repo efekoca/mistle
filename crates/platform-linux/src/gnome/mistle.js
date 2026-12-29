@@ -8,7 +8,7 @@ const FACE = "app.getmistle.mistle.Windows";
 const LAYER = "app.getmistle.mistle.layer";
 const SERVES = `<node><interface name="app.getmistle.mistle.Gnome">
     <method name="Hello"><arg type="u" direction="out"/><arg type="b" direction="out"/></method>
-    <method name="Launch"><arg type="as" direction="in"/></method>
+    <method name="Launch"/>
 </interface></node>`;
 // The pointer is looked for this often, in milliseconds, and less often once it rests.
 const BEAT = 16;
@@ -88,14 +88,10 @@ class Mistle {
         this._last = this._moving = null;
     }
 
-    // Starts Mistle, which asked for it before the user had to log out for the extension's sake.
+    // Starts Mistle if it asked for that before the user logged out for the extension's sake.
     _begin() {
-        const folder = GLib.build_filenamev([GLib.get_user_config_dir(), "mistle", "after-login"]);
-        const note = Gio.File.new_for_path(folder);
         try {
-            const [, text] = note.load_contents(null);
-            note.delete(null);
-            this.Launch(JSON.parse(new TextDecoder().decode(text)));
+            this.Launch();
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) console.warn(`Mistle: ${e}`);
         }
@@ -106,7 +102,13 @@ class Mistle {
         return [VERSION, !isFree()];
     }
 
-    Launch(argv) {
+    // Starts what Mistle has written down, in a file so that nobody else on the bus has a say in it.
+    Launch() {
+        const path = GLib.build_filenamev([GLib.get_user_config_dir(), "mistle", "to-start"]);
+        const note = Gio.File.new_for_path(path);
+        const [, text] = note.load_contents(null);
+        note.delete(null);
+        const argv = JSON.parse(new TextDecoder().decode(text));
         const launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE);
         if (isFree()) {
             launcher.spawnv(argv);

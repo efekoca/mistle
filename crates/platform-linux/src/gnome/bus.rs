@@ -26,8 +26,8 @@ const ACTIVE: u32 = 1;
 const BROKEN: [u32; 2] = [3, 4];
 /// GNOME reads its extensions while the first programs of a session start.
 const PATIENCE: Duration = Duration::from_secs(8);
-/// The extension looks here when it comes, and starts the program that the file names.
-const AFTER_LOGIN: &str = "after-login";
+/// What the extension is to start, once: when it comes, and when Mistle asks.
+const TO_START: &str = "to-start";
 
 /// Whether the desktop is GNOME.
 pub fn here() -> bool {
@@ -86,8 +86,6 @@ impl Door {
 
 /// Has the extension start Mistle.
 fn launch(bus: &Connection) -> Result<(), String> {
-    let program = login::program().ok_or("the program isn't there any more")?;
-    let program = program.to_str().ok_or("the program's path is no text")?;
     // GNOME's own surroundings, which these are not part of.
     let text = |(name, value): (OsString, OsString)| {
         Some(format!(
@@ -99,12 +97,30 @@ fn launch(bus: &Connection) -> Result<(), String> {
     let ours = env::vars_os().filter_map(text);
     let mut words = vec!["env".to_owned()];
     words.extend(ours.filter(|pair| pair.starts_with("MISTLE_")));
-    words.push(program.to_owned());
+    words.push(program().map_err(|e| e.to_string())?);
     words.extend(env::args().skip(1));
+    let note = note(&words).map_err(|e| e.to_string())?;
     let (path, face) = OURS;
-    let words = (words,);
-    let asked = bus.call_method(Some(NAME), path, Some(face), "Launch", &words);
-    zbus::block_on(asked).map(drop).map_err(|e| e.to_string())
+    let asked = bus.call_method(Some(NAME), path, Some(face), "Launch", &());
+    zbus::block_on(asked).map(drop).map_err(|e| {
+        // Otherwise it would start at the next login.
+        let _ = fs::remove_file(note);
+        e.to_string()
+    })
+}
+
+fn program() -> io::Result<String> {
+    let program = login::program().ok_or(io::ErrorKind::NotFound)?;
+    let program = program.into_os_string().into_string();
+    program.map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+/// Writes down what the extension is to start.
+fn note(words: &[String]) -> io::Result<PathBuf> {
+    let path = profile::folder().join(TO_START);
+    fs::create_dir_all(profile::folder())?;
+    effects_core::replace_file(&path, &serde_json::to_vec(words)?)?;
+    Ok(path)
 }
 
 /// Sees to it that the extension is there and running.
@@ -240,7 +256,10 @@ fn turn_on() -> Result<(), String> {
 
 /// Asks the user to log out, and has Mistle start after the next login. Waits for the answer.
 fn log_in_again() {
-    if let Err(e) = note() {
+    // The desktop may start it then anyway.
+    if login::starts_mistle() != Some(true)
+        && let Err(e) = program().and_then(|program| note(&[program]))
+    {
         eprintln!("Mistle won't start by itself after the next login: {e}");
     }
     let out = crate::tray::ask(
@@ -265,18 +284,6 @@ fn log_in_again() {
             eprintln!("can't log out: {e}");
         }
     }
-}
-
-fn note() -> io::Result<()> {
-    // The desktop starts it then anyway.
-    if login::starts_mistle() == Some(true) {
-        return Ok(());
-    }
-    let program = login::program().ok_or(io::ErrorKind::NotFound)?;
-    let program = program.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::create_dir_all(profile::folder())?;
-    let words = serde_json::to_vec(&[program])?;
-    effects_core::replace_file(&profile::folder().join(AFTER_LOGIN), &words)
 }
 
 /// Speaks to the extension. What it is told holds until it is told otherwise, and it hears all of
