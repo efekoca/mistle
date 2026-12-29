@@ -94,6 +94,10 @@
   margin-top: 0.4em;
 }
 
+#linux {
+  scroll-margin-top: 1.5em;
+}
+
 .app-icon {
   position: absolute;
   z-index: 1;

@@ -6,7 +6,7 @@
     <title>Mistle: snow days for your desktop</title>
     <meta
       name="description"
-      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for Mac and Windows."
+      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for Mac and Windows, and in beta for Linux."
     />
     <link rel="canonical" href="https://getmistle.app/" />
     <meta name="theme-color" content="#0a5a50" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Snow days for your desktop" />
     <meta
       property="og:description"
-      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for Mac and Windows."
+      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for Mac and Windows, and in beta for Linux."
     />
     <meta property="og:image" content="https://getmistle.app/og.png" />
     <meta property="og:image:width" content="1200" />
@@ -50,7 +50,7 @@
         ],
         "image": "https://getmistle.app/og.png",
         "applicationCategory": "DesktopEnhancementApplication",
-        "operatingSystem": "macOS 14 or later, Windows 11, Windows 10 version 2004 or later",
+        "operatingSystem": "macOS 14 or later, Windows 11, Windows 10 version 2004 or later, Linux with KDE Plasma 6.3 or later",
         "downloadUrl": [
           "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
           "https://apps.microsoft.com/detail/9NFV7KSD8BFF"
@@ -132,7 +132,10 @@
                   <span class="system">Windows</span>
                 </span>
               </a>
-              <p>Free, for macOS&nbsp;14 or later and for Windows&nbsp;10 and&nbsp;11</p>
+              <p>
+                Free, for macOS&nbsp;14 or later, Windows&nbsp;10 and&nbsp;11, and
+                <a href="#linux">Linux in&nbsp;beta</a>
+              </p>
             </div>
           </div>
           <div class="window wardrobe js-only" data-snow="box" data-deep="62">
@@ -611,15 +614,15 @@
           <div>
             <dt>One question a day</dt>
             <dd>
-              On the Mac, Mistle asks the internet whether there is a new version. You can turn that
-              off, too. On Windows it doesn’t ask, because the Store looks after that.
+              On the Mac and on Linux, Mistle asks the internet whether there is a new version. You
+              can turn that off, too. On Windows it doesn’t ask, because the Store looks after that.
             </dd>
           </div>
           <div>
             <dt>One optional permission</dt>
             <dd>
               On the Mac, only Dock Support uses Accessibility, and only when you switch it on. On
-              Windows there is nothing to allow.
+              Windows and Linux there is nothing to allow.
             </dd>
           </div>
         </dl>
@@ -726,6 +729,19 @@
               <span class="system">Windows</span>
             </span>
           </a>
+          <p id="linux">
+            On Linux, Mistle is in beta. It needs KDE&nbsp;Plasma&nbsp;6.3 or later, in the Wayland
+            session. Get the AppImage for
+            <a href="{{latest}}/download/Mistle-x86_64.AppImage">x86_64</a>
+            or
+            <a href="{{latest}}/download/Mistle-aarch64.AppImage">ARM64</a>
+            and allow it to run. The
+            <a href="{{latest}}#assets">release page</a>
+            also has a .deb for Debian and Kubuntu. So far Mistle has only been tested on virtual
+            Linux machines, so please
+            <a href="https://github.com/efekoca/mistle/issues/new/choose">tell us</a>
+            if something goes wrong on yours.
+          </p>
         </div>
         <picture class="app-icon">
           <source
