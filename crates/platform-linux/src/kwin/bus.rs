@@ -10,7 +10,9 @@ use std::{env, fmt, fs};
 use zbus::export::ordered_stream::OrderedStreamExt;
 use zbus::{Connection, Proxy, connection, interface};
 
-use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, numbers, stowing};
+use super::{
+    INTERFACE, PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, numbers, stowing,
+};
 
 pub enum Event {
     Windows(Report),
@@ -44,6 +46,8 @@ type Pointer = Arc<Mutex<Option<[f64; 2]>>>;
 /// Keeps the scripts in KWin until it is dropped.
 pub struct Feed {
     connection: Connection,
+    /// Mistle's extension in GNOME says the same as the scripts do in KWin.
+    gnome: bool,
     pointer: Pointer,
     /// Whether to follow the pointer, as last asked for, and who sees to it: KWin may take its time.
     follows: bool,
@@ -65,8 +69,8 @@ impl Feed {
                     let served = serve(listener).await;
                     let bus = served.as_ref().ok().cloned();
                     let _ = ready.send(served);
-                    if let Some(bus) = bus {
-                        if let Err(e) = watch_desktop(&bus, &on).await {
+                    if let Some((bus, gnome)) = bus {
+                        if !gnome && let Err(e) = watch_desktop(&bus, &on).await {
                             eprintln!("can't tell when the desktop is shown: {e}");
                         }
                         std::future::pending::<()>().await;
@@ -74,7 +78,7 @@ impl Feed {
                 });
             })
             .map_err(|e| Error::Other(e.to_string()))?;
-        let connection = started
+        let (connection, gnome) = started
             .recv()
             .map_err(|_| Error::Other("the KWin thread ended".into()))??;
         let (follow, asked) = mpsc::channel();
@@ -88,7 +92,10 @@ impl Feed {
                     }
                     let _alone = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
                     let done = zbus::block_on(async {
-                        if on {
+                        if gnome {
+                            bus.emit_signal(None::<&str>, PATH, INTERFACE, "Follow", &(on,))
+                                .await
+                        } else if on {
                             load(&bus, &POINTER).await
                         } else {
                             unload(&bus, POINTER.name).await
@@ -102,6 +109,7 @@ impl Feed {
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(Self {
             connection,
+            gnome,
             pointer,
             follows: false,
             follow: Some((follow, follower)),
@@ -160,6 +168,9 @@ impl Drop for Feed {
             drop(follow);
             let _ = follower.join();
         }
+        if self.gnome {
+            return;
+        }
         let unloaded = zbus::block_on(async {
             unload(&self.connection, POINTER.name).await?;
             unload(&self.connection, WINDOWS.name).await
@@ -202,7 +213,7 @@ impl Listener {
     }
 }
 
-async fn serve(listener: Listener) -> Result<Connection, Error> {
+async fn serve(listener: Listener) -> Result<(Connection, bool), Error> {
     // By default a second Mistle would take the name, and the reports, from the first.
     let connection = connection::Builder::session()
         .name(SERVICE)
@@ -215,10 +226,21 @@ async fn serve(listener: Listener) -> Result<Connection, Error> {
             zbus::Error::NameTaken => Error::Taken,
             e => Error::Other(format!("claim {SERVICE} on the session bus: {e}")),
         })?;
-    load(&connection, &WINDOWS)
-        .await
-        .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
-    Ok(connection)
+    let gnome = is_there(&connection, "org.gnome.Shell").await;
+    if !gnome {
+        load(&connection, &WINDOWS)
+            .await
+            .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
+    }
+    Ok((connection, gnome))
+}
+
+async fn is_there(connection: &Connection, name: &str) -> bool {
+    let bus = Some("org.freedesktop.DBus");
+    let answer = connection
+        .call_method(bus, "/org/freedesktop/DBus", bus, "NameHasOwner", &(name,))
+        .await;
+    answer.is_ok_and(|a| a.body().deserialize().unwrap_or(false))
 }
 
 /// Scripts have no way to tell that KWin hides the windows to show the desktop.

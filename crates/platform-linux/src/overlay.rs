@@ -26,6 +26,11 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 };
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
+use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
+use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
     Layer, ZwlrLayerShellV1,
 };
@@ -90,15 +95,45 @@ pub struct Output {
     pub model: String,
     /// What the user's things on this screen are kept under.
     pub key: String,
+    /// Its size in points, where surfaces have to be told.
+    points: Option<[u32; 2]>,
     /// By `Place`.
     covers: [Option<Cover>; PLACES],
 }
+
+/// How surfaces get over the windows.
+enum Shell {
+    Layers(ZwlrLayerShellV1),
+    /// GNOME has no layers. There they are windows, which Mistle's extension keeps in their place.
+    Windows(XdgWmBase, ZxdgOutputManagerV1),
+}
+
+/// What the compositor takes a surface for.
+enum Role {
+    Layer(ZwlrLayerSurfaceV1),
+    Window(XdgSurface, XdgToplevel),
+}
+
+impl Role {
+    fn destroy(&self) {
+        match self {
+            Self::Layer(layer) => layer.destroy(),
+            Self::Window(surface, window) => {
+                window.destroy();
+                surface.destroy();
+            }
+        }
+    }
+}
+
+/// By this the extension knows the windows.
+const LAYER: &str = "app.getmistle.mistle.layer";
 
 struct Cover {
     id: u32,
     place: Place,
     surface: WlSurface,
-    layer: ZwlrLayerSurfaceV1,
+    role: Role,
     /// Lets a picture be finer than the surface is large.
     fine: Option<(WpViewport, WpFractionalScaleV1)>,
     /// Lets the compositor fade the pictures.
@@ -169,7 +204,7 @@ impl Drop for Cover {
         if let Some(veil) = &self.veil {
             veil.destroy();
         }
-        self.layer.destroy();
+        self.role.destroy();
         self.surface.destroy();
     }
 }
@@ -186,7 +221,7 @@ impl Drop for Output {
 struct State {
     compositor: WlCompositor,
     shm: WlShm,
-    layer_shell: ZwlrLayerShellV1,
+    shell: Shell,
     fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     veils: Option<WpAlphaModifierV1>,
     colours: Option<colour::Colours>,
@@ -203,14 +238,19 @@ struct State {
 
 impl State {
     fn bind(&mut self, registry: &WlRegistry, handle: &QueueHandle<Self>, id: u32, version: u32) {
+        let output = registry.bind(id, version.min(4), handle, ());
+        if let Shell::Windows(_, outputs) = &self.shell {
+            outputs.get_xdg_output(&output, handle, id);
+        }
         self.outputs.push(Output {
-            output: registry.bind(id, version.min(4), handle, ()),
+            output,
             id,
             name: String::new(),
             description: String::new(),
             make: String::new(),
             model: String::new(),
             key: String::new(),
+            points: None,
             covers: Default::default(),
         });
     }
@@ -283,9 +323,13 @@ impl Overlay {
             shm: globals
                 .bind(&handle, 1..=1, ())
                 .map_err(|e| format!("wl_shm: {e}"))?,
-            layer_shell: globals
-                .bind(&handle, 1..=4, ())
-                .map_err(|_| "this desktop can't show Mistle: it has no layer shell".to_owned())?,
+            shell: match globals.bind(&handle, 1..=4, ()) {
+                Ok(layers) => Shell::Layers(layers),
+                Err(_) => globals
+                    .bind(&handle, 1..=1, ())
+                    .and_then(|base| Ok(Shell::Windows(base, globals.bind(&handle, 1..=3, ())?)))
+                    .map_err(|e| format!("this desktop can't show Mistle: {e}"))?,
+            },
             fine: globals
                 .bind(&handle, 1..=1, ())
                 .ok()
@@ -393,29 +437,55 @@ impl Overlay {
         state.covers += 1;
         let id = state.covers;
         let surface = state.compositor.create_surface(&handle, ());
-        let layer = state.layer_shell.get_layer_surface(
-            &surface,
-            Some(&output.output),
-            match place {
-                Place::Front => Layer::Top,
-                Place::Back | Place::Sky(_) => Layer::Bottom,
-            },
-            // KWin takes this for the kind of window: anything but a panel would vanish when the
-            // desktop is shown and slide away when it changes.
-            "dock".into(),
-            &handle,
-            id,
-        );
-        let row = Anchor::Top | Anchor::Left | Anchor::Right;
-        if let Place::Sky([top, height]) = place {
-            layer.set_anchor(row);
-            layer.set_size(0, height);
-            layer.set_margin(top as i32, 0, 0, 0);
-        } else {
-            layer.set_anchor(row | Anchor::Bottom);
-        }
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let role = match &state.shell {
+            Shell::Layers(shell) => {
+                let layer = shell.get_layer_surface(
+                    &surface,
+                    Some(&output.output),
+                    match place {
+                        Place::Front => Layer::Top,
+                        Place::Back | Place::Sky(_) => Layer::Bottom,
+                    },
+                    // KWin takes this for the kind of window: anything but a panel would vanish
+                    // when the desktop is shown and slide away when it changes.
+                    "dock".into(),
+                    &handle,
+                    id,
+                );
+                let row = Anchor::Top | Anchor::Left | Anchor::Right;
+                if let Place::Sky([top, height]) = place {
+                    layer.set_anchor(row);
+                    layer.set_size(0, height);
+                    layer.set_margin(top as i32, 0, 0, 0);
+                } else {
+                    layer.set_anchor(row | Anchor::Bottom);
+                }
+                layer.set_exclusive_zone(-1);
+                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                Role::Layer(layer)
+            }
+            Shell::Windows(base, _) => {
+                let shell = base.get_xdg_surface(&surface, &handle, id);
+                let window = shell.get_toplevel(&handle, ());
+                let (name, top) = match place {
+                    Place::Front => ("front", 0),
+                    Place::Back => ("back", 0),
+                    Place::Sky([top, _]) => ("sky", top),
+                };
+                window.set_title(format!("{name} {top} {}", output.name));
+                window.set_app_id(LAYER.into());
+                // GNOME maximises a window this large if it can grow.
+                if let Some([width, height]) = output.points.map(|p| p.map(|n| n as i32)) {
+                    let height = match place {
+                        Place::Sky([_, rows]) => rows as i32,
+                        _ => height,
+                    };
+                    window.set_min_size(width, height);
+                    window.set_max_size(width, height);
+                }
+                Role::Window(shell, window)
+            }
+        };
         let nothing = state.compositor.create_region(&handle, ());
         surface.set_input_region(Some(&nothing));
         nothing.destroy();
@@ -432,7 +502,7 @@ impl Overlay {
             id,
             place,
             surface,
-            layer,
+            role,
             fine,
             veil,
             scale: WHOLE,
@@ -656,6 +726,69 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
     }
 }
 
+impl Dispatch<XdgSurface, u32> for State {
+    fn event(
+        state: &mut Self,
+        surface: &XdgSurface,
+        event: xdg_surface::Event,
+        &id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            surface.ack_configure(serial);
+            let room = state.outputs.iter().find_map(|output| {
+                let cover = output.covers.iter().flatten().find(|c| c.id == id)?;
+                let [width, height] = output.points?;
+                Some(match cover.place {
+                    Place::Sky([_, rows]) => [width, rows],
+                    _ => [width, height],
+                })
+            });
+            if let Some(cover) = state.cover(id) {
+                cover.points = room;
+            }
+        }
+    }
+}
+
+impl Dispatch<ZxdgOutputV1, u32> for State {
+    fn event(
+        state: &mut Self,
+        _: &ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        &id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(output) = state.outputs.iter_mut().find(|o| o.id == id) else {
+            return;
+        };
+        match event {
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                output.points = Some([width, height].map(|n| n.max(0) as u32));
+            }
+            zxdg_output_v1::Event::Name { name } if output.name.is_empty() => output.name = name,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<XdgWmBase, ()> for State {
+    fn event(
+        _: &mut Self,
+        base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            base.pong(serial);
+        }
+    }
+}
+
 impl Dispatch<WpFractionalScaleV1, u32> for State {
     fn event(
         state: &mut Self,
@@ -763,6 +896,8 @@ delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore WlRegion);
 delegate_noop!(State: ignore ZwlrLayerShellV1);
+delegate_noop!(State: ignore XdgToplevel);
+delegate_noop!(State: ignore ZxdgOutputManagerV1);
 delegate_noop!(State: ignore WpAlphaModifierV1);
 delegate_noop!(State: ignore WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ignore WpViewporter);

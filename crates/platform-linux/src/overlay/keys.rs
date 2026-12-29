@@ -11,7 +11,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
-use super::{Overlay, State, shm};
+use super::{Overlay, Shell, State, shm};
 
 /// Esc, as the kernel numbers it.
 const ESC: u32 = 1;
@@ -65,6 +65,10 @@ impl Overlay {
             let seat = state.keys.seat.as_ref();
             state.keys.keyboard = seat.map(|seat| seat.get_keyboard(&handle, ()));
         }
+        // GNOME's extension hears it by itself.
+        let Shell::Layers(shell) = &state.shell else {
+            return;
+        };
         let outputs = &state.outputs;
         let there = |sheet: &Sheet| outputs.iter().any(|o| o.id == sheet.output);
         state.keys.sheets.retain(there);
@@ -74,7 +78,7 @@ impl Overlay {
             }
             let surface = state.compositor.create_surface(&handle, ());
             // KWin gives the keyboard to a new surface above the windows, but not to one below.
-            let layer = state.layer_shell.get_layer_surface(
+            let layer = shell.get_layer_surface(
                 &surface,
                 Some(&output.output),
                 Layer::Top,
