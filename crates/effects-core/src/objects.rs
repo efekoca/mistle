@@ -2206,7 +2206,7 @@ pub struct Desks {
 }
 
 /// What Home shows about snowballs, all from the same frame.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct SnowballState {
     pub per_screen: Vec<(String, Snowballs)>,
     pub total: Snowballs,

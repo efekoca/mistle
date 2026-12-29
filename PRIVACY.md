@@ -20,14 +20,15 @@ None of this leaves your computer. Mistle keeps only what the next part lists.
 
 ## What it saves
 
-Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which icons and bars it put away, and on the Mac which apps, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
+Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which icons and bars it put away, on the Mac which apps, and on Linux which windows by number, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
 
-You can look at these files and delete them at any time. On the Mac they are in the folder `Mistle` in `~/Library/Application Support`. On Windows they are removed together with Mistle.
+You can look at these files and delete them at any time. On the Mac they are in the folder `Mistle` in `~/Library/Application Support`, and on Linux in `~/.config/mistle`. On Windows they are removed together with Mistle.
 
 ## What goes over the internet
 
 - **On Windows**, Mistle sends nothing. New versions come through the Microsoft Store. The settings window uses Microsoft WebView2, which comes from Microsoft and follows the privacy settings of Windows.
 - **On the Mac**, Mistle asks getmistle.app once a day whether there is a new version. The answer and the update itself come from GitHub. The question says which version of Mistle you have. As with any website, both also see your IP address and the language of your Mac. The log of getmistle.app keeps the address for a while. You can turn the question off under Updates in the General tab.
+- **On Linux**, Mistle asks the same question once a day, through the curl or wget that came with your system, and you turn it off in the same place. If a software store or your distribution packed your copy, it doesn't ask. The settings window uses your system's Qt WebEngine.
 
 If you get Mistle from the Microsoft Store, Microsoft shows us how many people installed it and may pass on crash data that Windows collects. The [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) covers that.
 

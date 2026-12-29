@@ -103,6 +103,7 @@ jobs:
         run: |
           scripts/test-release.sh
           scripts/test-release-mac.sh
+          scripts/test-release-linux.sh
           scripts/test-appcast.sh
           scripts/test-bundle-wallpapers.sh
           scripts/test-package-windows.sh
@@ -139,11 +140,54 @@ jobs:
     name: Windows
     uses: ./.github/workflows/windows.yml
 
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Software Vulkan, SPIR-V tools, Qt and a sound server
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers spirv-tools qt6-webengine-dev pulseaudio pulseaudio-utils
+          pulseaudio -n --daemonize --exit-idle-time=-1 -L module-native-protocol-unix \
+            -L "module-null-sink sink_name=out norewinds=1" -L "module-null-source source_name=mic"
+      - name: Lint
+        run: cargo clippy --locked -p platform-linux -p home-linux -p agent --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked -p platform-linux -p home-linux -p agent
+        env:
+          MISTLE_REQUIRE_VULKAN: 1
+          MISTLE_REQUIRE_PULSE: 1
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_KHRONOS_VALIDATION_VALIDATE_SYNC: 1
+          # Without this the layer says nothing about storage buffers, such as a missing barrier.
+          VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC: 1
+          VK_LAYER_LOG_FILENAME: ${{ github.workspace }}/target/vulkan.log
+      - name: Vulkan is used as its rules say
+        run: |
+          test -f target/vulkan.log
+          if grep "VUID\|SYNC-HAZARD" target/vulkan.log; then exit 1; fi
+      - name: Every shader is valid SPIR-V for Vulkan
+        run: find target/debug -path '*platform-linux*/out/spirv/*.spv' -print0 | xargs -0 -n1 spirv-val --target-env vulkan1.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: linux-stills
+          path: target/stills
+          retention-days: 5
+          if-no-files-found: ignore
+
   # The one check the main branch requires, so jobs can be added without touching its rules.
   ok:
     name: CI passed
     if: always()
-    needs: [checks, rig, site, mac, intel, windows]
+    needs: [checks, rig, site, mac, intel, windows, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

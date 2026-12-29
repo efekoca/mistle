@@ -14,6 +14,8 @@ pub mod panel;
 mod persistence;
 pub mod plow;
 pub mod power;
+pub mod preview;
+pub mod profile;
 pub mod recipe;
 pub mod retry;
 pub mod rig;

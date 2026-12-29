@@ -140,6 +140,28 @@ impl CatTarget {
             && steps(top, bottom).all(|y| steps(left, right).all(|x| self.outline.covers([x, y])))
     }
 
+    /// The whole outline as flat rectangles on whole points, for a system that wants to know where
+    /// she takes clicks before the pointer gets there.
+    pub fn bands(&self) -> Vec<Rect> {
+        const TALL: i32 = 2;
+        let whole = |from: f64, size: f64| from.floor() as i32..=(from + size).ceil() as i32;
+        let bounds = self.outline.bounds();
+        let mut bands = Vec::new();
+        for top in whole(bounds.y, bounds.height).step_by(TALL as usize) {
+            let covers = |x, y| self.outline.covers([x, y].map(f64::from));
+            let mut left = None;
+            for x in whole(bounds.x, bounds.width) {
+                if (top..=top + TALL).all(|y| covers(x, y)) {
+                    left.get_or_insert(x);
+                } else if let Some(left) = left.take() {
+                    let [x, y, width, height] = [left, top, x - 1 - left, TALL].map(f64::from);
+                    bands.push(Rect::new(x, y, width, height));
+                }
+            }
+        }
+        bands
+    }
+
     /// A small rectangle around `at`, on whole points, that shows nothing but the cat.
     pub fn hit_rect(&self, at: [f64; 2]) -> Option<Rect> {
         let [x, y] = at.map(f64::floor);

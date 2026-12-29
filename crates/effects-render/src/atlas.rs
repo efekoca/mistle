@@ -2,6 +2,7 @@
 
 pub const COZY_BOX_SIZE: [usize; 2] = [324, 246];
 pub const TREE_SIZE: [usize; 2] = [1200, 732];
+pub const GIFTS_SIZE: [usize; 2] = [324, 132];
 pub const PLOW_SIZE: [usize; 2] = [660, 309];
 pub const VISITOR_SIZE: [usize; 2] = [468, 240];
 pub const SNOWMAN_SIZE: [usize; 2] = [960, 576];
@@ -9,7 +10,7 @@ pub const STAR_FIR_SIZE: [usize; 2] = [480, 348];
 
 /// Mirrors `TreeSprite` in `shaders/tree.wgsl`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TreeSprite {
     pub origin: [f32; 2],
     pub size: [f32; 2],

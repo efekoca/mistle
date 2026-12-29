@@ -27,7 +27,7 @@ flowchart LR
 
 ## Two processes
 
-The agent is a Rust binary and owns the settings. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and a named pipe on Windows, one JSON object per line.
+The agent is a Rust binary and owns the settings. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and Linux and a named pipe on Windows, one JSON object per line.
 
 Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. A setting is sent as its new value and never as a toggle, so a second copy of the command stores the same thing. It may still ask the system again, and actions such as making a snowball happen every time. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
 
@@ -40,10 +40,12 @@ effects-render    flakes, piles, what each frame contains
      ▲
 platform-mac      AppKit, Metal, window tracking
 platform-win      Win32, Direct3D 11, DirectComposition
+platform-linux    Wayland, Vulkan, KWin's window positions
      ▲
 agent             picks the platform and starts it
 
 home-win          Home for Windows, uses effects-core only
+home-linux        the same page in a Linux window, uses home-win and effects-core
 apps/home         Home for the Mac, in Swift
 ```
 

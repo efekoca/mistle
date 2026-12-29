@@ -1,6 +1,7 @@
 DirectoryIndex index.html
 ErrorDocument 404 /404.html
 Redirect 302 /appcast.xml https://github.com/efekoca/mistle/releases/latest/download/appcast.xml
+Redirect 302 /linux-update.txt https://github.com/efekoca/mistle/releases/latest/download/linux-update.txt
 
 AddDefaultCharset utf-8
 AddType image/avif .avif
