@@ -64,6 +64,7 @@ const scriptName = `mistle-${hash(script)}.js`;
 
 const front = fill(await withStyles('src/index.html'), {
     '{{megabytes}}': String(release.megabytes),
+    '{{latest}}': 'https://github.com/efekoca/mistle/releases/latest',
     'scripts/main.ts': scriptName,
     'assets/': `${assets}/`,
 });

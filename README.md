@@ -6,7 +6,7 @@ Mistle brings weather to your desktop. Snow falls over everything you have open,
 
 It's free, it needs no account and it never asks to record your screen.
 
-**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Download for Windows](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
+**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Download for Windows](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; **[Download for Linux (beta)](#get-it)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
 
 ![Snow on two windows and the Dock, where Kiri and a snowman sit next to a decorated tree](.github/media/desktop.webp)
 
@@ -41,16 +41,18 @@ Four winter scenes follow the time of day and never stand still. Clouds, mist an
 
 **Windows.** You need Windows 11, or Windows 10 version 2004 or later, on an Intel, AMD or ARM processor. [Get Mistle from the Microsoft Store](https://apps.microsoft.com/detail/9NFV7KSD8BFF). The Store installs new versions for you.
 
-If you ever want to remove Mistle, open the General tab in Settings first and choose Prepare to Remove Mistle, or Prepare to Uninstall on Windows. That puts your own wallpaper back before the app goes.
+**Linux, in beta.** You need KDE Plasma 6.3 or later, in its Wayland session. Download the AppImage for [x86_64](https://github.com/efekoca/mistle/releases/latest/download/Mistle-x86_64.AppImage) or [ARM64](https://github.com/efekoca/mistle/releases/latest/download/Mistle-aarch64.AppImage), allow it to run and open it. It tells you about a new version and downloads only what changed. Debian 13 and Kubuntu 26.04 also take the .deb for [x86_64](https://github.com/efekoca/mistle/releases/latest/download/mistle_amd64.deb) or [ARM64](https://github.com/efekoca/mistle/releases/latest/download/mistle_arm64.deb). The settings window needs Qt WebEngine from your system. If that's missing, Mistle tells you which package to install. So far this version has only been tested in virtual machines, and computers with an NVIDIA card are the least tested. If something goes wrong on yours, please [tell us](https://github.com/efekoca/mistle/issues/new/choose).
+
+If you ever want to remove Mistle, open the General tab in Settings first and choose Prepare to Remove Mistle, or Prepare to Uninstall on Windows and Linux. That puts your own wallpaper back before the app goes.
 
 ## How it's built
 
 There are two processes and no game engine.
 
 - **The agent** is written in Rust. It draws the overlay, tracks windows, runs the simulation and owns the settings.
-- **Home** is the settings window, in SwiftUI on the Mac and WebView2 on Windows. It works like a remote control. It sends the agent one JSON object per line and never changes a setting itself.
+- **Home** is the settings window, in SwiftUI on the Mac, WebView2 on Windows and Qt WebEngine on Linux. It works like a remote control. It sends the agent one JSON object per line and never changes a setting itself.
 
-The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
+The snow is simulated and drawn on the GPU, with Metal on the Mac, Direct3D 11 on Windows and Vulkan on Linux, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about any platform, so a snowball weighs the same on all of them. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
 
 | Folder | What's in it |
 |:---|:---|
@@ -58,7 +60,7 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 1
 | [`crates/effects-render`](crates/effects-render) | what each frame contains, and how deep the snow lies |
 | [`crates/platform-mac`](crates/platform-mac) | AppKit, Metal and window tracking |
 | [`crates/platform-win`](crates/platform-win) | Win32, Direct3D 11 and DirectComposition |
-| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan and KWin's window positions; not released yet |
+| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan and KWin's window positions |
 | [`crates/agent`](crates/agent) | the program that puts them together |
 | [`crates/home-win`](crates/home-win) | Home for Windows |
 | [`crates/home-linux`](crates/home-linux) | the same page in a Linux window |
@@ -85,7 +87,7 @@ Kiri's rendered frames are too large for Git, so a source build runs without the
 
 ## Privacy
 
-Mistle reads where your windows are, not what's in them. It doesn't collect anything. On the Mac, the only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off. On Windows it asks nothing, because new versions come through the Store. [PRIVACY.md](PRIVACY.md) has the details.
+Mistle reads where your windows are, not what's in them. It doesn't collect anything. On the Mac and Linux, the only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off. On Windows it asks nothing, because new versions come through the Store. [PRIVACY.md](PRIVACY.md) has the details.
 
 Found a security problem? Please [report it privately](SECURITY.md).
 

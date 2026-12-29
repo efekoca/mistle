@@ -137,6 +137,8 @@ p {
 
 a {
   color: inherit;
+  text-decoration-thickness: 0.07em;
+  text-underline-offset: 0.16em;
 }
 
 :focus-visible {
