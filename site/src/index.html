@@ -6,7 +6,7 @@
     <title>Mistle: snow days for your desktop</title>
     <meta
       name="description"
-      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for macOS 14 or later."
+      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for Mac and Windows."
     />
     <link rel="canonical" href="https://getmistle.app/" />
     <meta name="theme-color" content="#0a5a50" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Snow days for your desktop" />
     <meta
       property="og:description"
-      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for macOS 14 or later."
+      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for Mac and Windows."
     />
     <meta property="og:image" content="https://getmistle.app/og.png" />
     <meta property="og:image:width" content="1200" />
@@ -50,9 +50,11 @@
         ],
         "image": "https://getmistle.app/og.png",
         "applicationCategory": "DesktopEnhancementApplication",
-        "operatingSystem": "macOS 14 or later",
-        "fileSize": "{{megabytes}} MB",
-        "downloadUrl": "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
+        "operatingSystem": "macOS 14 or later, Windows 11, Windows 10 version 2004 or later",
+        "downloadUrl": [
+          "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
+          "https://apps.microsoft.com/detail/9NFV7KSD8BFF"
+        ],
         "releaseNotes": "https://github.com/efekoca/mistle/releases",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "offers": {
@@ -78,7 +80,7 @@
         <a href="#privacy">Privacy</a>
         <a href="https://github.com/efekoca/mistle">GitHub</a>
       </nav>
-      <a class="menu-download" href="https://github.com/efekoca/mistle/releases/latest">Download</a>
+      <a class="menu-download" href="#download">Download</a>
     </header>
 
     <main id="main">
@@ -116,12 +118,21 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" />
                 </svg>
-                Download for Mac
+                <span>
+                  <span class="download-for">Download for</span>
+                  <span class="system">Mac</span>
+                </span>
               </a>
-              <span>
-                Free, {{megabytes}}&nbsp;MB. macOS&nbsp;14 or later, Apple silicon and Intel. The
-                Windows version isn’t ready yet.
-              </span>
+              <a class="button" href="https://apps.microsoft.com/detail/9NFV7KSD8BFF">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" />
+                </svg>
+                <span>
+                  <span class="download-for">Download for</span>
+                  <span class="system">Windows</span>
+                </span>
+              </a>
+              <p>Free, for macOS&nbsp;14 or later and for Windows&nbsp;10 and&nbsp;11</p>
             </div>
           </div>
           <div class="window wardrobe js-only" data-snow="box" data-deep="62">
@@ -207,8 +218,8 @@
           <p>
             It stays put until something moves it. Your pointer works as a broom.
             <span class="js-only">The three buttons up there could use a wipe.</span>
-            For bigger jobs there is a snowplow that clears the Dock or the bottom of the screen. It
-            comes when you call it, or after every 12&nbsp;minutes of snow.
+            For bigger jobs there is a snowplow that clears the Dock, the taskbar or the bottom of
+            the screen. It comes when you call it, or after every 12&nbsp;minutes of snow.
           </p>
           <p>
             How much falls and how hard it blows is up to you. Switch on Automatic and the weather
@@ -391,9 +402,9 @@
             </div>
           </fieldset>
           <p>
-            The cat walks along your windows, sleeps on the Dock, chases snowballs, runs from the
-            snowplow and shakes off the snow. Click to pet Kiri, or drag to set the cat down on
-            another window.
+            The cat walks along your windows, sleeps on the Dock or the taskbar, chases snowballs,
+            runs from the snowplow and shakes off the snow. Click to pet Kiri, or drag to set the
+            cat down on another window.
           </p>
           <p>
             The coat, the name and whether there is a cat at all are up to you. All three are under
@@ -481,8 +492,8 @@
           </p>
           <p>
             After sunset come the northern lights, a lighthouse and lanterns that flicker. To see
-            nothing but the view, choose Hide Everything Else in Mistle’s menu. Your windows, icons
-            and the Dock step aside until you press Esc.
+            nothing but the view, choose Hide Everything Else in Mistle’s menu. Your windows, your
+            icons and the Dock or the taskbar step aside until you press Esc.
           </p>
         </div>
         <form class="view-settings js-only">
@@ -600,12 +611,16 @@
           <div>
             <dt>One question a day</dt>
             <dd>
-              Mistle asks the internet whether there is a new version. You can turn that off, too.
+              On the Mac, Mistle asks the internet whether there is a new version. You can turn that
+              off, too. On Windows it doesn’t ask, because the Store looks after that.
             </dd>
           </div>
           <div>
             <dt>One optional permission</dt>
-            <dd>Only Dock Support uses Accessibility, and only when you switch it on.</dd>
+            <dd>
+              On the Mac, only Dock Support uses Accessibility, and only when you switch it on. On
+              Windows there is nothing to allow.
+            </dd>
           </div>
         </dl>
       </section>
@@ -645,15 +660,15 @@
             <div>
               <dt>Full screen</dt>
               <dd>
-                Mistle stops drawing in full screen and in Mission Control. A paused display does no
-                GPU work at all.
+                Mistle stops drawing in full screen, and in Mission Control on the Mac. A paused
+                display does no GPU work at all.
               </dd>
             </div>
             <div>
               <dt>Battery</dt>
               <dd>
-                Unplugged, it draws fewer flakes. If you use Reduce Motion, wind and lights calm
-                down and the wallpaper holds still.
+                Unplugged, it draws fewer flakes. If your computer is set to show less motion, wind
+                and lights calm down and the wallpaper holds still.
               </dd>
             </div>
           </dl>
@@ -683,20 +698,33 @@
             data-deep="72"
             href="https://github.com/efekoca/mistle/releases/latest"
           >
-            <span>Download for Mac</span>
+            <span>
+              Download for
+              <span class="system">Mac</span>
+            </span>
           </a>
         </div>
         <div class="download-notes">
-          <p class="statement">Free, for macOS&nbsp;14 or later</p>
+          <p class="statement">Free, for Mac and Windows</p>
           <p>
-            It runs on Apple silicon and Intel. Open the disk image and drag Mistle to Applications.
-            When there is a new version, Mistle tells you and installs it once you say yes. Releases
-            are signed with a Developer ID and notarized by Apple.
+            On the Mac, it needs macOS&nbsp;14 or later, on Apple silicon or Intel. Open the
+            {{megabytes}}&nbsp;MB disk image and drag Mistle to Applications. When there is a new
+            version, Mistle tells you and installs it once you say yes. Releases are signed with a
+            Developer ID and notarized by Apple.
           </p>
           <p>
-            The Windows version lives in the same repository. It works, but it isn’t ready to
-            download yet.
+            On Windows, it needs Windows&nbsp;10 or&nbsp;11, on Intel, AMD or ARM. The Microsoft
+            Store installs it and keeps it up to date.
           </p>
+          <a class="button" href="https://apps.microsoft.com/detail/9NFV7KSD8BFF">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" />
+            </svg>
+            <span>
+              <span class="download-for">Download for</span>
+              <span class="system">Windows</span>
+            </span>
+          </a>
         </div>
         <picture class="app-icon">
           <source
