@@ -28,10 +28,40 @@ pub fn heed() {
     }
 }
 
+/// Whether one of these signals waits for an agent that isn't in its loop.
+#[cfg(unix)]
+pub fn is_told_to_end() -> bool {
+    // SAFETY: plain calls; `sigpending` fills in the set.
+    unsafe {
+        let mut waiting = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigpending(&mut waiting);
+        [libc::SIGTERM, libc::SIGINT, libc::SIGHUP]
+            .iter()
+            .any(|&signal| libc::sigismember(&waiting, signal) == 1)
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn a_held_back_signal_is_seen() {
+        let seen = std::thread::spawn(|| {
+            // SAFETY: plain calls on this thread only; the signal goes to it and ends with it.
+            unsafe {
+                let mut set = std::mem::zeroed::<libc::sigset_t>();
+                libc::sigemptyset(&mut set);
+                libc::sigaddset(&mut set, libc::SIGHUP);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+                let before = is_told_to_end();
+                libc::pthread_kill(libc::pthread_self(), libc::SIGHUP);
+                [before, is_told_to_end()]
+            }
+        });
+        assert_eq!(seen.join().unwrap(), [false, true]);
+    }
 
     #[test]
     fn a_program_ends_when_it_is_told_to() {

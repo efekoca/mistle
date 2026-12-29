@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
 use serde_json::json;
@@ -158,7 +159,7 @@ impl Tray {
             state: state.clone(),
             chosen: Box::new(on),
         };
-        let (ready, started) = std::sync::mpsc::channel();
+        let (ready, started) = mpsc::channel();
         thread::Builder::new()
             .name("tray".into())
             .spawn(move || {
@@ -306,7 +307,7 @@ const NOTES: (&str, &str) = (
 /// Waits at most this long for the user to do something about the notification; whether that was
 /// to press its button.
 fn ask_for(title: &str, more: &str, button: Option<&str>, wait: Duration) -> zbus::Result<bool> {
-    let (done, end) = std::sync::mpsc::channel();
+    let (done, end) = mpsc::channel();
     let [title, more] = [title, more].map(str::to_owned);
     let button = button.map(str::to_owned);
     thread::spawn(move || {
@@ -349,8 +350,15 @@ fn ask_for(title: &str, more: &str, button: Option<&str>, wait: Duration) -> zbu
         });
         let _ = done.send(answer);
     });
-    let patience = Duration::from_secs(5);
-    end.recv_timeout(wait.max(patience)).unwrap_or(Ok(false))
+    let until = Instant::now() + wait.max(Duration::from_secs(5));
+    while Instant::now() < until && !crate::child::is_told_to_end() {
+        match end.recv_timeout(Duration::from_millis(200)) {
+            Ok(answer) => return answer,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Ok(false)
 }
 
 /// Gives back the number of the notification, which takes the place of the one called `last`.

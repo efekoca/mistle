@@ -96,6 +96,29 @@ fn put(folder: &Path, files: &[(&str, String)]) -> io::Result<bool> {
     Ok(!new.is_empty())
 }
 
+/// How the extension is in GNOME.
+#[derive(Debug, PartialEq)]
+enum Standing {
+    Unknown,
+    /// Turned off, or about to come.
+    Coming,
+    Active,
+    /// It failed, or isn't for this GNOME.
+    Broken,
+}
+
+/// What GNOME's number for the state of an extension means, with the error it names.
+fn standing(state: Option<f64>, error: &str) -> Standing {
+    match state {
+        None => Standing::Unknown,
+        Some(1.0) => Standing::Active,
+        // GNOME says so of every extension until it has loaded it, but then without an error.
+        Some(3.0) if error.is_empty() => Standing::Coming,
+        Some(3.0 | 4.0) => Standing::Broken,
+        Some(_) => Standing::Coming,
+    }
+}
+
 /// The list of extensions `list`, as `gsettings` tells and takes it, with ours or without; `None`
 /// where that changes nothing.
 fn listed(list: &str, on: bool) -> Option<String> {
@@ -158,6 +181,18 @@ mod tests {
             files(43)[0].1
         );
         fs::remove_dir_all(folder.ancestors().nth(2).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_extension_that_gnome_still_loads_has_not_failed() {
+        assert_eq!(standing(None, ""), Standing::Unknown);
+        assert_eq!(standing(Some(1.0), ""), Standing::Active);
+        assert_eq!(standing(Some(3.0), ""), Standing::Coming);
+        assert_eq!(standing(Some(3.0), "no such file"), Standing::Broken);
+        assert_eq!(standing(Some(4.0), ""), Standing::Broken);
+        for off in [2.0, 6.0, 8.0] {
+            assert_eq!(standing(Some(off), ""), Standing::Coming);
+        }
     }
 
     #[test]

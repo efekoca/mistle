@@ -12,7 +12,7 @@ use effects_core::profile;
 use serde::Serialize;
 use zbus::{Connection, OwnedVariant, Variant, connection};
 
-use super::{ID, VERSION, files, listed, major, put};
+use super::{ID, Standing, VERSION, files, listed, major, put, standing};
 use crate::kwin::{INTERFACE, PATH};
 use crate::login;
 
@@ -21,11 +21,10 @@ const NAME: &str = "org.gnome.Shell";
 const SETTINGS: &str = "org.gnome.shell";
 const EXTENSIONS: (&str, &str) = ("/org/gnome/Shell", "org.gnome.Shell.Extensions");
 const OURS: (&str, &str) = ("/app/getmistle/mistle/Gnome", "app.getmistle.mistle.Gnome");
-/// GNOME's words for how an extension is.
-const ACTIVE: u32 = 1;
-const BROKEN: [u32; 2] = [3, 4];
 /// GNOME reads its extensions while the first programs of a session start.
 const PATIENCE: Duration = Duration::from_secs(8);
+/// Once GNOME knows the extension, this is how long it may take to load it from a slow disk.
+const LOADING: Duration = Duration::from_secs(30);
 /// What the extension is to start, once: when it comes, and when Mistle asks.
 const TO_START: &str = "to-start";
 
@@ -62,10 +61,12 @@ pub enum Door {
 impl From<zbus::Error> for Door {
     fn from(e: zbus::Error) -> Self {
         eprintln!("GNOME: {e}");
-        let why = "Mistle couldn’t reach GNOME. Log out and back in, then start Mistle again.";
-        Self::Shut(why.into())
+        Self::Shut(UNREACHED.into())
     }
 }
+
+const UNREACHED: &str =
+    "Mistle couldn’t reach GNOME. Log out and back in, then start Mistle again.";
 
 impl Door {
     /// Does what is left to do.
@@ -139,7 +140,7 @@ async fn find(started: bool) -> Result<(), Door> {
     let bus = connect().await?;
     let start = Instant::now();
     let version = loop {
-        match version(&bus).await {
+        match property(&bus, NAME, "ShellVersion").await {
             // GNOME starts the extension, and this with it, before it can answer.
             Err(_) if start.elapsed() < PATIENCE => thread::sleep(Duration::from_millis(200)),
             version => break version?,
@@ -157,7 +158,7 @@ async fn find(started: bool) -> Result<(), Door> {
     let mut asked = false;
     loop {
         match state(&bus).await? {
-            Some(ACTIVE) => match hello(&bus).await {
+            Standing::Active => match hello(&bus).await {
                 Ok((VERSION, launches)) if !launches || started => return Ok(()),
                 Ok((VERSION, _)) => return Err(Door::Through(bus)),
                 Ok(_) => break,
@@ -166,25 +167,29 @@ async fn find(started: bool) -> Result<(), Door> {
                 Err(_) => {}
             },
             // The one that came before the files at hand.
-            Some(state) if BROKEN.contains(&state) && new => break,
-            Some(state) if BROKEN.contains(&state) => {
+            Standing::Broken if new => break,
+            Standing::Broken => {
                 return Err(Door::Shut(format!(
                     "Mistle can’t run in GNOME {major} yet."
                 )));
             }
-            None if new || start.elapsed() > PATIENCE => break,
-            None => {}
-            Some(_) if start.elapsed() > PATIENCE => {
-                return Err(Door::Shut(
-                    "GNOME’s extensions are turned off. Turn them on in the Extensions app, then start Mistle again.".into(),
-                ));
-            }
-            // Turned off, or about to come.
-            Some(_) if !asked => {
+            Standing::Unknown if new || start.elapsed() > PATIENCE => break,
+            Standing::Unknown => {}
+            Standing::Coming if !asked => {
                 asked = true;
+                let (_, face) = EXTENSIONS;
+                let on = property(&bus, face, "UserExtensionsEnabled").await?;
+                if matches!(*on, Variant::Bool(false)) {
+                    return Err(Door::Shut(
+                        "GNOME’s extensions are turned off. Turn them on in the Extensions app, then start Mistle again.".into(),
+                    ));
+                }
                 extension::<bool>(&bus, "EnableExtension").await?;
             }
-            Some(_) => {}
+            Standing::Coming if start.elapsed() > LOADING => {
+                return Err(Door::Shut(UNREACHED.into()));
+            }
+            Standing::Coming => {}
         }
         thread::sleep(Duration::from_millis(200));
     }
@@ -192,10 +197,11 @@ async fn find(started: bool) -> Result<(), Door> {
     Err(Door::Later)
 }
 
-async fn version(bus: &Connection) -> zbus::Result<OwnedVariant> {
-    let get = (NAME, "ShellVersion");
+async fn property(bus: &Connection, face: &str, name: &str) -> zbus::Result<OwnedVariant> {
+    let get = (face, name);
+    let (path, _) = EXTENSIONS;
     let properties = Some("org.freedesktop.DBus.Properties");
-    let answer = bus.call_method(Some(NAME), "/org/gnome/Shell", properties, "Get", &get);
+    let answer = bus.call_method(Some(NAME), path, properties, "Get", &get);
     answer.await?.body().deserialize()
 }
 
@@ -215,13 +221,17 @@ where
     answer.await?.body().deserialize()
 }
 
-/// How the extension is; `None` where GNOME has none of that name.
-async fn state(bus: &Connection) -> zbus::Result<Option<u32>> {
+async fn state(bus: &Connection) -> zbus::Result<Standing> {
     let about: HashMap<String, OwnedVariant> = extension(bus, "GetExtensionInfo").await?;
-    Ok(about.get("state").and_then(|state| match &**state {
-        Variant::F64(state) => Some(*state as u32),
+    let state = about.get("state").and_then(|state| match **state {
+        Variant::F64(state) => Some(state),
         _ => None,
-    }))
+    });
+    let error = about.get("error").and_then(|error| match &**error {
+        Variant::Str(error) => Some(error.as_str()),
+        _ => None,
+    });
+    Ok(standing(state, error.unwrap_or_default()))
 }
 
 async fn hello(bus: &Connection) -> zbus::Result<(u32, bool)> {
