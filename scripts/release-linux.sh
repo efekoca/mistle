@@ -75,7 +75,7 @@ files="https://github.com/efekoca/mistle/releases/download/$tag"
 | Linux, Intel or AMD | [Mistle-x86_64.AppImage]($files/Mistle-x86_64.AppImage) |
 | Linux, ARM | [Mistle-aarch64.AppImage]($files/Mistle-aarch64.AppImage) |
 
-Most Linux computers have an Intel or AMD processor. On Debian 13 and Kubuntu 26.04 you can also take the .deb for [Intel or AMD]($files/mistle_amd64.deb) or for [ARM]($files/mistle_arm64.deb). The other files below are for updates.
+On Linux you need KDE Plasma 6.3 or later. GNOME, the usual desktop on Ubuntu and Debian, doesn't work yet. Most Linux computers have an Intel or AMD processor. On Debian 13 and Kubuntu 26.04 you can also take the .deb for [Intel or AMD]($files/mistle_amd64.deb) or for [ARM]($files/mistle_arm64.deb). The other files below are for updates.
 
 ### What's new
 
