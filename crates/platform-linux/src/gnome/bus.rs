@@ -17,6 +17,8 @@ use crate::kwin::{INTERFACE, PATH};
 use crate::login;
 
 const NAME: &str = "org.gnome.Shell";
+/// Its settings, whose name is written small.
+const SETTINGS: &str = "org.gnome.shell";
 const EXTENSIONS: (&str, &str) = ("/org/gnome/Shell", "org.gnome.Shell.Extensions");
 const OURS: (&str, &str) = ("/app/getmistle/mistle/Gnome", "app.getmistle.mistle.Gnome");
 /// GNOME's words for how an extension is.
@@ -219,9 +221,9 @@ pub fn gsettings(words: &[&str]) -> Result<String, String> {
 /// Has GNOME start the extension once it knows it: `EnableExtension` takes only names it knows.
 fn turn_on() -> Result<(), String> {
     for (key, on) in [("enabled-extensions", true), ("disabled-extensions", false)] {
-        let now = gsettings(&["get", NAME, key])?;
+        let now = gsettings(&["get", SETTINGS, key])?;
         if let Some(next) = listed(&now, on) {
-            gsettings(&["set", NAME, key, &next])?;
+            gsettings(&["set", SETTINGS, key, &next])?;
         }
     }
     Ok(())
