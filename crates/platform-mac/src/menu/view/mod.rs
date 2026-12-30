@@ -57,6 +57,23 @@ define_class!(
     }
 );
 
+define_class!(
+    #[unsafe(super(NSScrollView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MistlePanelScroll"]
+    struct PanelScroll;
+
+    impl PanelScroll {
+        // With a mouse connected, AppKit sets the wide scroller here, which cuts into the panel.
+        #[unsafe(method(setScrollerStyle:))]
+        fn set_scroller_style(&self, _style: NSScrollerStyle) {
+            unsafe {
+                let _: () = msg_send![super(self), setScrollerStyle: NSScrollerStyle::Overlay];
+            }
+        }
+    }
+);
+
 impl PanelButton {
     /// Lays the button numbered `i` of `view` on its `parent`. A click sends `choose:`.
     fn lay(
@@ -220,10 +237,9 @@ impl PanelView {
     }
 
     pub fn scroll_view(&self, size: NSSize) -> Retained<NSScrollView> {
-        let scroll = NSScrollView::initWithFrame(
-            NSScrollView::alloc(self.mtm()),
-            NSRect::new(NSPoint::default(), size),
-        );
+        let frame = NSRect::new(NSPoint::default(), size);
+        let scroll: Retained<PanelScroll> =
+            unsafe { msg_send![PanelScroll::alloc(self.mtm()), initWithFrame: frame] };
         scroll.setDrawsBackground(false);
         scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.setAutohidesScrollers(true);
@@ -236,7 +252,7 @@ impl PanelView {
             layer.setMasksToBounds(true);
         }
         scroll.contentView().scrollToPoint(NSPoint::default());
-        scroll
+        scroll.into_super()
     }
 
     fn build_controls(&self) {

@@ -9,6 +9,7 @@ Mistle speaks Turkish.
 - Choose English or Türkçe in Settings, under General. The menu, the settings window and every message change at once. Mistle still starts in English, whatever language your computer uses.
 - On the Mac, the buttons that macOS adds, such as those of the save panel, follow the next time you open the settings window.
 - In the tree editor, the pickers have an outline and stand out from the window behind them.
+- On the Mac, the menu no longer loses its right edge when it is taller than the screen and a mouse is connected.
 - On Windows, the question before you remove snowballs has its buttons in Mistle's language too. The Microsoft Store installs this version once Microsoft has approved it.
 
 ## 1.3.0

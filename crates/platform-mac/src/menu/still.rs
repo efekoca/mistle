@@ -14,7 +14,8 @@ use objc2_app_kit::{
     NSAccessibilityRadioButtonRole, NSAccessibilityRadioGroupRole, NSAccessibilityStaticTextRole,
     NSAccessibilitySwitchSubrole, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua,
     NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
-    NSEvent, NSEventModifierFlags as Flags, NSEventType, NSGraphicsContext, NSView,
+    NSEvent, NSEventModifierFlags as Flags, NSEventType, NSGraphicsContext, NSScrollerStyle,
+    NSView,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSSize, NSString, ns_string};
 
@@ -347,6 +348,9 @@ fn scrolling(mtm: MainThreadMarker) {
     let view = PanelView::new(mtm, model(State::Snowing, Event::Idle, 2, 1), |_| {});
     let scroll = view.scroll_view(NSSize::new(WIDTH, 480.));
     assert!(scroll.hasVerticalScroller());
+    scroll.setScrollerStyle(NSScrollerStyle::Legacy);
+    scroll.tile();
+    assert_eq!(scroll.documentVisibleRect().size.width, WIDTH);
     assert_eq!(scroll.documentVisibleRect().min().y, 0.);
     view.focus(Action::Quit);
     assert!(scroll.documentVisibleRect().max().y >= 724.);
