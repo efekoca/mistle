@@ -50,7 +50,7 @@
         ],
         "image": "https://getmistle.app/og.png",
         "applicationCategory": "DesktopEnhancementApplication",
-        "operatingSystem": "macOS 14 or later, Windows 11, Windows 10 version 2004 or later, Linux with KDE Plasma 6.3 or later",
+        "operatingSystem": "macOS 14 or later, Windows 11, Windows 10 version 2004 or later, Linux with GNOME 43 or later or KDE Plasma 6.3 or later",
         "downloadUrl": [
           "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
           "https://apps.microsoft.com/detail/9NFV7KSD8BFF"
@@ -730,16 +730,18 @@
             </span>
           </a>
           <p id="linux">
-            On Linux, Mistle is in beta. It needs KDE&nbsp;Plasma&nbsp;6.3 or later, in the Wayland
-            session. GNOME, the usual desktop on Ubuntu and Debian, doesn’t work yet. Get the
-            AppImage for
+            On Linux, Mistle is in beta. It needs GNOME&nbsp;43 or KDE&nbsp;Plasma&nbsp;6.3, or
+            later, in the Wayland session. On Debian&nbsp;12, Ubuntu&nbsp;24.04 and later, get the
+            .deb for
+            <a href="{{latest}}/download/mistle_amd64.deb">Intel and AMD</a>
+            or
+            <a href="{{latest}}/download/mistle_arm64.deb">ARM</a>
+            processors. On other systems, get the AppImage for
             <a href="{{latest}}/download/Mistle-x86_64.AppImage">Intel and AMD</a>
             or
             <a href="{{latest}}/download/Mistle-aarch64.AppImage">ARM</a>
-            and allow it to run. The
-            <a href="{{latest}}#assets">release page</a>
-            also has a .deb for Debian and Kubuntu. So far Mistle has only been tested on virtual
-            Linux machines, so please
+            and allow it to run. On GNOME, Mistle asks you to log out once, and it snows from the
+            next login on. So far Mistle has only been tested on virtual Linux machines, so please
             <a href="https://github.com/efekoca/mistle/issues/new/choose">tell us</a>
             if something goes wrong on yours.
           </p>
