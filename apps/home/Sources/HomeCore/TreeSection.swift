@@ -45,34 +45,33 @@ struct TreeSection: View {
                     controls
                 }
             }
-            ChoiceRow(label: "Light Effect", choices: TreeDesign.LightMode.allCases,
-                      title: { $0.rawValue.capitalized }, selection: Binding(get: { tree.lightMode }, set: { mode in
+            ChoiceRow(label: tr("Light Effect"), choices: TreeDesign.LightMode.allCases,
+                      title: \.title, selection: Binding(get: { tree.lightMode }, set: { mode in
                 var updated = tree
                 updated.lightMode = mode
                 if updated != tree { send(.setTree(updated)) }
             }))
             .disabled(tree.plain || tree.lights == .off)
             .help(tree.lights == .off && !tree.plain
-                  ? "The lights are off. Choose Decorate to turn them on."
-                  : "Choose what the lights on the tree do. They stay steady while Reduce Motion is on.")
+                  ? tr("The lights are off. Choose Decorate to turn them on.")
+                  : tr("Choose what the lights on the tree do. They stay steady while Reduce Motion is on."))
             .padding(.top, 12).topRule()
             AdaptiveRow {
                 VStack(alignment: .leading, spacing: 4) {
-                    Note("Your decorations return just as you left them when you turn off Plain Tree.")
-                    if paused { Note("Resume effects to see the tree on your desktop.") }
+                    Note(tr("Your decorations return just as you left them when you turn off Plain Tree."))
+                    if paused { Note(tr("Resume effects to see the tree on your desktop.")) }
                     if treeSize != nil {
-                        Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
+                        Note(tr("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position."))
                     } else {
-                        Note("Enabled screens share one design. Drag the tree left or right on your desktop to move it.")
+                        Note(tr("Enabled screens share one design. Drag the tree left or right on your desktop to move it."))
                     }
                 }
                 .frame(idealWidth: 240 * textScale, maxWidth: .infinity, alignment: .leading)
             } actions: {
                 if treeSize != nil {
-                    Button("Reset Position") { send(.resetTreePositions) }
-                        .fixedSize()
-                        .accessibilityHint("Restores the default position on every screen without changing size or decorations.")
-                        .help("Reset the tree’s position on every screen. Size and decorations stay the same.")
+                    Button(label: tr("Reset Position")) { send(.resetTreePositions) }
+                        .accessibilityHint(tr("Restores the default position on every screen without changing size or decorations."))
+                        .help(tr("Reset the tree’s position on every screen. Size and decorations stay the same."))
                 }
             }
             .padding(.top, 12).topRule()
@@ -93,10 +92,10 @@ struct TreeSection: View {
     private var controls: some View {
         VStack(spacing: 0) {
             AdaptiveRow {
-                Heading("Christmas Tree")
+                Heading(tr("Christmas Tree"))
             } actions: {
-                Button("Decorate…") { editing = true }
-                    .help("Decorate your tree even when it’s hidden.")
+                Button(label: tr("Decorate…")) { editing = true }
+                    .help(tr("Decorate your tree even when it’s hidden."))
                     .sheet(isPresented: $editing) {
                         TreeEditor(draft: tree, gifts: gifts) { design, boxes in
                             // The menu can change visibility while this sheet is open.
@@ -110,23 +109,23 @@ struct TreeSection: View {
                     }
             }
             .padding(.bottom, 8)
-            Toggle("Show Tree", isOn: Binding(get: { tree.enabled }, set: { on in
+            Toggle(label: tr("Show Tree"), isOn: Binding(get: { tree.enabled }, set: { on in
                 var updated = tree
                 updated.enabled = on
                 send(.setTree(updated))
             }))
-            .help("Show your Christmas tree on every enabled screen.")
+            .help(tr("Show your Christmas tree on every enabled screen."))
             .frame(minHeight: 40)
-            Toggle("Plain Tree", isOn: Binding(get: { tree.plain }, set: { plain in
+            Toggle(label: tr("Plain Tree"), isOn: Binding(get: { tree.plain }, set: { plain in
                 var updated = tree
                 updated.plain = plain
                 send(.setTree(updated))
             }))
-            .help("Hide the ornaments, star, lights and gifts. Snow stays as you set it.")
+            .help(tr("Hide the ornaments, star, lights and gifts. Snow stays as you set it."))
             .frame(minHeight: 40).topRule()
             if let treeSize {
                 HStack {
-                    Text("Size")
+                    Text(label: tr("Size"))
                     Slider(value: Binding(
                         get: { Double(percent) },
                         set: { value in
@@ -137,10 +136,10 @@ struct TreeSection: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .accessibilityLabel("Tree size")
-                    .accessibilityValue("\(percent) percent")
-                    .help("Resize the tree on every screen from 60% to 150%.")
-                    Text("\(percent)%").homeFont(12).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
+                    .accessibilityLabel(tr("Tree size"))
+                    .accessibilityValue(tr("{0} percent", percent))
+                    .help(tr("Resize the tree on every screen from {0} to {1}.", tr("{0}%", 60), tr("{0}%", 150)))
+                    Text(label: tr("{0}%", percent)).homeFont(12).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
                         .accessibilityHidden(true)
                     Button {
                         send(.setTreeSize(100))
@@ -149,8 +148,8 @@ struct TreeSection: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(percent == 100)
-                    .accessibilityLabel("Reset tree size to 100%")
-                    .help("Reset tree size to 100%.")
+                    .accessibilityLabel(tr("Reset tree size to {0}", tr("{0}%", 100)))
+                    .help(tr("Reset tree size to {0}.", tr("{0}%", 100)))
                 }
                 .frame(minHeight: 40).topRule()
             }
@@ -172,6 +171,8 @@ struct TreeEditor: View {
     @State private var selected = 0
     @State private var showSpots = true
     @State private var layouts = TreeDesign.Layouts()
+    @Environment(\.homeTextScale) private var textScale
+    private var controlsWidth: CGFloat { 226 * max(1, textScale) }
     private var scale: CGFloat { supportsGifts ? 1.7 : 1.8 }
     private var previewWidth: CGFloat { supportsGifts ? 350 : 278 }
     private var previewHeight: CGFloat { supportsGifts ? 476 : 434 }
@@ -192,64 +193,67 @@ struct TreeEditor: View {
             HStack(spacing: 24) {
                 preview
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Decorate Your Tree").font(.title2.bold())
-                    Toggle("Plain Tree", isOn: $draft.plain)
+                    Text(label: tr("Decorate Your Tree")).font(.title2.bold())
+                        .frame(minWidth: controlsWidth, alignment: .leading)
+                    Toggle(label: tr("Plain Tree"), isOn: $draft.plain)
                     if supportsGifts {
-                        Picker("Decorations", selection: $mode) {
-                            Text("Ornaments").tag(Mode.ornaments)
-                            Text("Gifts").tag(Mode.gifts)
+                        Picker(tr("Decorations"), selection: $mode) {
+                            Text(label: tr("Ornaments")).tag(Mode.ornaments)
+                            Text(label: tr("Gifts")).tag(Mode.gifts)
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
                         .frame(maxWidth: .infinity)
-                        .accessibilityLabel("Decorations")
+                        .accessibilityLabel(tr("Decorations"))
                     }
-                    if mode == .gifts {
-                        GiftControls(edit: $edit, plain: draft.plain).disabled(draft.plain)
-                    } else {
-                        ornamentControls
+                    VStack(alignment: .leading, spacing: 12) {
+                        if mode == .gifts {
+                            GiftControls(edit: $edit, plain: draft.plain).disabled(draft.plain)
+                        } else {
+                            ornamentControls
+                        }
                     }
+                    .frame(idealWidth: controlsWidth)
                 }
-                .frame(width: 226, alignment: .leading)
                 .frame(minHeight: previewHeight, alignment: .topLeading)
             }
             HStack {
                 if mode == .ornaments {
-                    Segments(label: "Ornament arrangement", choices: TreeDesign.Arrangement.allCases,
-                             title: \.rawValue, selection: Binding(get: { layouts.selection }, set: { choice in
+                    Segments(label: tr("Ornament arrangement"), choices: TreeDesign.Arrangement.allCases,
+                             title: \.title, selection: Binding(get: { layouts.selection }, set: { choice in
                         layouts.select(choice, in: &draft)
                         showSpots = false
                     }))
                     .frame(width: previewWidth)
                     .disabled(draft.plain)
-                    .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
+                    .help(tr("Preview a layout. Mine restores the ornaments you had before trying a layout."))
                 } else if !draft.plain && edit.layout.enabled && edit.current != nil {
-                    Note("Drag a gift or use the arrow keys. Delete removes it.")
+                    Note(tr("Drag a gift or use the arrow keys. Delete removes it."))
                         .frame(width: previewWidth, alignment: .leading)
                 }
                 Spacer()
-                Button("Cancel") {
+                Button(label: tr("Cancel")) {
                     // Esc may have been meant for something else. A click on Cancel was not.
                     if changed, NSApp.currentEvent?.type == .keyDown { askingToDiscard = true } else { dismiss() }
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(label: tr("Save")) {
                     save(draft, supportsGifts ? edit.layout : nil)
                     dismiss()
                 }
                 .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
-                .help("Save this design for all enabled screens.")
+                .help(tr("Save this design for all enabled screens."))
             }
             .frame(minHeight: 36)
-            if !draft.enabled { Note("Turn on Show Tree to see your design on the desktop.") }
+            if !draft.enabled { Note(tr("Turn on Show Tree to see your design on the desktop.")) }
         }
         .padding(20)
         .fixedSize()
         .homeStyle()
-        .alert("Discard changes?", isPresented: $askingToDiscard) {
-            Button("Keep Editing", role: .cancel) {}
-            Button("Discard", role: .destructive) { dismiss() }
+        .alert(tr("Discard changes?"), isPresented: $askingToDiscard) {
+            Button(label: tr("Keep Editing"), role: .cancel) {}
+            Button(label: tr("Discard"), role: .destructive) { dismiss() }
         }
     }
 
@@ -257,36 +261,36 @@ struct TreeEditor: View {
 
     @ViewBuilder private var ornamentControls: some View {
         Note(draft.plain
-             ? "Turn off Plain Tree to bring back your decorations."
-             : "Select a spot on the tree, then choose an ornament.")
+             ? tr("Turn off Plain Tree to bring back your decorations.")
+             : tr("Select a spot on the tree, then choose an ornament."))
         palette.disabled(draft.plain)
         HStack {
-            Button("Remove") {
+            Button(label: tr("Remove")) {
                 showSpots = true
                 draft.place(0, at: selected)
             }
                 .disabled(draft.ornaments[selected] == 0)
-                .help("Remove the selected ornament.")
+                .help(tr("Remove the selected ornament."))
             Spacer()
-            Button("Clear All") {
+            Button(label: tr("Clear All")) {
                 showSpots = true
                 draft.clear()
             }
                 .disabled(!draft.ornaments.contains { $0 != 0 })
-                .help("Remove all ornaments from the tree.")
+                .help(tr("Remove all ornaments from the tree."))
         }
         .disabled(draft.plain)
         Divider()
         HStack {
-            Toggle("Star", isOn: $draft.star).disabled(draft.plain).help("Top the tree with a star.")
+            Toggle(label: tr("Star"), isOn: $draft.star).disabled(draft.plain).help(tr("Top the tree with a star."))
             Spacer()
-            Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
+            Toggle(label: tr("Snow"), isOn: $draft.snow).help(tr("Cover the branches with snow."))
         }
         VStack(alignment: .leading, spacing: 6) {
-            Text("Lights").font(.headline)
-            Segments(label: "Lights", choices: TreeDesign.Lights.allCases,
-                     title: { $0.rawValue.capitalized }, selection: $draft.lights)
-                .help("Choose warm or colorful lights, or turn them off.")
+            Text(label: tr("Lights")).font(.headline)
+            Segments(label: tr("Lights"), choices: TreeDesign.Lights.allCases,
+                     title: \.title, selection: $draft.lights)
+                .help(tr("Choose warm or colorful lights, or turn them off."))
         }
         .disabled(draft.plain)
     }
@@ -307,7 +311,7 @@ struct TreeEditor: View {
             .background { WinterSky() }
             .overlay(alignment: .topTrailing) {
                 if !draft.plain && mode == .ornaments {
-                    let label = showSpots ? "Hide Ornament Guides" : "Show Ornament Guides"
+                    let label = showSpots ? tr("Hide Ornament Guides") : tr("Show Ornament Guides")
                     Button { showSpots.toggle() } label: {
                         Image(systemName: showSpots ? "eye.slash" : "eye")
                             .font(.system(size: 13, weight: .medium))
@@ -327,7 +331,6 @@ struct TreeEditor: View {
 
     private func spot(_ index: Int) -> some View {
         let (x, y) = TreeArtwork.slots[index]
-        let title = "Spot \(index + 1)"
         let ornament = name(draft.ornaments[index])
         return Button {
             selected = index
@@ -336,11 +339,11 @@ struct TreeEditor: View {
             marker(empty: draft.ornaments[index] == 0, active: selected == index)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title) of \(TreeArtwork.slots.count)")
+        .accessibilityLabel(tr("Spot {0} of {1}", index + 1, TreeArtwork.slots.count))
         .accessibilityValue(ornament)
-        .accessibilityHint("Select this spot, then choose an ornament.")
+        .accessibilityHint(tr("Select this spot, then choose an ornament."))
         .accessibilityAddTraits(selected == index ? .isSelected : [])
-        .help("\(title): \(ornament)")
+        .help(tr("Spot {0}: {1}", index + 1, ornament))
         .position(x: x * scale, y: (y + 19) * scale)
     }
 
@@ -364,9 +367,9 @@ struct TreeEditor: View {
     }
 
     private func name(_ id: Int) -> String {
-        ["Empty", "Cranberry bauble", "Blue bauble", "Honey bauble", "Pearl bauble",
-         "Cranberry pinecone", "Blue pinecone", "Gold bell", "Ivory bell",
-         "Red bow", "Blue bow", "Gold star", "Ivory snowflake"][id]
+        [tr("Empty"), tr("Cranberry bauble"), tr("Blue bauble"), tr("Honey bauble"), tr("Pearl bauble"),
+         tr("Cranberry pinecone"), tr("Blue pinecone"), tr("Gold bell"), tr("Ivory bell"),
+         tr("Red bow"), tr("Blue bow"), tr("Gold star"), tr("Ivory snowflake")][id]
     }
 
     private var palette: some View {
@@ -395,9 +398,9 @@ struct TreeEditor: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(name(id))
-                        .accessibilityHint("Place at spot \(selected + 1).")
+                        .accessibilityHint(tr("Place at spot {0}.", selected + 1))
                         .accessibilityAddTraits(active ? .isSelected : [])
-                        .help("Place \(name(id).lowercased()) at spot \(selected + 1).")
+                        .help(tr("Place {0} at spot {1}.", lower(name(id)), selected + 1))
                     }
                 }
             }

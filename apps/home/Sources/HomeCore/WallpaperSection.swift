@@ -11,36 +11,36 @@ enum WinterScene: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .alpineVillage: "Alpine Village"
-        case .pineValley: "Pine Valley"
-        case .auroraFjord: "Aurora Fjord"
-        case .lanternBridge: "Lantern Bridge"
+        case .alpineVillage: tr("Alpine Village")
+        case .pineValley: tr("Pine Valley")
+        case .auroraFjord: tr("Aurora Fjord")
+        case .lanternBridge: tr("Lantern Bridge")
         }
     }
 
     var motionDescription: String {
         switch self {
         case .alpineVillage:
-            "Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker."
+            tr("Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker.")
         case .pineValley:
-            "Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water."
+            tr("Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water.")
         case .auroraFjord:
-            "Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes."
+            tr("Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes.")
         case .lanternBridge:
-            "Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water."
+            tr("Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water.")
         }
     }
 
     var detailsDescription: String {
         switch self {
         case .alpineVillage:
-            "Powder snow blows off the ridge at sunset and at night."
+            tr("Powder snow blows off the ridge at sunset and at night.")
         case .pineValley:
-            "Thin mist drifts across the lake at sunset and at night."
+            tr("Thin mist drifts across the lake at sunset and at night.")
         case .auroraFjord:
-            "The lighthouse casts a golden reflection on the water at sunset and at night."
+            tr("The lighthouse casts a golden reflection on the water at sunset and at night.")
         case .lanternBridge:
-            "Snowflakes glint in the lamplight at sunset and at night."
+            tr("Snowflakes glint in the lamplight at sunset and at night.")
         }
     }
 }
@@ -92,6 +92,8 @@ extension AgentState {
 
 enum PreviewTime: String, CaseIterable {
     case day, night
+
+    var title: String { self == .day ? tr("Day") : tr("Night") }
 }
 
 @MainActor
@@ -125,27 +127,27 @@ struct WallpaperSection: View {
 
     var body: some View {
         Card(spacing: 4) {
-            Heading("Wallpaper").padding(.bottom, 4)
+            Heading(tr("Wallpaper")).padding(.bottom, 4)
             Toggle(
-                "Winter Wallpaper",
+                label: tr("Winter Wallpaper"),
                 isOn: Binding(get: { state.wallpaper }, set: { send(.setWallpaper($0)) }))
             .disabled(!state.canToggleWallpaper)
-            .accessibilityHint("Puts the winter wallpaper on every screen.")
+            .accessibilityHint(tr("Puts the winter wallpaper on every screen."))
             if let blocker = state.wallpaperBlocker {
                 Label(blocker, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if state.wallpaper {
-                Note("The wallpaper changes with the time of day. Turn it off to restore your previous pictures.")
+                Note(tr("The wallpaper changes with the time of day. Turn it off to restore your previous pictures."))
             } else if !state.winterScenes.isEmpty && !state.canApplyWallpaper {
-                Note("You can still preview and save a scene without changing your desktop.")
+                Note(tr("You can still preview and save a scene without changing your desktop."))
             } else if !state.winterScenes.isEmpty {
-                Note("Choose a scene to save it. Turn on Winter Wallpaper to use it on the current desktop of each screen. If your own wallpaper moves or rotates, turning this off brings it back as a still picture.")
+                Note(tr("Choose a scene to save it. Turn on Winter Wallpaper to use it on the current desktop of each screen. If your own wallpaper moves or rotates, turning this off brings it back as a still picture."))
             } else if state.wallpaperAvailable {
-                Note("Changes with the time of day. Turning it off restores your previous pictures on the current desktop.")
+                Note(tr("Changes with the time of day. Turning it off restores your previous pictures on the current desktop."))
             } else if state.wallpaperBlocker == nil {
-                Note("This build has no wallpapers yet.")
+                Note(tr("This build has no wallpapers yet."))
             }
         }
         if let first = state.winterScenes.first {
@@ -160,31 +162,31 @@ struct WallpaperSection: View {
     }
 
     private func motionCard(_ scene: WinterScene, _ motion: Bool) -> some View {
-        let note = "\(scene.motionDescription) Reduce Motion keeps the scene still."
+        let note = scene.motionDescription + " " + tr("Reduce Motion keeps the scene still.")
         return Card(spacing: 4) {
             Toggle(isOn: Binding(get: { motion }, set: { send(.setWallpaperMotion($0)) })) {
-                Heading("Scene Motion")
+                Heading(tr("Scene Motion"))
             }
-            .accessibilityLabel("Scene Motion, \(scene.title)")
-            .accessibilityHint("Turns motion on or off for all supported scenes. \(note)")
+            .accessibilityLabel(tr("Scene Motion, {0}", scene.title))
+            .accessibilityHint(tr("Turns motion on or off for all supported scenes.") + " " + note)
             .disabled(state.wallpaperChanging == true)
             Note(note)
             if let level = state.wallpaperMotionLevel {
-                ChoiceRow(label: "Motion Level", choices: MotionLevel.allCases, title: \.title, selection: Binding(
+                ChoiceRow(label: tr("Motion Level"), choices: MotionLevel.allCases, title: \.title, selection: Binding(
                     get: { level }, set: { if let command = state.selectMotionLevel($0) { send(command) } }
                 ))
-                .accessibilityHint("Saves the motion level for all supported scenes.")
+                .accessibilityHint(tr("Saves the motion level for all supported scenes."))
                 .disabled(!state.canSelectMotionLevel)
                 .padding(.top, 12).topRule().padding(.top, 8)
-                Note("All supported scenes share these settings. Try them in the enlarged preview.")
+                Note(tr("All supported scenes share these settings. Try them in the enlarged preview."))
                     .padding(.top, 4)
             }
             if let details = state.wallpaperMotionDetails {
-                Toggle("Extra Details", isOn: Binding(
+                Toggle(label: tr("Extra Details"), isOn: Binding(
                     get: { details }, set: { if let command = state.selectMotionDetails($0) { send(command) } }
                 ))
-                .accessibilityLabel("Extra Details, \(scene.title)")
-                .accessibilityHint("Applies to all supported scenes. \(scene.detailsDescription)")
+                .accessibilityLabel(tr("Extra Details, {0}", scene.title))
+                .accessibilityHint(tr("Applies to all supported scenes.") + " " + scene.detailsDescription)
                 .disabled(!state.canSelectMotionDetails)
                 .padding(.top, 12).topRule().padding(.top, 8)
                 Note(scene.detailsDescription)
@@ -205,12 +207,12 @@ struct WallpaperSection: View {
         })
         return Card(spacing: 12) {
             HStack {
-                Heading("Preview")
+                Heading(tr("Preview"))
                 Spacer()
-                Segments(label: "Preview", choices: PreviewTime.allCases,
-                         title: { $0.rawValue.capitalized }, selection: $time)
+                Segments(label: tr("Preview"), choices: PreviewTime.allCases,
+                         title: \.title, selection: $time)
                     .frame(width: 152)
-                    .accessibilityHint("Changes only the gallery previews.")
+                    .accessibilityHint(tr("Changes only the gallery previews."))
             }
             photo(current, radius: 12)
                 .overlay(alignment: .topTrailing) { enlarge(current, size: 32).padding(12) }
@@ -230,12 +232,12 @@ struct WallpaperSection: View {
             }
             .disabled(!state.canSelectScene)
             .accessibilityRepresentation {
-                Picker("Winter scene", selection: choice) {
+                Picker(tr("Winter scene"), selection: choice) {
                     ForEach(scenes) { Text($0.title).tag($0.id) }
                 }
                 .pickerStyle(.radioGroup)
                 .disabled(!state.canSelectScene)
-                .accessibilityHint(state.wallpaper ? "Applies this scene to every screen." : "Saves this scene without changing your desktop.")
+                .accessibilityHint(state.wallpaper ? tr("Applies this scene to every screen.") : tr("Saves this scene without changing your desktop."))
             }
             .overlay {
                 gallery { scene in
@@ -297,7 +299,7 @@ struct WallpaperSection: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Enlarge \(scene.title)")
-        .help("Enlarge \(scene.title)")
+        .accessibilityLabel(tr("Enlarge {0}", scene.title))
+        .help(tr("Enlarge {0}", scene.title))
     }
 }

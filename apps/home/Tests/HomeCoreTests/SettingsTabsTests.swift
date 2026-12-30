@@ -707,6 +707,34 @@ final class SettingsTabsTests: XCTestCase {
         try render(.objects, state: state, width: 340, height: 800, name: "objects_recipe_trial_narrow")
     }
 
+    func testLanguagePickerAndLiveTabTitles() throws {
+        _ = NSApplication.shared
+        try Language.$current.withValue(Language.Voice { "⟦\($0)⟧" }) {
+            var state = PictureTests.state
+            let languages = Language.allCases.map(\.title)
+            let old = host(.general, state: state, width: 520, height: 600, scheme: .light)
+            XCTAssertNil(picker(languages, in: old))
+
+            state.language = .english
+            var sent: [Command] = []
+            let view = host(.general, state: state, width: 520, height: 600, scheme: .light) { sent.append($0) }
+            let language = try XCTUnwrap(picker(languages, in: view))
+            XCTAssertEqual(language.selectedSegment, 0)
+            language.selectedSegment = 1
+            XCTAssertTrue(language.sendAction(language.action, to: language.target))
+            XCTAssertEqual(sent, [.setLanguage(.turkish)])
+            XCTAssertEqual(Language.spoken, .english)
+
+            let tabs = SettingsTab.available(in: state)
+            Language.turkish.speak()
+            view.layoutSubtreeIfNeeded()
+            let translated = try XCTUnwrap(picker(tabs.map { "⟦\($0.rawValue)⟧" }, in: view))
+            XCTAssertEqual(translated.selectedSegment, tabs.firstIndex(of: .general))
+            XCTAssertNotNil(picker(languages, in: view))
+            XCTAssertEqual(sent, [.setLanguage(.turkish)])
+        }
+    }
+
     func testFlakePickersWhilePaused() throws {
         _ = NSApplication.shared
         var state = PictureTests.state

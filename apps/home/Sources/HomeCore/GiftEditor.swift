@@ -101,20 +101,20 @@ struct GiftTargets: View {
                 return .handled
             }
             .accessibilityElement()
-            .accessibilityLabel("Gift \(index + 1) of \(edit.layout.items.count), \(gift.style.name)")
-            .accessibilityValue("\(gift.percent)% across tree base")
-            .accessibilityHint("Select to change the style. Adjust to move left or right.")
+            .accessibilityLabel(tr("Gift {0} of {1}, {2}", index + 1, edit.layout.items.count, gift.style.name))
+            .accessibilityValue(tr("{0} across tree base", tr("{0}%", gift.percent)))
+            .accessibilityHint(tr("Select to change the style. Adjust to move left or right."))
             .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { edit.selected = index }
             .accessibilityAdjustableAction { direction in
                 edit.selected = index
                 edit.move(to: gift.x + (direction == .increment ? 2 : -2))
             }
-            .accessibilityAction(named: "Remove Gift") {
+            .accessibilityAction(named: tr("Remove Gift")) {
                 edit.selected = index
                 remove()
             }
-            .help("Drag to move \(gift.style.name).")
+            .help(tr("Drag to move {0}.", gift.style.name))
     }
 
     private func remove() {
@@ -128,59 +128,59 @@ struct GiftControls: View {
     let plain: Bool
 
     var body: some View {
-        Toggle("Show Gifts", isOn: $edit.layout.enabled)
-            .help("Hide all gifts without losing their positions.")
+        Toggle(label: tr("Show Gifts"), isOn: $edit.layout.enabled)
+            .help(tr("Hide all gifts without losing their positions."))
         HStack {
             Button { edit.remove() } label: { Image(systemName: "minus") }
                 .disabled(!edit.layout.enabled || edit.current == nil)
-                .accessibilityLabel("Remove Gift")
-                .help("Remove the selected gift.")
-            Text("\(edit.layout.items.count) of \(TreeGifts.limit)").monospacedDigit()
-                .accessibilityLabel("\(edit.layout.items.count) of \(TreeGifts.limit) gifts")
+                .accessibilityLabel(tr("Remove Gift"))
+                .help(tr("Remove the selected gift."))
+            Text(label: tr("{0} of {1}", edit.layout.items.count, TreeGifts.limit)).monospacedDigit()
+                .accessibilityLabel(tr("{0} of {1} gifts", edit.layout.items.count, TreeGifts.limit))
             Button { edit.add() } label: { Image(systemName: "plus") }
                 .disabled(edit.layout.items.count >= TreeGifts.limit)
-                .accessibilityLabel("Add a gift box")
-                .help("Add a gift box under the tree.")
+                .accessibilityLabel(tr("Add a gift box"))
+                .help(tr("Add a gift box under the tree."))
             Spacer()
-            Button("Reset") { edit = GiftEdit(layout: TreeGifts()) }
+            Button(label: tr("Reset")) { edit = GiftEdit(layout: TreeGifts()) }
                 .disabled(edit.layout == TreeGifts())
-                .accessibilityLabel("Reset gifts")
-                .help("Restore the original three gifts.")
+                .accessibilityLabel(tr("Reset gifts"))
+                .help(tr("Restore the original three gifts."))
         }
         Divider()
         if plain {
-            Note("Turn off Plain Tree to bring back your decorations.")
+            Note(tr("Turn off Plain Tree to bring back your decorations."))
         } else if !edit.layout.enabled {
-            Note("Turn on Show Gifts to see your gifts again.")
+            Note(tr("Turn on Show Gifts to see your gifts again."))
         } else if let gift = edit.current {
-            Text("Gift \(edit.selected + 1) of \(edit.layout.items.count): \(gift.style.name)").font(.headline)
+            Text(label: tr("Gift {0} of {1}: {2}", edit.selected + 1, edit.layout.items.count, gift.style.name)).font(.headline)
             HStack(spacing: 8) {
                 ForEach(TreeGifts.Style.allCases, id: \.self) { style in
                     styleButton(style, active: gift.style == style)
                 }
             }
             HStack {
-                Text("Position").font(.headline)
+                Text(label: tr("Position")).font(.headline)
                 Spacer()
-                Text("\(gift.percent)%").monospacedDigit().foregroundStyle(Color.soft)
+                Text(label: tr("{0}%", gift.percent)).monospacedDigit().foregroundStyle(Color.soft)
             }
             Slider(value: Binding(get: { edit.current?.x ?? 0 }, set: { edit.move(to: $0) }),
                    in: TreeGifts.range)
-                .accessibilityLabel("Gift position")
-                .accessibilityValue("\(gift.percent)% across tree base")
+                .accessibilityLabel(tr("Gift position"))
+                .accessibilityValue(tr("{0} across tree base", tr("{0}%", gift.percent)))
             HStack {
-                Button("Back") { edit.reorder(-1) }
+                Button(label: tr("Back")) { edit.reorder(-1) }
                     .disabled(edit.selected == 0)
-                    .accessibilityLabel("Send Back")
-                    .help("Move this gift behind the previous one.")
-                Button("Forward") { edit.reorder(1) }
+                    .accessibilityLabel(tr("Send Back"))
+                    .help(tr("Move this gift behind the previous one."))
+                Button(label: tr("Forward")) { edit.reorder(1) }
                     .disabled(edit.selected + 1 == edit.layout.items.count)
-                    .accessibilityLabel("Bring Forward")
-                    .help("Move this gift in front of the next one.")
+                    .accessibilityLabel(tr("Bring Forward"))
+                    .help(tr("Move this gift in front of the next one."))
             }
             .buttonStyle(HomeButton(wide: true))
         } else {
-            Note("Press + to add a gift, or Reset to restore the original three.")
+            Note(tr("Press + to add a gift, or Reset to restore the original three."))
         }
     }
 
@@ -192,6 +192,7 @@ struct GiftControls: View {
                 VStack(spacing: 4) {
                     Image(decorative: image, scale: 3).frame(height: 40, alignment: .bottom)
                     Text(style.shortName).homeFont(11)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 74)
                 .background(Color.well, in: .rect(cornerRadius: 8))
@@ -203,7 +204,7 @@ struct GiftControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(style.name)
-        .accessibilityHint("Change the selected gift’s style.")
+        .accessibilityHint(tr("Change the selected gift’s style."))
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(style.name)
     }

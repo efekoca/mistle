@@ -8,10 +8,10 @@ final class RemovalFlow: Identifiable {
 
         var title: String {
             switch self {
-            case .login: "Turn Off Launch at Login"
-            case .wallpaper: "Restore Wallpapers"
-            case .pause: "Pause Effects"
-            case .quit: "Quit Mistle"
+            case .login: tr("Turn Off Launch at Login")
+            case .wallpaper: tr("Restore Wallpapers")
+            case .pause: tr("Pause Effects")
+            case .quit: tr("Quit Mistle")
             }
         }
 
@@ -66,9 +66,9 @@ final class RemovalFlow: Identifiable {
         if let keys = state.wallpaperRestoreKeys {
             pending = keys.map { key in
                 if let screen = state.namedScreens.first(where: { $0.key == key }) {
-                    return "\(screen.name): check the Space where you used Mistle."
+                    return tr("{0}: check the Space where you used Mistle.", screen.name)
                 }
-                return "Disconnected display (\(key)): reconnect it to retry."
+                return tr("Disconnected display ({0}): reconnect it to retry.", key)
             }
         }
         // Keep earlier results current if a display returns or the menu resumes effects.
@@ -87,17 +87,17 @@ final class RemovalFlow: Identifiable {
         switch step {
         case .login:
             guard state.launchAtLoginAvailable, !state.launchAtLogin, state.launchAtLoginRequiresApproval == false
-            else { return .failed("Check Mistle under Login Items in System Settings.") }
-            return .done("Launch at Login is off.")
+            else { return .failed(tr("Check Mistle under Login Items in System Settings.")) }
+            return .done(tr("Launch at Login is off."))
         case .wallpaper:
             if state.wallpaperChanging == true { return .confirming }
             guard !state.wallpaper, state.wallpaperRestoreKeys != nil
-            else { return .failed("Mistle couldn’t confirm the wallpaper change.") }
-            return pending.isEmpty ? .done("No saved images left to restore.") : .pending
+            else { return .failed(tr("Mistle couldn’t confirm the wallpaper change.")) }
+            return pending.isEmpty ? .done(tr("No saved images left to restore.")) : .pending
         case .pause:
             guard state.paused, state.breakUntilMs == nil || state.pausedManually == true
-            else { return .failed("Mistle couldn’t confirm a lasting pause.") }
-            return .done("Effects are paused.")
+            else { return .failed(tr("Mistle couldn’t confirm a lasting pause.")) }
+            return .done(tr("Effects are paused."))
         case .quit:
             return .working
         }

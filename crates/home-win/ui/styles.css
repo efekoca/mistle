@@ -1656,9 +1656,10 @@ body {
 }
 
 .postcard-action-btn {
-  flex: 1 1 0;
+  flex: 1 0 auto;
   min-width: 110px;
   justify-content: center;
+  white-space: nowrap;
 }
 
 .postcard-export-status {

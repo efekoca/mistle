@@ -83,7 +83,10 @@ fn every_text_has_its_turkish_and_nothing_is_left_over() {
 
 #[test]
 fn the_turkish_fills_the_same_places_in_plain_punctuation() {
-    for (english, turkish) in turkish() {
+    let linux = Path::new(env!("CARGO_MANIFEST_DIR")).join("../home-linux/src/tr.json");
+    let linux = fs::read_to_string(linux).unwrap();
+    let linux: serde_json::Map<_, _> = serde_json::from_str(&linux).unwrap();
+    for (english, turkish) in turkish().into_iter().chain(linux) {
         let turkish = turkish.as_str().unwrap();
         assert_eq!(places(turkish), places(&english), "{english}");
         for mark in [";", "·", "—", "–", "'", "→", "  "] {

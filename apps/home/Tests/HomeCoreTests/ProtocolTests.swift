@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 57, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 58, "one or more examples of each kind")
     }
 
     func testLongRecipePastesStayWithinOneLineAndNeverTruncateToAValidCode() {

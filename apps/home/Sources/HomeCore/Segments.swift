@@ -16,7 +16,7 @@ struct ChoiceRow<Choice: Hashable>: View {
             HStack(spacing: 0) {
                 caption
                 Spacer(minLength: 8)
-                picker.frame(width: 248 * scale)
+                picker.frame(minWidth: 248 * scale).fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: 8) {
                 caption
@@ -62,10 +62,9 @@ struct Segments<Choice: Hashable>: View {
     var body: some View {
         let background: Color = kind == .tabs ? .canvas : .well
         let shape = RoundedRectangle(cornerRadius: 12)
-        SegmentColumns(kind: kind) {
-            ForEach(choices.indices, id: \.self) { index in
-                segment(index)
-            }
+        ViewThatFits(in: .horizontal) {
+            columns()
+            if kind == .density { columns(splitWords: true) }
         }
         .background {
             // Keep one native radio group for keyboard navigation and VoiceOver.
@@ -91,7 +90,16 @@ struct Segments<Choice: Hashable>: View {
         }
     }
 
-    private func segment(_ index: Int) -> some View {
+    private func columns(splitWords: Bool = false) -> some View {
+        SegmentColumns(kind: kind) {
+            ForEach(choices.indices, id: \.self) { index in
+                let text = title(choices[index])
+                segment(index, text: splitWords ? text.replacingOccurrences(of: " ", with: "\n") : text)
+            }
+        }
+    }
+
+    private func segment(_ index: Int, text: String) -> some View {
         let choice = choices[index]
         let active = choice == selection
         return Button { selection = choice } label: {
@@ -100,11 +108,11 @@ struct Segments<Choice: Hashable>: View {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             if let icon { HomeIcon(icon(choice)) }
-                            Text(title(choice))
+                            Text(text)
                         }
                         VStack(spacing: 4) {
                             if let icon { HomeIcon(icon(choice)) }
-                            Text(title(choice))
+                            Text(text)
                         }
                     }
                 } else {
@@ -117,7 +125,7 @@ struct Segments<Choice: Hashable>: View {
                             HomeIcon("\(kind == .density ? "d" : "w")\(index)", 28, 16)
                                 .foregroundStyle(active ? Color.onAccent : .soft)
                         }
-                        Text(title(choice))
+                        Text(text)
                     }
                 }
             }
@@ -155,17 +163,23 @@ extension View {
 private struct SegmentColumns: Layout {
     let kind: SegmentKind
 
-    private func widths(_ width: CGFloat, count: Int) -> [CGFloat] {
-        let weights = kind.weights(count: count)
+    private func widths(_ width: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        let weights = kind.weights(count: subviews.count)
         let total = weights.reduce(0, +)
-        return weights.map { width * $0 / total }
+        let columns = weights.map { width * $0 / total }
+        guard kind != .tabs else { return columns }
+        let labels = subviews.map { $0.sizeThatFits(.unspecified).width + 4 }
+        let spare = width - labels.reduce(0, +)
+        guard spare >= 0, zip(columns, labels).contains(where: { $0 < $1 }) else { return columns }
+        // Borrow room from shorter labels before wrapping a longer one.
+        return labels.map { $0 + spare / CGFloat(labels.count) }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? subviews.reduce(0) {
-            $0 + $1.sizeThatFits(.unspecified).width
+            $0 + $1.sizeThatFits(.unspecified).width + 4
         }
-        let columns = widths(width, count: subviews.count)
+        let columns = widths(width, subviews)
         let height = zip(subviews, columns).map { view, column in
             view.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
         }.max() ?? 0
@@ -174,7 +188,7 @@ private struct SegmentColumns: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
-        for (view, width) in zip(subviews, widths(bounds.width, count: subviews.count)) {
+        for (view, width) in zip(subviews, widths(bounds.width, subviews)) {
             view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
                        proposal: ProposedViewSize(width: width, height: bounds.height))
             x += width

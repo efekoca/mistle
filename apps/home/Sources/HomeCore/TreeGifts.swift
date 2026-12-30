@@ -6,17 +6,17 @@ public struct TreeGifts: Codable, Equatable, Sendable {
 
         var shortName: String {
             switch self {
-            case .ruby: "Ruby"
-            case .sapphire: "Sapphire"
-            case .mint: "Mint"
+            case .ruby: tr("Ruby")
+            case .sapphire: tr("Sapphire")
+            case .mint: tr("Mint")
             }
         }
 
         var name: String {
             switch self {
-            case .ruby: "Ruby & Gold"
-            case .sapphire: "Sapphire & Mint"
-            case .mint: "Mint & Ruby"
+            case .ruby: tr("Ruby & Gold")
+            case .sapphire: tr("Sapphire & Mint")
+            case .mint: tr("Mint & Ruby")
             }
         }
 

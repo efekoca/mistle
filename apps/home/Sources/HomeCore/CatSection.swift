@@ -12,11 +12,17 @@ struct CatControls {
         guard let enabled = state.catEnabled, let coat = state.catCoat else { return nil }
         self.enabled = enabled
         self.coat = coat
-        let name = state.catName ?? "The cat"
-        purrTitle = "\(state.catName ?? "The Cat")’s Purr"
-        purrNote = "A quiet purr when \(state.catName ?? "the cat") is petted or falls asleep. Mistle makes no other sound."
-        boxNote = "A gift box with a soft blanket. \(name) naps in it. Drag it to where you want it."
-        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry your cat onto a window."
+        if let name = state.catName {
+            purrTitle = tr("{0}’s Purr", name)
+            purrNote = tr("A quiet purr when {0} is petted or falls asleep. Mistle makes no other sound.", name)
+            boxNote = tr("A gift box with a soft blanket. {0} naps in it. Drag it to where you want it.", name)
+            note = tr("{0} walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.", name)
+        } else {
+            purrTitle = tr("The Cat’s Purr")
+            purrNote = tr("A quiet purr when the cat is petted or falls asleep. Mistle makes no other sound.")
+            boxNote = tr("A gift box with a soft blanket. The cat naps in it. Drag it to where you want it.")
+            note = tr("The cat walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.")
+        }
     }
 }
 
@@ -38,30 +44,30 @@ struct CatSection: View {
     var body: some View {
         if let controls = CatControls(state) {
             Card(spacing: 4) {
-                ActivityHeader(title: "Cat", icon: "tile-cat", note: controls.note, muted: !controls.enabled) {
+                ActivityHeader(title: tr("Cat"), icon: "tile-cat", note: controls.note, muted: !controls.enabled) {
                     Toggle(isOn: Binding(get: { controls.enabled }, set: { send(.setCatEnabled($0)) })) { EmptyView() }
-                        .accessibilityLabel("Desktop Cat")
-                        .accessibilityValue(controls.enabled ? "On" : "Off")
+                        .accessibilityLabel(tr("Desktop Cat"))
+                        .accessibilityValue(controls.enabled ? tr("On") : tr("Off"))
                 }
                 if let name = state.catName, let placeholder = state.catDefaultName, let limit = state.catNameLimit {
                     CatNameField(name: name, placeholder: placeholder, limit: limit, send: send)
                         .disabled(!controls.enabled)
                         .padding(.top, 12).topRule().padding(.top, 8)
                 }
-                ChoiceRow(label: "Coat", choices: CatCoat.allCases, title: \.title, swatch: \.swatch,
+                ChoiceRow(label: tr("Coat"), choices: CatCoat.allCases, title: \.title, swatch: \.swatch,
                           selection: Binding(
                             get: { controls.coat },
                             set: { if controls.enabled && $0 != controls.coat { send(.setCatCoat($0)) } }
                           ))
-                    .accessibilityLabel("Cat Coat")
+                    .accessibilityLabel(tr("Cat Coat"))
                     .accessibilityValue(controls.coat.title)
                     .disabled(!controls.enabled)
                     .padding(.top, 8)
                 if let on = state.cozyBox {
-                    Toggle("Cozy Box", isOn: Binding(
+                    Toggle(label: tr("Cozy Box"), isOn: Binding(
                         get: { on }, set: { send(.setCozyBox($0)) }))
-                        .accessibilityLabel("Cozy Box")
-                        .accessibilityValue(on ? "On" : "Off")
+                        .accessibilityLabel(tr("Cozy Box"))
+                        .accessibilityValue(on ? tr("On") : tr("Off"))
                         .accessibilityHint(controls.boxNote)
                         .disabled(!controls.enabled)
                         .padding(.top, 12).topRule().padding(.top, 8)
@@ -71,7 +77,7 @@ struct CatSection: View {
                     Toggle(controls.purrTitle, isOn: Binding(
                         get: { on }, set: { send(.setCatPurr($0)) }))
                         .accessibilityLabel(controls.purrTitle)
-                        .accessibilityValue(on ? "On" : "Off")
+                        .accessibilityValue(on ? tr("On") : tr("Off"))
                         .accessibilityHint(controls.purrNote)
                         .disabled(!controls.enabled)
                         .padding(.top, 12).topRule().padding(.top, 8)
@@ -132,24 +138,24 @@ private struct CatNameField: View {
         let invalid = !edit.singleLine || !edit.fitsMessage || count > limit
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Name").accessibilityHidden(true)
+                Text(label: tr("Name")).accessibilityHidden(true)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    TextField("Name", text: Binding(
+                    TextField(tr("Name"), text: Binding(
                         get: { edit.draft ?? saved }, set: { edit.draft = $0 }
                     ), prompt: Text(verbatim: placeholder).foregroundColor(.soft))
                         .labelsHidden().textFieldStyle(.plain)
                         .focused($focused)
-                        .accessibilityLabel("Cat Name")
-                        .accessibilityHint("Use up to \(limit) characters. Leave blank for \(placeholder).")
+                        .accessibilityLabel(tr("Cat Name"))
+                        .accessibilityHint(tr("Use up to {0} characters. Leave blank for {1}.", limit, placeholder))
                         .onSubmit(commit)
                         .onChange(of: focused) { _, active in if !active { commit() } }
                         .onChange(of: name) { edit.settle(name: name, placeholder: placeholder) }
                         .onDisappear(perform: commit)
-                    Text("\(count)/\(limit)").homeFont(11).monospacedDigit().fixedSize()
+                    Text(label: tr("{0}/{1}", count, limit)).homeFont(11).monospacedDigit().fixedSize()
                         .foregroundStyle(invalid ? Color.red : Color.soft)
                         .opacity(count == 0 ? 0 : 1)
-                        .accessibilityLabel("\(count) of \(limit) characters")
+                        .accessibilityLabel(tr("{0} of {1} characters", count, limit))
                 }
                 .padding(.horizontal, 10).frame(maxWidth: 248 * scale, minHeight: 32)
                 .overlay(RoundedRectangle(cornerRadius: 8)
@@ -157,7 +163,7 @@ private struct CatNameField: View {
                     .allowsHitTesting(false))
             }
             if invalid {
-                Note(edit.singleLine ? "Use up to \(limit) characters." : "Use a single line without control characters.")
+                Note(edit.singleLine ? tr("Use up to {0} characters.", limit) : tr("Use a single line without control characters."))
             }
         }
         .opacity(enabled ? 1 : 0.54)

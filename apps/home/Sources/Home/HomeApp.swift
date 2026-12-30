@@ -10,6 +10,12 @@ struct HomeApp: App {
     @NSApplicationDelegateAdaptor private var delegate: Delegate
     @State private var agent = Agent()
 
+    init() {
+        Language.saved(in: Agent.folder).speak()
+        // What AppKit brings along would follow the system's language otherwise.
+        UserDefaults.standard.set([Language.spoken.rawValue], forKey: "AppleLanguages")
+    }
+
     var body: some Scene {
         Window("Mistle", id: "home") {
             Root(agent: agent, delegate: delegate)

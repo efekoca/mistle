@@ -66,6 +66,7 @@ A few rules keep the code easy to maintain:
 - The overlay never takes a click. Objects you can drag have a small panel of their own.
 - Mistle never asks for Screen Recording. Accessibility is optional, and only turning Dock Support on asks for it.
 - When you add something to the protocol, add an example line to `crates/effects-core/protocol.jsonl`. The Rust and Swift tests both read it.
+- Every text people see goes through `tr` and has its Turkish in `crates/effects-core/src/tr.json`. `cargo test -p effects-core --test words` names the ones that are missing. If you don't speak Turkish, say so in the pull request.
 - With Reduce Motion on, no light blinks and nothing drifts or jumps.
 - Comments say why, not what. Shorter code wins.
 

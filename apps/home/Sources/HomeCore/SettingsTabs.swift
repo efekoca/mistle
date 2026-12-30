@@ -6,6 +6,15 @@ enum SettingsTab: String, CaseIterable {
     case wallpaper = "Wallpaper"
     case general = "General"
 
+    var title: String {
+        switch self {
+        case .snow: tr("Snow")
+        case .objects: tr("Objects")
+        case .wallpaper: tr("Wallpaper")
+        case .general: tr("General")
+        }
+    }
+
     var icon: String {
         switch self {
         case .snow: "fall"
@@ -51,9 +60,9 @@ struct SettingsTabs: View {
         let tabs = SettingsTab.available(in: state)
         let current = selection.resolved(in: tabs)
         VStack(spacing: 0) {
-            Text("Mistle").homeFont(13, .semibold).frame(height: 44)
+            Text(label: "Mistle").homeFont(13, .semibold).frame(height: 44)
                 .accessibilityAddTraits(.isHeader)
-            Segments(label: "Settings", choices: tabs, title: \.rawValue, kind: .tabs, icon: \.icon,
+            Segments(label: tr("Settings"), choices: tabs, title: \.title, kind: .tabs, icon: \.icon,
                      selection: Binding(get: { current }, set: { selection = $0 }))
                 .padding(.horizontal, 12)
             if let problem {
@@ -67,7 +76,7 @@ struct SettingsTabs: View {
             if showTour {
                 TourView(
                     cat: CatControls(state).map { controls in
-                        .init(name: state.catName ?? "the Cat", shown: controls.enabled) { send(.setCatEnabled(true)) }
+                        .init(name: state.catName, shown: controls.enabled) { send(.setCatEnabled(true)) }
                     },
                     canExploreObjects: tabs.contains(.objects),
                     finish: finishTour,
@@ -127,7 +136,7 @@ struct SettingsTabs: View {
             if state.objectLayer != nil || state.snowmanStyle != nil || removal != nil {
                 Card(spacing: 12) {
                     if let layer = state.objectLayer {
-                        ObjectLayerSection(layer: layer, cat: state.catName ?? "the cat", send: send)
+                        ObjectLayerSection(layer: layer, cat: state.catName, send: send)
                     }
                     if let style = state.snowmanStyle {
                         SnowmanSection(style: style, hasSnowballControls: controls != nil, send: send)
@@ -162,14 +171,14 @@ struct SettingsTabs: View {
             CrashReportRow(reportMs: state.crashReportMs, send: send)
             HStack(spacing: 8) {
                 EolinMark(size: 60)
-                Heading("Tour")
+                Heading(tr("Tour"))
                 Spacer()
-                Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
-                    .accessibilityHint("Shows the introduction at the top of Settings.")
+                Button(label: showTour ? tr("Restart Tour") : tr("Take the Tour Again"), action: openTour)
+                    .accessibilityHint(tr("Shows the introduction at the top of Settings."))
             }
             .padding(8).padding(.trailing, 8)
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
-            PrivacySection(cat: state.catName ?? "the cat", hasUpdates: state.updates != nil)
+            PrivacySection(cat: state.catName, hasUpdates: state.updates != nil)
             AboutSection(version: version)
             MaintenanceSection(state: state, send: send)
         }
@@ -215,19 +224,19 @@ struct SnowballRemoval: Equatable {
     }
 
     var buttonTitle: String {
-        guard let counts = screen?.snowballs, offerHere else { return "Remove Snowballs…" }
-        let balls = counts.loose == 1 ? "1 Snowball" : "\(counts.loose) Snowballs"
-        let stacks = counts.snowmen == 1 ? "1 Snowman" : "\(counts.snowmen) Snowmen"
-        if counts.loose == 0 { return "Remove \(stacks)…" }
-        if counts.snowmen == 0 { return "Remove \(balls)…" }
-        return "Remove \(balls) and \(stacks)…"
+        guard let counts = screen?.snowballs, offerHere else { return tr("Remove Snowballs…") }
+        let balls = counts.loose == 1 ? tr("1 Snowball") : tr("{0} Snowballs", counts.loose)
+        let stacks = counts.snowmen == 1 ? tr("1 Snowman") : tr("{0} Snowmen", counts.snowmen)
+        if counts.loose == 0 { return tr("Remove {0}…", stacks) }
+        if counts.snowmen == 0 { return tr("Remove {0}…", balls) }
+        return tr("Remove {0} and {1}…", balls, stacks)
     }
 
     var message: String {
-        let target = !offerHere ? nil : screen.map { "“This Screen” is \($0.name)." }
-            ?? "“This Screen” means the screen under your pointer when Mistle receives the request."
-        let scope = offerAll ? "“All Screens” includes disconnected screens." : nil
-        return [target, scope, "Your trees stay in place."].compactMap { $0 }.joined(separator: " ")
+        let target = !offerHere ? nil : screen.map { tr("“This Screen” is {0}.", $0.name) }
+            ?? tr("“This Screen” means the screen under your pointer when Mistle receives the request.")
+        let scope = offerAll ? tr("“All Screens” includes disconnected screens.") : nil
+        return [target, scope, tr("Your trees stay in place.")].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -247,20 +256,20 @@ private struct RemoveSnowballsSection: View {
         .disabled(removal.empty)
         .onChange(of: removal) { confirming = false }
         .confirmationDialog(
-            "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
+            tr("Remove snowballs and snowmen?"), isPresented: $confirming, titleVisibility: .visible
         ) {
             if removal.offerHere {
-                Button("Remove from This Screen", role: .destructive) {
+                Button(label: tr("Remove from This Screen"), role: .destructive) {
                     send(.removeSnowballs(all: false, screen: removal.screen?.key,
                                           confirmed: removal.screen?.snowballs))
                 }
             }
             if removal.offerAll {
-                Button("Remove from All Screens", role: .destructive) {
+                Button(label: tr("Remove from All Screens"), role: .destructive) {
                     send(.removeSnowballs(all: true, confirmed: removal.total))
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(label: tr("Cancel"), role: .cancel) {}
         } message: {
             Text(removal.message)
         }
@@ -281,15 +290,15 @@ struct SnowballControls: Equatable {
     static func hint(for snowballs: Snowballs?) -> String? {
         guard let snowballs else { return nil }
         if snowballs.snowmen > 0 {
-            return "Lift the top ball off a snowman to take it apart."
+            return tr("Lift the top ball off a snowman to take it apart.")
         }
         switch snowballs.loose {
         case ...0:
-            return "Press Make a Snowball to drop one on your desktop."
+            return tr("Press Make a Snowball to drop one on your desktop.")
         case 1:
-            return "Roll it through snow to grow it, then make a second snowball."
+            return tr("Roll it through snow to grow it, then make a second snowball.")
         default:
-            return "Drop one snowball onto another, or press Stack Snowballs."
+            return tr("Drop one snowball onto another, or press Stack Snowballs.")
         }
     }
 
@@ -301,13 +310,13 @@ struct SnowballControls: Equatable {
         let counts = scoped ? screen?.snowballs : state.snowballs
         let reason: String?
         if state.paused {
-            reason = "Resume effects first."
+            reason = tr("Resume effects first.")
         } else if !state.screens.isEmpty && !state.screens.contains(where: \.on) {
-            reason = "Turn on a display in Snow first."
+            reason = tr("Turn on a display in Snow first.")
         } else if let paused = screen?.pausedReason, !paused.isEmpty {
             reason = paused
         } else if counts == nil {
-            reason = "Waiting for snowball counts."
+            reason = tr("Waiting for snowball counts.")
         } else {
             reason = nil
         }
@@ -319,10 +328,21 @@ struct SnowballControls: Equatable {
         canStack = reason == nil && (loose >= 2 || (loose >= 1 && snowmen > 0))
         canSeparate = reason == nil && snowmen > 0
         hint = reason ?? Self.hint(for: counts)
-        let target = screen?.name ?? "the screen under the pointer"
-        makeHint = reason ?? (full ? "This display is full." : "Drops a snowball on \(target).")
-        stackHint = reason ?? (canStack ? "Stacks snowballs on \(target)." : "Make two snowballs on \(target) first.")
-        separateHint = reason ?? (canSeparate ? "Lifts the top ball on \(target)." : "Build a snowman on \(target) first.")
+        if let reason {
+            makeHint = reason
+            stackHint = reason
+            separateHint = reason
+        } else if let target = screen?.name {
+            makeHint = full ? tr("This display is full.") : tr("Drops a snowball on {0}.", target)
+            stackHint = canStack ? tr("Stacks snowballs on {0}.", target) : tr("Make two snowballs on {0} first.", target)
+            separateHint = canSeparate ? tr("Lifts the top ball on {0}.", target) : tr("Build a snowman on {0} first.", target)
+        } else {
+            makeHint = full ? tr("This display is full.") : tr("Drops a snowball on the screen under the pointer.")
+            stackHint = canStack ? tr("Stacks snowballs on the screen under the pointer.")
+                                 : tr("Make two snowballs on the screen under the pointer first.")
+            separateHint = canSeparate ? tr("Lifts the top ball on the screen under the pointer.")
+                                       : tr("Build a snowman on the screen under the pointer first.")
+        }
     }
 }
 
@@ -333,16 +353,16 @@ private struct SnowballsSection: View {
 
     var body: some View {
         Card {
-            Heading("Snowballs")
+            Heading(tr("Snowballs"))
             if controls.screens.count > 1, let screen = controls.screen {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Text("Screen").fixedSize().accessibilityHidden(true)
+                        Text(label: tr("Screen")).fixedSize().accessibilityHidden(true)
                         Spacer(minLength: 0)
                         screenPicker(for: screen).fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Screen").accessibilityHidden(true)
+                        Text(label: tr("Screen")).accessibilityHidden(true)
                         screenPicker(for: screen)
                     }
                 }
@@ -369,7 +389,7 @@ private struct SnowballsSection: View {
     }
 
     private func screenPicker(for screen: Screen) -> some View {
-        Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
+        Picker(tr("Screen"), selection: Binding(get: { screen.key }, set: { selection = $0 })) {
             ForEach(controls.screens) { display in
                 Text(display.name).tag(display.key)
             }
@@ -378,14 +398,14 @@ private struct SnowballsSection: View {
         .controlSize(.large)
         .tint(Color.ink)
         .labelsHidden()
-        .accessibilityHint("Chooses a screen for snowball actions.")
+        .accessibilityHint(tr("Chooses a screen for snowball actions."))
     }
 
     private var makeButton: some View {
         Button { send(.makeSnowball(screen: controls.screen?.key)) } label: {
             VStack(spacing: 2) {
                 HomeIcon("tile-ball", 72, 48, template: false)
-                Text("Make a Snowball")
+                Text(label: tr("Make a Snowball"))
             }
         }
         .buttonStyle(HomeButton(wide: true, height: 80, radius: 12))
@@ -394,14 +414,14 @@ private struct SnowballsSection: View {
     }
 
     private var stackButton: some View {
-        Button("Stack Snowballs") { send(.stackSnowballs(screen: controls.screen?.key)) }
+        Button(label: tr("Stack Snowballs")) { send(.stackSnowballs(screen: controls.screen?.key)) }
             .buttonStyle(HomeButton(wide: true, height: 36))
             .disabled(!controls.canStack)
             .accessibilityHint(controls.stackHint)
     }
 
     private var separateButton: some View {
-        Button("Take Apart") { send(.separateSnowman(screen: controls.screen?.key)) }
+        Button(label: tr("Take Apart")) { send(.separateSnowman(screen: controls.screen?.key)) }
             .buttonStyle(HomeButton(wide: true, height: 36))
             .disabled(!controls.canSeparate)
             .accessibilityHint(controls.separateHint)
@@ -410,28 +430,33 @@ private struct SnowballsSection: View {
 
 private struct ObjectLayerSection: View {
     let layer: ObjectLayer
-    let cat: String
+    let cat: String?
     let send: (Command) -> Void
 
     private var note: String {
         switch layer {
         case .behind:
-            "The tree, snowballs, snowmen and \(cat) stay behind app windows."
+            cat.map { tr("The tree, snowballs, snowmen and {0} stay behind app windows.", $0) }
+                ?? tr("The tree, snowballs, snowmen and the cat stay behind app windows.")
         case .moving:
-            "Dragging the tree, a snowball or a snowman brings it in front of windows. Thrown snowballs stay there until they land."
+            tr("Dragging the tree, a snowball or a snowman brings it in front of windows. Thrown snowballs stay there until they land.")
         case .front:
-            "The tree, snowballs, snowmen and \(cat) stay in front of app windows. Click to grab an object or pet \(cat)."
+            cat.map { tr("The tree, snowballs, snowmen and {0} stay in front of app windows. Click to grab an object or pet {0}.", $0) }
+                ?? tr("The tree, snowballs, snowmen and the cat stay in front of app windows. Click to grab an object or pet the cat.")
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ChoiceRow(label: "Window Layer", choices: ObjectLayer.allCases, title: \.title, selection: Binding(
+            ChoiceRow(label: tr("Window Layer"), choices: ObjectLayer.allCases, title: \.title, selection: Binding(
                 get: { layer }, set: { if $0 != layer { send(.setObjectLayer($0)) } }
             ))
-            .accessibilityHint("Sets when the tree, snowballs, snowmen and \(cat) appear in front of windows on every screen.")
+            .accessibilityHint(
+                cat.map { tr("Sets when the tree, snowballs, snowmen and {0} appear in front of windows on every screen.", $0) }
+                    ?? tr("Sets when the tree, snowballs, snowmen and the cat appear in front of windows on every screen.")
+            )
 
-            Note("\(note) Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks.")
+            Note(note + " " + tr("Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks."))
         }
     }
 }
@@ -443,15 +468,15 @@ private struct SnowmanSection: View {
 
     private var hint: String {
         switch style {
-        case .plain: "All snowmen are plain stacks of snowballs."
-        case .topHat: "All snowmen wear a snow-dusted top hat and a red scarf."
-        case .beanie: "All snowmen wear a blue beanie and a blue scarf."
+        case .plain: tr("All snowmen are plain stacks of snowballs.")
+        case .topHat: tr("All snowmen wear a snow-dusted top hat and a red scarf.")
+        case .beanie: tr("All snowmen wear a blue beanie and a blue scarf.")
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ChoiceRow(label: "Snowman", choices: SnowmanStyle.allCases, title: \.title, selection: Binding(
+            ChoiceRow(label: tr("Snowman"), choices: SnowmanStyle.allCases, title: \.title, selection: Binding(
                 get: { style }, set: { if $0 != style { send(.setSnowmanStyle($0)) } }
             ))
             .accessibilityHint(hint)
@@ -459,8 +484,8 @@ private struct SnowmanSection: View {
 
             Note(
                 hasSnowballControls
-                    ? "Stack up to three snowballs. This style applies to all snowmen."
-                    : "Choose Make a Snowball in the menu bar. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen."
+                    ? tr("Stack up to three snowballs. This style applies to all snowmen.")
+                    : tr("Choose Make a Snowball in the menu bar. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen.")
             )
         }
     }

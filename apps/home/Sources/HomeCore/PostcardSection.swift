@@ -11,7 +11,9 @@ public final class PostcardJob {
     var format = Format.picture
     var aspect = PostcardAspect.landscape
     var progress: Double?
-    var message: String?
+    private var notice: (() -> String)?
+    var message: String? { notice?() }
+    func clearMessage() { notice = nil }
     public private(set) var task: Task<Void, Never>?
 
     func animatesPreview(reduceMotion: Bool, visible: Bool) -> Bool {
@@ -21,7 +23,7 @@ public final class PostcardJob {
     func save(_ scene: PostcardScene) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format == .picture ? .png : .quickTimeMovie]
-        panel.nameFieldStringValue = format == .picture ? "Postcard.png" : "Postcard.mov"
+        panel.nameFieldStringValue = format == .picture ? tr("Postcard.png") : tr("Postcard.mov")
         let finish = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
             self.start(scene, to: PostcardDestination(chosen: url))
@@ -37,7 +39,7 @@ public final class PostcardJob {
     func start(_ scene: PostcardScene, to target: PostcardDestination? = nil) {
         guard task == nil else { return }
         let export = PostcardExport(scene: scene, aspect: aspect)
-        message = nil
+        clearMessage()
         progress = 0
         task = Task {
             defer {
@@ -55,13 +57,13 @@ public final class PostcardJob {
                         let board = NSPasteboard.general
                         board.clearContents()
                         guard board.setData(data, forType: .png) else { throw PostcardError.copying }
-                        message = "Picture copied."
+                        notice = { tr("Picture copied.") }
                     }
                 }
             } catch is CancellationError {
-                message = "Export canceled."
+                notice = { tr("Export canceled.") }
             } catch {
-                message = error.localizedDescription
+                notice = { error.localizedDescription }
             }
         }
     }
@@ -93,7 +95,7 @@ struct PostcardSection: View {
 
     var body: some View {
         Card(spacing: 4) {
-            Heading("Postcard")
+            Heading(tr("Postcard"))
             TimelineView(.everyMinute) { timeline in
                 let card = Postcard(state, time: light(timeline.date))
                 let animated = job.animatesPreview(reduceMotion: reduceMotion, visible: visible)
@@ -103,7 +105,7 @@ struct PostcardSection: View {
                     options.disabled(job.progress != nil)
                     AdaptiveRow {
                         Note(job.format == .picture
-                             ? "PNG, \(job.aspect.width) × \(job.aspect.height)" : "MOV, 6 seconds, silent")
+                             ? tr("PNG, {0} × {1}", job.aspect.width, job.aspect.height) : tr("MOV, 6 seconds, silent"))
                     } actions: {
                         actions.disabled(job.progress == nil && (scene?.card != card || image == nil || loadError != nil))
                     }
@@ -112,7 +114,7 @@ struct PostcardSection: View {
                 }
                 .task(id: visible ? request : nil) { if visible { await preview(request) } }
             }
-            Note("Made from your Mistle scene and objects. Your windows and personal wallpaper stay private.")
+            Note(tr("Made from your Mistle scene and objects. Your windows and personal wallpaper stay private."))
         }
     }
 
@@ -131,47 +133,47 @@ struct PostcardSection: View {
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel("Postcard preview")
-            .accessibilityValue(card.scene?.title ?? "Unavailable")
+            .accessibilityLabel(tr("Postcard preview"))
+            .accessibilityValue(card.scene?.title ?? tr("Unavailable"))
     }
 
     private var options: some View {
         HStack(spacing: 8) {
-            Segments(label: "Postcard format", choices: [PostcardJob.Format.picture, .clip],
-                     title: { $0 == .picture ? "Picture" : "Clip" }, selection: $job.format)
-                .accessibilityHint("Choose a picture or a silent six-second loop.")
-            Segments(label: "Postcard aspect ratio", choices: PostcardAspect.allCases, title: \.rawValue,
-                     spokenTitle: { $0 == .landscape ? "Landscape, 16 by 9" : "Portrait, 9 by 16" },
+            Segments(label: tr("Postcard format"), choices: [PostcardJob.Format.picture, .clip],
+                     title: { $0 == .picture ? tr("Picture") : tr("Clip") }, selection: $job.format)
+                .accessibilityHint(tr("Choose a picture or a silent six-second loop."))
+            Segments(label: tr("Postcard aspect ratio"), choices: PostcardAspect.allCases, title: \.title,
+                     spokenTitle: { $0 == .landscape ? tr("Landscape, 16 by 9") : tr("Portrait, 9 by 16") },
                      selection: $job.aspect)
-                .accessibilityHint("Choose landscape or a centered portrait crop.")
+                .accessibilityHint(tr("Choose landscape or a centered portrait crop."))
         }
-        .onChange(of: job.aspect) { job.message = nil }
-        .onChange(of: job.format) { job.message = nil }
+        .onChange(of: job.aspect) { job.clearMessage() }
+        .onChange(of: job.format) { job.clearMessage() }
     }
 
     @ViewBuilder private var actions: some View {
         if job.progress != nil, job.format == .picture {
-            ProgressView("Preparing picture…")
+            ProgressView(tr("Preparing picture…"))
                 .progressViewStyle(.circular)
         } else if let progress = job.progress {
             HStack {
-                ProgressView(value: progress) { Text("Saving…") }
+                ProgressView(value: progress) { Text(label: tr("Saving…")) }
                     .progressViewStyle(.linear)
-                    .accessibilityLabel("Postcard export progress")
-                Button("Cancel", action: job.cancel)
-                    .accessibilityHint("Stops the export and discards the unfinished file.")
+                    .accessibilityLabel(tr("Postcard export progress"))
+                Button(label: tr("Cancel"), action: job.cancel)
+                    .accessibilityHint(tr("Stops the export and discards the unfinished file."))
             }
         } else {
             HStack {
                 if job.format == .picture {
-                    Button("Copy") { if let scene { job.start(scene) } }
-                        .accessibilityLabel("Copy picture")
-                        .accessibilityHint("Copies the full-size PNG to the clipboard.")
+                    Button(label: tr("Copy")) { if let scene { job.start(scene) } }
+                        .accessibilityLabel(tr("Copy picture"))
+                        .accessibilityHint(tr("Copies the full-size PNG to the clipboard."))
                 }
-                Button("Save…") { if let scene { job.save(scene) } }
+                Button(label: tr("Save…")) { if let scene { job.save(scene) } }
                     .buttonStyle(HomeButton(primary: true))
-                    .accessibilityLabel(job.format == .picture ? "Save picture" : "Save clip")
-                    .accessibilityHint("Choose a name and location for the postcard.")
+                    .accessibilityLabel(job.format == .picture ? tr("Save picture") : tr("Save clip"))
+                    .accessibilityHint(tr("Choose a name and location for the postcard."))
             }
         }
     }

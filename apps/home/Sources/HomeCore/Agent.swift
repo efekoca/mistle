@@ -37,11 +37,13 @@ public final class Agent {
     @ObservationIgnored private var connectingInterval: Duration = .milliseconds(150)
     private static let maxLine = 64 * 1024
 
-    /// The socket beside the agent's settings file.
-    public static var socketPath: String {
+    /// Where the agent keeps its settings, and its socket beside them.
+    public static var folder: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Mistle/agent.sock").path
+            .appendingPathComponent("Library/Application Support/Mistle")
     }
+
+    public static var socketPath: String { folder.appendingPathComponent("agent.sock").path }
 
     public init(path: String = Agent.socketPath) {
         self.path = path
@@ -51,6 +53,7 @@ public final class Agent {
     /// Shows `state` without an agent, as for pictures of the window.
     public init(showing state: AgentState) {
         self.path = ""
+        state.language?.speak()
         self.state = state
         self.connectionState = .connected
     }
@@ -142,6 +145,7 @@ public final class Agent {
                 case .state(let state):
                     connectingUntil = nil
                     incompatibleVersion = nil
+                    state.language?.speak()
                     self.state = state
                     connectionState = .connected
                     removal?.receive(state)
@@ -170,7 +174,7 @@ public final class Agent {
             NSApplication.shared.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
             NSApplication.shared.terminate(nil)
         }
-        removal?.fail("Lost contact with Mistle. Retry after it reconnects.")
+        removal?.fail(tr("Lost contact with Mistle. Retry after it reconnects."))
         connection?.cancel()
         connection = nil
         buffer.removeAll()

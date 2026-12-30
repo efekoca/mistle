@@ -2,11 +2,11 @@ import SwiftUI
 
 private extension Snowballs {
     var description: String {
-        let balls = loose == 1 ? "1 snowball" : "\(loose) snowballs"
-        let stacks = snowmen == 1 ? "1 snowman" : "\(snowmen) snowmen"
+        let balls = loose == 1 ? tr("1 snowball") : tr("{0} snowballs", loose)
+        let stacks = snowmen == 1 ? tr("1 snowman") : tr("{0} snowmen", snowmen)
         if snowmen == 0 { return balls }
         if loose == 0 { return stacks }
-        return "\(balls) and \(stacks)"
+        return tr("{0} and {1}", balls, stacks)
     }
 }
 
@@ -24,11 +24,11 @@ struct SnowballUndo {
         }
         canRestore = ready.loose + ready.snowmen > 0
         if !canRestore {
-            message = "Reconnect or turn on a display to restore \(total.description)."
+            message = tr("Reconnect or turn on a display to restore {0}.", total.description)
         } else if ready == total {
-            message = "Restore \(ready.description)."
+            message = tr("Restore {0}.", ready.description)
         } else {
-            message = "Restore \(ready.description) now. Reconnect or turn on other displays for the rest."
+            message = tr("Restore {0} now. Reconnect or turn on other displays for the rest.", ready.description)
         }
     }
 }
@@ -39,14 +39,14 @@ struct SnowballUndoRow: View {
 
     var body: some View {
         if let restored = state.restoredSnowballs {
-            Note("Restored \(restored.description).")
+            Note(tr("Restored {0}.", restored.description))
         }
         if let undo = SnowballUndo(state) {
             HStack(spacing: 8) {
                 Note(undo.message)
                 Spacer(minLength: 0)
-                Button("Undo") { send(.undoRemoveSnowballs) }
-                    .accessibilityLabel("Undo Remove Snowballs")
+                Button(label: tr("Undo")) { send(.undoRemoveSnowballs) }
+                    .accessibilityLabel(tr("Undo Remove Snowballs"))
                     .accessibilityHint(undo.message)
                     .disabled(!undo.canRestore)
             }

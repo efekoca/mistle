@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import XCTest
 
 @testable import HomeCore
@@ -66,6 +67,31 @@ final class FakeAgent: @unchecked Sendable {
 
 @MainActor
 final class AgentTests: XCTestCase {
+    // These serialized socket tests receive a Turkish state in the shared protocol examples.
+    override func tearDown() {
+        Language.english.speak()
+        super.tearDown()
+    }
+
+    func testLanguageChangesBeforePublishingTheState() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        var state = PictureTests.state
+        for language in [Language.turkish, .english] {
+            state.language = language
+            withObservationTracking {
+                _ = agent.state
+            } onChange: {
+                XCTAssertEqual(Language.spoken, language)
+            }
+            fake.say(String(decoding: try Wire.encoder().encode(Message.state(state)), as: UTF8.self))
+            await until { agent.state?.language == language }
+            XCTAssertEqual(Language.spoken, language)
+        }
+    }
+
     // Ten seconds, so a busy machine can't fail a passing test; only failures wait that long.
     func until(_ done: @escaping () -> Bool) async {
         for _ in 0..<1000 where !done() {

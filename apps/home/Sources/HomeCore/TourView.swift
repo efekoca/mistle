@@ -39,24 +39,36 @@ public struct TourView: View {
     private var step: Step {
         switch page {
         case 0:
-            Step(title: "Snow on Your Desktop",
-                 text: "Snow falls over your desktop and settles on your windows, the Dock and the bottom of the screen. Clicks go straight through it. Brush it away with the pointer, or pause it from the menu bar.")
+            Step(title: tr("Snow on Your Desktop"),
+                 text: tr("Snow falls over your desktop and settles on your windows, the Dock and the bottom of the screen. Clicks go straight through it. Brush it away with the pointer, or pause it from the menu bar."))
         case 1:
-            Step(title: "Make and Stack Snowballs",
-                 text: "Choose Make a Snowball in the Objects tab or in the menu bar. Roll it through the snow to make it grow, then drop one onto another to build a snowman. Lift the top ball to take it apart.")
+            Step(title: tr("Make and Stack Snowballs"),
+                 text: tr("Choose Make a Snowball in the Objects tab or in the menu bar. Roll it through the snow to make it grow, then drop one onto another to build a snowman. Lift the top ball to take it apart."))
         case Self.catPage:
-            Step(title: "Meet \(cat?.name ?? "the Cat")",
-                 text: "\(cat?.name ?? "The cat") walks along your screen and the Dock, naps and chases snowballs. Click to pet, or drag to carry your cat onto a window.")
+            if let name = cat?.name {
+                Step(title: tr("Meet {0}", name),
+                     text: tr("{0} walks along your screen and the Dock, naps and chases snowballs. Click to pet, or drag to carry your cat onto a window.", name))
+            } else {
+                Step(title: tr("Meet the Cat"),
+                     text: cat == nil
+                         ? tr("The cat walks along your screen and the Dock, naps and chases snowballs. Click to pet, or drag to carry your cat onto a window.")
+                         : tr("the Cat walks along your screen and the Dock, naps and chases snowballs. Click to pet, or drag to carry your cat onto a window."))
+            }
         default:
-            Step(title: "Hesper, the Snowplow and Your Tree",
-                 text: "Hesper stops by while you’re away from the keyboard and leaves when you’re back. The snowplow clears the snow. You’ll find both in the Objects tab, next to a Christmas tree to decorate.")
+            Step(title: tr("Hesper, the Snowplow and Your Tree"),
+                 text: tr("Hesper stops by while you’re away from the keyboard and leaves when you’re back. The snowplow clears the snow. You’ll find both in the Objects tab, next to a Christmas tree to decorate."))
         }
     }
 
     struct Cat {
-        let name: String
+        let name: String?
         let shown: Bool
         let show: () -> Void
+
+        var buttonTitle: String {
+            if let name { return shown ? tr("{0} Is Here", name) : tr("Show {0}", name) }
+            return shown ? tr("the Cat Is Here") : tr("Show the Cat")
+        }
     }
 
     let cat: Cat?
@@ -89,11 +101,11 @@ public struct TourView: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                Text("\(page + 1) of \(Self.count)")
+                Text(label: tr("{0} of {1}", page + 1, Self.count))
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(Color.soft)
-                    .accessibilityLabel("Step \(page + 1) of \(Self.count)")
+                    .accessibilityLabel(tr("Step {0} of {1}", page + 1, Self.count))
             }
             Text(step.text)
                 .font(.callout)
@@ -108,8 +120,8 @@ public struct TourView: View {
         .raisedCard()
         .focusSection()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Welcome tour")
-        .accessibilityValue("Step \(page + 1) of \(Self.count), \(step.title)")
+        .accessibilityLabel(tr("Welcome tour"))
+        .accessibilityValue(tr("Step {0} of {1}, {2}", page + 1, Self.count, step.title))
     }
 
     @ViewBuilder
@@ -144,38 +156,39 @@ public struct TourView: View {
     }
 
     private var skipButton: some View {
-        Button("Skip Tour", action: finish)
+        Button(label: tr("Skip Tour"), action: finish)
             .buttonStyle(.borderless)
             .foregroundStyle(Color.soft)
             .keyboardShortcut(.cancelAction)
-            .accessibilityHint("Dismisses the tour and keeps settings open.")
+            .accessibilityHint(tr("Dismisses the tour and keeps settings open."))
     }
 
     @ViewBuilder
     private var stepButtons: some View {
         if page > 0 {
-            Button("Back") { go(-1) }
-                .accessibilityHint("Shows step \(page) of \(Self.count).")
+            Button(label: tr("Back")) { go(-1) }
+                .accessibilityHint(tr("Shows step {0} of {1}.", page, Self.count))
         }
         if page == Self.catPage, let cat {
-            Button(cat.shown ? "\(cat.name) Is Here" : "Show \(cat.name)", action: cat.show)
+            Button(label: cat.buttonTitle, action: cat.show)
+                .layoutPriority(-1)
                 .disabled(cat.shown)
-                .accessibilityHint("Turns on the desktop cat.")
+                .accessibilityHint(tr("Turns on the desktop cat."))
         }
         if page < Self.count - 1 {
-            Button("Continue") { go(1) }
+            Button(label: tr("Continue")) { go(1) }
                 .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
-                .accessibilityHint("Shows step \(page + 2) of \(Self.count).")
+                .accessibilityHint(tr("Shows step {0} of {1}.", page + 2, Self.count))
         } else {
             if canExploreObjects, let exploreObjects {
-                Button("Explore Objects", action: exploreObjects)
-                    .accessibilityHint("Opens the Objects tab and finishes the tour.")
+                Button(label: tr("Explore Objects"), action: exploreObjects)
+                    .accessibilityHint(tr("Opens the Objects tab and finishes the tour."))
             }
-            Button("Done", action: finish)
+            Button(label: tr("Done"), action: finish)
                 .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
-                .accessibilityHint("Finishes the tour and keeps settings open.")
+                .accessibilityHint(tr("Finishes the tour and keeps settings open."))
         }
     }
 

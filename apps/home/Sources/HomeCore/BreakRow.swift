@@ -21,17 +21,28 @@ struct BreakControls {
         return .startBreak(minutes: minutes)
     }
 
-    var statusLabel: String { pausedManually ? "Break ends at" : "Effects resume at" }
+    func status(endingAt time: String) -> String {
+        pausedManually ? tr("Break ends at {0}", time) : tr("Effects resume at {0}", time)
+    }
 
     func status(in timeZone: TimeZone) -> String? {
-        endTime(in: timeZone).map { "\(statusLabel) \($0)" }
+        endTime(in: timeZone).map(status(endingAt:))
+    }
+
+    func styledStatus(endingAt time: String) -> AttributedString {
+        var text = AttributedString(status(endingAt: time))
+        if let range = text.range(of: time) {
+            text[range].foregroundColor = .resumeTime
+            text[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return text
     }
 
     func endTime(in timeZone: TimeZone) -> String? {
         guard let deadline else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        return String(format: "%02d:%02d", calendar.component(.hour, from: deadline),
+        return String(format: "%02d:%02d", locale: Language.spoken.locale, calendar.component(.hour, from: deadline),
                       calendar.component(.minute, from: deadline))
     }
 }
@@ -46,35 +57,35 @@ struct BreakRow: View {
     var body: some View {
         if let time = controls.endTime(in: timeZone) {
             AdaptiveRow {
-                Text("\(controls.statusLabel) \(Text(time).foregroundStyle(Color.resumeTime).bold())")
+                Text(controls.styledStatus(endingAt: time))
                     .monospacedDigit()
                     .homeFont(12, .medium)
             } actions: {
                 Button { send(.endBreak) } label: {
                     HStack(spacing: 8) {
                         HomeIcon("timer", 16)
-                        Text("End Break")
+                        Text(label: tr("End Break"))
                     }
                 }
                 .buttonStyle(HomeButton(primary: true))
-                .accessibilityHint(controls.pausedManually ? "Effects will stay paused." : "Resumes effects now.")
+                .accessibilityHint(controls.pausedManually ? tr("Effects will stay paused.") : tr("Resumes effects now."))
             }
         } else {
             AdaptiveRow {
-                Text("Take a Break").homeFont(12, .medium)
+                Text(label: tr("Take a Break")).homeFont(12, .medium)
             } actions: {
                 choices
             }
             .popover(isPresented: $custom) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Take a Break").font(.headline)
-                    Text("Enter 1 to \(String(controls.limit)) minutes.").foregroundStyle(Color.soft)
+                    Text(label: tr("Take a Break")).font(.headline)
+                    Text(label: tr("Enter 1 to {0} minutes.", controls.limit)).foregroundStyle(Color.soft)
                     HStack {
-                        TextField("Minutes", text: $input)
+                        TextField(tr("Minutes"), text: $input)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 88)
+                            .frame(minWidth: 88)
                             .onSubmit(start)
-                        Button("Start Break", action: start)
+                        Button(label: tr("Start Break"), action: start)
                             .disabled(controls.start(input) == nil)
                     }
                 }
@@ -95,16 +106,16 @@ struct BreakRow: View {
 
     @ViewBuilder private var buttons: some View {
         ForEach(controls.presets, id: \.self) { minutes in
-            Button(minutes == 60 ? "1 hour" : "\(minutes) min") {
+            Button(label: minutes == 60 ? tr("1 hour") : tr("{0} min", minutes)) {
                 send(.startBreak(minutes: minutes))
             }
-            .accessibilityLabel("Take a break for \(minutes) minutes")
+            .accessibilityLabel(tr("Take a break for {0} minutes", minutes))
         }
-        Button("Custom…") {
+        Button(label: tr("Custom…")) {
             input = ""
             custom = true
         }
-        .accessibilityLabel("Choose a custom break duration")
+        .accessibilityLabel(tr("Choose a custom break duration"))
     }
 
     private func start() {

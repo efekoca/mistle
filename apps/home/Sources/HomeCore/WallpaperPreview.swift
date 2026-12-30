@@ -68,7 +68,7 @@ struct WallpaperPreview: View {
                     }
                     HStack {
                         Spacer(minLength: 0)
-                        actions.fixedSize()
+                        actions
                     }
                 }
             }
@@ -86,50 +86,50 @@ struct WallpaperPreview: View {
     private var navigation: some View {
         HStack(spacing: 10) {
             ControlGroup {
-                Button("Previous Scene", systemImage: "chevron.left") { move(-1) }
+                Button(tr("Previous Scene"), systemImage: "chevron.left") { move(-1) }
                     .keyboardShortcut(.leftArrow, modifiers: [])
-                    .help("Previous scene (←)")
-                Button("Next Scene", systemImage: "chevron.right") { move(1) }
+                    .help(tr("Previous scene (←)"))
+                Button(tr("Next Scene"), systemImage: "chevron.right") { move(1) }
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                    .help("Next scene (→)")
+                    .help(tr("Next scene (→)"))
             }
             .labelStyle(.iconOnly)
             .frame(width: 80)
             .disabled(state.winterScenes.count < 2)
-            Text(scene.title).homeFont(13, .semibold).fixedSize().accessibilityAddTraits(.isHeader)
+            Text(scene.title).homeFont(13, .semibold).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
         }
     }
 
     private var lighting: some View {
-        Segments(label: "Preview", choices: PreviewTime.allCases,
-                 title: { $0.rawValue.capitalized }, selection: $time)
+        Segments(label: tr("Preview"), choices: PreviewTime.allCases,
+                 title: \.title, selection: $time)
             .frame(width: 144 * textScale)
     }
 
     private var magnification: some View {
         ControlGroup {
-            Button("Zoom Out", systemImage: "minus.magnifyingglass") {
+            Button(tr("Zoom Out"), systemImage: "minus.magnifyingglass") {
                 zoom.scale(to: zoom.factor - 0.5, in: size)
             }
             .keyboardShortcut("-", modifiers: .command)
             .disabled(zoom.factor <= 1)
-            .help("Zoom out")
+            .help(tr("Zoom out"))
             Button {
                 zoom = ArtworkZoom()
             } label: {
-                Text(zoom.factor == 1 ? "Fit" : "\(Int((zoom.factor * 100).rounded()))%")
+                Text(zoom.factor == 1 ? tr("Fit") : tr("{0}%", Int((zoom.factor * 100).rounded())))
                     .monospacedDigit().frame(minWidth: 44)
             }
             .keyboardShortcut("0", modifiers: .command)
-            .accessibilityLabel("Fit to Window")
-            .accessibilityValue(Double(zoom.factor).formatted(.percent.precision(.fractionLength(0))))
-            .help("Fit to window")
-            Button("Zoom In", systemImage: "plus.magnifyingglass") {
+            .accessibilityLabel(tr("Fit to Window"))
+            .accessibilityValue(tr("{0}%", Int((zoom.factor * 100).rounded())))
+            .help(tr("Fit to window"))
+            Button(tr("Zoom In"), systemImage: "plus.magnifyingglass") {
                 zoom.scale(to: zoom.factor + 0.5, in: size)
             }
             .keyboardShortcut("=", modifiers: .command)
             .disabled(zoom.factor >= ArtworkZoom.limit)
-            .help("Zoom in")
+            .help(tr("Zoom in"))
         }
         .labelStyle(.iconOnly)
         .fixedSize()
@@ -138,16 +138,16 @@ struct WallpaperPreview: View {
     private var actions: some View {
         HStack(spacing: 12) {
             if scene.id == state.wallpaperScene {
-                Label("Selected", systemImage: "checkmark.circle.fill")
+                Label(tr("Selected"), systemImage: "checkmark.circle.fill")
                     .homeFont(12, .medium)
                     .foregroundStyle(.secondary)
             } else if let command = state.selectScene(scene) {
-                Button(state.wallpaper ? "Apply Scene" : "Select Scene") {
+                Button(label: state.wallpaper ? tr("Apply Scene") : tr("Select Scene")) {
                     send(command)
                     dismiss()
                 }
             }
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(label: tr("Done")) { dismiss() }.keyboardShortcut(.cancelAction)
         }
         .buttonStyle(HomeButton())
     }
@@ -252,7 +252,7 @@ private struct ArtworkCanvas: View {
         )
         ZStack {
             if failed {
-                ContentUnavailableView("Preview Unavailable", systemImage: "photo")
+                ContentUnavailableView(tr("Preview Unavailable"), systemImage: "photo")
             } else if let image {
                 Image(decorative: image, scale: 1)
                     .resizable().interpolation(.high).scaledToFill()
@@ -295,8 +295,8 @@ private struct ArtworkCanvas: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel(failed ? "Preview unavailable" : "\(scene.title), \(time.rawValue) preview")
-        .help("Double-click to zoom. Drag to move around.")
+        .accessibilityLabel(failed ? tr("Preview unavailable") : tr("{0}, {1} preview", scene.title, lower(time.title)))
+        .help(tr("Double-click to zoom. Drag to move around."))
         .overlay(alignment: .bottomTrailing) {
             if let playing {
                 PreviewMotionControls(scene: scene, time: time, state: state, playing: playing, motion: $motion, send: send)
@@ -341,8 +341,8 @@ struct PreviewMotionControls: View {
 
     @ViewBuilder private var saveLevel: some View {
         if let command = motion.saveLevel(for: scene, in: state) {
-            let hint = "Use \(motion.level(saved: state.wallpaperMotionLevel).title) for all supported scenes."
-            Button("Save Level") { send(command) }
+            let hint = tr("Use {0} for all supported scenes.", motion.level(saved: state.wallpaperMotionLevel).title)
+            Button(label: tr("Save Level")) { send(command) }
                 .buttonStyle(HomeButton(primary: true))
                 .accessibilityHint(hint)
                 .help(hint)
@@ -351,11 +351,11 @@ struct PreviewMotionControls: View {
 
     @ViewBuilder private var levelPicker: some View {
         if let saved = state.wallpaperMotionLevel {
-            Segments(label: "\(scene.title) Preview Motion Level", choices: MotionLevel.allCases, title: \.title,
+            Segments(label: tr("{0} Preview Motion Level", scene.title), choices: MotionLevel.allCases, title: \.title,
                      selection: Binding(get: { motion.level(saved: saved) }, set: { motion.tryLevel($0) }))
-            .frame(width: 184)
-            .accessibilityHint("Changes only this preview.")
-            .help("Try a motion level without changing the desktop.")
+            .frame(minWidth: 184).fixedSize(horizontal: true, vertical: false)
+            .accessibilityHint(tr("Changes only this preview."))
+            .help(tr("Try a motion level without changing the desktop."))
         }
     }
 
@@ -363,7 +363,7 @@ struct PreviewMotionControls: View {
         // The extra details are plays of lamplight.
         if time == .night, let details = motion.details(saved: state.wallpaperMotionDetails) {
             let showing = playing && details
-            let title = showing ? "Hide Extra Details in Preview" : "Show Extra Details in Preview"
+            let title = showing ? tr("Hide Extra Details in Preview") : tr("Show Extra Details in Preview")
             Button {
                 motion.tryDetails(!showing)
             } label: {
@@ -376,10 +376,10 @@ struct PreviewMotionControls: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(title))
-            .accessibilityHint("Changes only this preview. \(scene.detailsDescription)")
+            .accessibilityHint(tr("Changes only this preview.") + " " + scene.detailsDescription)
             .help(title)
         }
-        let title = playing ? "Stop \(scene.title) Preview" : "Play \(scene.title) Preview"
+        let title = playing ? tr("Stop {0} Preview", scene.title) : tr("Play {0} Preview", scene.title)
         Button {
             motion.override = !playing
         } label: {
@@ -392,7 +392,7 @@ struct PreviewMotionControls: View {
         .buttonStyle(.plain)
         .keyboardShortcut("p", modifiers: [.command, .shift])
         .accessibilityLabel(Text(title))
-        .accessibilityHint("Changes only this preview.")
-        .help("\(title) (⇧⌘P)")
+        .accessibilityHint(tr("Changes only this preview."))
+        .help(tr("{0} (⇧⌘P)", title))
     }
 }

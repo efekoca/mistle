@@ -32,6 +32,55 @@ final class PictureTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("../../target/stills").standardized
 
+    private var prefix = ""
+
+    func testLongerLabels() throws {
+        try translatedPictures(prefix: "long_") { key in
+            let expanded = key.replacing(/[A-Za-z]+/) { word in
+                let extra = Int((Double(word.output.count) * 0.4).rounded())
+                return String(word.output) + word.output.suffix(extra)
+            }
+            return "⟦" + expanded + "⟧"
+        }
+    }
+
+    func testTurkish() throws {
+        let file = Self.stills.appendingPathComponent("../../crates/effects-core/src/tr.json").standardized
+        let words = try XCTUnwrap(Words.read(file))
+        try translatedPictures(prefix: "tr_") { words[$0] ?? $0 }
+    }
+
+    private func translatedPictures(prefix: String, translate: @escaping @Sendable (String) -> String) throws {
+        try Language.$current.withValue(Language.Voice(translate: translate)) {
+            Language.turkish.speak()
+            self.prefix = prefix
+            defer { self.prefix = "" }
+            try testHomeCards()
+            try testTheTourPages()
+            try testTree()
+            try testRemovalGuidePictures()
+            try testLargeWallpaperPreview()
+            try testPreviewMotionControls()
+            try testTheSettingsWithoutAnAgent()
+            try testTheSettingsWindow()
+            try largeLabels()
+        }
+    }
+
+    private func largeLabels() throws {
+        let tree = TreeDesign()
+        for mode in [TreeEditor.Mode.ornaments, .gifts] {
+            let editor = TreeEditor(draft: tree, gifts: TreeGifts(), mode: mode) { _, _ in XCTFail("Preview saved") }
+            try draw(editor.environment(\.homeTextScale, 1.4), "tree_\(mode)_large")
+        }
+        let report = CrashReportRow(reportMs: 1_797_345_000_000) { _ in XCTFail("Preview sent a command") }
+            .padding(16).frame(width: 520).homeStyle()
+        try draw(report.environment(\.homeTextScale, 1.4), "report_large")
+        let tour = TourView(startingAt: 2, cat: .init(name: "Maximiliana Snowpaws III", shown: true, show: {}), finish: {})
+            .padding(16).frame(width: 520).homeStyle()
+        try draw(tour.environment(\.homeTextScale, 1.4), "tour_cat_large")
+    }
+
     /// The view drawn at its own size, saved as `home_<name>.png`.
     @discardableResult
     func draw(_ view: some View, _ name: String, scheme: ColorScheme = .light) throws -> CGSize {
@@ -44,7 +93,7 @@ final class PictureTests: XCTestCase {
         host.cacheDisplay(in: host.bounds, to: rep)
         try FileManager.default.createDirectory(at: Self.stills, withIntermediateDirectories: true)
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try png.write(to: Self.stills.appendingPathComponent("home_\(name).png"))
+        try png.write(to: Self.stills.appendingPathComponent("home_\(prefix)\(name).png"))
         XCTAssertGreaterThan(host.bounds.width, 100)
         XCTAssertGreaterThan(host.bounds.height, 100)
         return host.bounds.size
@@ -106,6 +155,7 @@ final class PictureTests: XCTestCase {
             let dark = scheme == .dark
             let time: PreviewTime = dark ? .night : .day
             var state = Self.galleryState
+            state.language = Language.spoken
             state.wallpaper = true
             state.wallpaperMotionDetails = true
             state.density = "Moderate"
@@ -166,7 +216,7 @@ final class PictureTests: XCTestCase {
                     current.paused = true
                     current.status = "Paused for a break"
                     current.breakUntilMs = 52_200_000
-                    current.screens[0].pausedReason = "Paused for a break."
+                    current.screens[0].pausedReason = tr("Paused for a break.")
                 }
                 let view = SettingsTabs(
                     state: current, problem: nil, selection: .constant(tab), version: .fallback,

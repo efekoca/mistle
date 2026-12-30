@@ -377,6 +377,10 @@ extension PictureTests {
         try Data("another picture".utf8).write(to: url)
         while job.progress != nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(job.message, PostcardError.nameTaken.localizedDescription)
+        Language.$current.withValue(Language.Voice { "⟦\($0)⟧" }) {
+            Language.turkish.speak()
+            XCTAssertEqual(job.message, PostcardError.nameTaken.localizedDescription)
+        }
         XCTAssertEqual(try Data(contentsOf: url), Data("another picture".utf8))
 
         // Home waits for it before it quits, but not for ever.

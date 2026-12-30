@@ -4,9 +4,9 @@ mod view;
 use std::cell::Cell;
 use std::path::Path;
 
-use effects_core::Settings;
 use effects_core::ipc::Command;
 use effects_core::panel::{Action, Context, Event, Panel, State};
+use effects_core::{Language, Settings, tr};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
@@ -109,11 +109,11 @@ fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
         [67, 100, 205]
     };
     check(5, 100, if dark { [18, 33, 53] } else { [241, 244, 249] });
-    check(126, if name == "break" { 96 } else { 74 }, accent);
-    if name == "plow" {
+    check(126, if name.ends_with("break") { 96 } else { 74 }, accent);
+    if name.ends_with("plow") {
         check(8, 576, accent);
     }
-    let separator = if name == "break" { 372 } else { 428 };
+    let separator = if name.ends_with("break") { 372 } else { 428 };
     assert!(pixel(100, separator).alphaComponent() > 0.99);
 }
 
@@ -121,14 +121,24 @@ fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
 fn with_rows(mut model: Panel) -> Panel {
     model.undo_remove = Some(effects_core::panel::Button {
         action: Action::UndoRemove,
-        label: "Undo Remove Snowballs",
+        label: tr("Undo Remove Snowballs"),
         checked: false,
         availability: effects_core::panel::Availability::Enabled,
     });
     model.with_update(true)
 }
 
-fn stills(mtm: MainThreadMarker) {
+fn stills(mtm: MainThreadMarker, language: Language) {
+    language.speak();
+    let save = |view: &PanelView, name: &str, dark, scale| {
+        let english = language == Language::English;
+        let name = if english {
+            name.into()
+        } else {
+            format!("{}_{name}", language.code())
+        };
+        save(view, &name, dark, scale);
+    };
     let cases = [
         ("snowing", false, State::Snowing, Event::Idle, 2, 1),
         ("paused", false, State::Paused, Event::Idle, 1, 0),
@@ -167,7 +177,7 @@ fn stills(mtm: MainThreadMarker) {
     for dark in [false, true] {
         let mut hidden = model(State::Snowing, Event::Idle, 2, 1);
         hidden.hide_else.action = Action::ShowElse;
-        hidden.hide_else.label = "Show Everything";
+        hidden.hide_else.label = tr("Show Everything");
         let name = if dark { "alone_dark" } else { "alone" };
         save(&PanelView::new(mtm, hidden, |_| {}), name, dark, 2);
     }
@@ -447,8 +457,9 @@ pub(super) fn run() {
         shortcuts(mtm);
         scrolling(mtm);
         accessibility(mtm);
-        stills(mtm);
+        stills(mtm, Language::English);
         bar(mtm);
+        stills(mtm, Language::Turkish);
         println!("test panel_still ... ok");
     });
 }

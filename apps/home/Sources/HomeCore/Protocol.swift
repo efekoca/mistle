@@ -8,19 +8,37 @@ public let protocolVersion = 3
 public enum FlakeMode: String, Codable, CaseIterable, Sendable {
     case natural, subtle, rich
 
-    public var title: String { rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .natural: tr("Natural")
+        case .subtle: tr("Subtle")
+        case .rich: tr("Rich")
+        }
+    }
 }
 
 public enum FlakeSize: String, Codable, CaseIterable, Sendable {
     case small, medium
 
-    public var title: String { rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .small: tr("Small")
+        case .medium: tr("Medium")
+        }
+    }
 }
 
 public enum CatCoat: String, Codable, CaseIterable, Sendable {
     case ginger, grey, black, white
 
-    public var title: String { self == .grey ? "Gray" : rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .ginger: tr("Ginger")
+        case .grey: tr("Gray")
+        case .black: tr("Black")
+        case .white: tr("White")
+        }
+    }
 }
 
 // An unknown or malformed optional setting must not discard the rest of a v3 state.
@@ -108,9 +126,9 @@ public enum ObjectLayer: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .behind: "Behind"
-        case .moving: "While Moving"
-        case .front: "In Front"
+        case .behind: tr("Behind")
+        case .moving: tr("While Moving")
+        case .front: tr("In Front")
         }
     }
 }
@@ -122,9 +140,9 @@ public enum SnowmanStyle: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .plain: "Plain"
-        case .topHat: "Top Hat"
-        case .beanie: "Beanie"
+        case .plain: tr("Plain")
+        case .topHat: tr("Top Hat")
+        case .beanie: tr("Beanie")
         }
     }
 }
@@ -134,9 +152,9 @@ public enum MotionLevel: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .gentle: "Gentle"
-        case .natural: "Natural"
-        case .vivid: "Vivid"
+        case .gentle: tr("Gentle")
+        case .natural: tr("Natural")
+        case .vivid: tr("Vivid")
         }
     }
 }

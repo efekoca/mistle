@@ -4,6 +4,7 @@ import Foundation
 enum PostcardAspect: String, CaseIterable, Sendable {
     case landscape = "16:9", portrait = "9:16"
 
+    var title: String { self == .landscape ? tr("16:9") : tr("9:16") }
     var width: Int { self == .landscape ? 2560 : 1440 }
     var height: Int { self == .landscape ? 1440 : 2560 }
 }
@@ -13,12 +14,16 @@ enum PostcardError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noScene: "Choose a Mistle scene in Wallpaper to make a postcard."
-        case .artwork(let name): "The \(name) artwork is unavailable. Reinstall Mistle to restore it."
-        case .drawing: "Couldn’t draw the postcard."
-        case .encoding: "Couldn’t finish the clip. Check the available space and try again."
-        case .nameTaken: "Another file has taken this name meanwhile. Save the postcard under another name."
-        case .copying: "Couldn’t copy the picture."
+        case .noScene: tr("Choose a Mistle scene in Wallpaper to make a postcard.")
+        case .artwork("scene"): tr("The scene artwork is unavailable. Reinstall Mistle to restore it.")
+        case .artwork("tree"): tr("The tree artwork is unavailable. Reinstall Mistle to restore it.")
+        case .artwork("character"): tr("The character artwork is unavailable. Reinstall Mistle to restore it.")
+        case .artwork("crystal"): tr("The crystal artwork is unavailable. Reinstall Mistle to restore it.")
+        case .artwork(let name): tr("The {0} artwork is unavailable. Reinstall Mistle to restore it.", name)
+        case .drawing: tr("Couldn’t draw the postcard.")
+        case .encoding: tr("Couldn’t finish the clip. Check the available space and try again.")
+        case .nameTaken: tr("Another file has taken this name meanwhile. Save the postcard under another name.")
+        case .copying: tr("Couldn’t copy the picture.")
         }
     }
 }

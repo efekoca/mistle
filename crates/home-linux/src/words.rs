@@ -127,6 +127,8 @@ fn told(text: &str, gnome: bool) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
     use crate::page::sources;
 
@@ -158,6 +160,31 @@ mod tests {
                 assert!(!shown.contains(word), "{name}: {word}");
             }
         }
+    }
+
+    #[test]
+    fn the_page_is_turkish_here_too() {
+        let table = |text| serde_json::from_str::<BTreeMap<String, String>>(text).unwrap();
+        let (everywhere, only_here) = (table(effects_core::language::TURKISH), table(TURKISH));
+        let mut said = BTreeSet::new();
+        for english in everywhere.keys() {
+            let quoted = serde_json::to_string(english).unwrap();
+            if !sources().any(|(_, text)| text.contains(&quoted)) {
+                continue;
+            }
+            for (gnome, theirs) in [(false, "Dock"), (true, "tepsisi")] {
+                let english = told(english, gnome).into_owned();
+                let turkish = everywhere.get(&english).or_else(|| only_here.get(&english));
+                let turkish = turkish.unwrap_or_else(|| panic!("no Turkish for {english}"));
+                for word in ["Windows", "örev çubuğu", "Başlat menüsü", "Gezgini", theirs] {
+                    assert!(!turkish.contains(word), "{turkish}");
+                }
+                if !everywhere.contains_key(&english) {
+                    said.insert(english);
+                }
+            }
+        }
+        assert_eq!(said, only_here.into_keys().collect());
     }
 
     /// Words that are Windows' own, in what a line shows; names in the code don't count.

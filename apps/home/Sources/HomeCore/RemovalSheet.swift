@@ -7,24 +7,24 @@ struct RemovalSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Heading("Prepare to Remove Mistle")
-            Note("Mistle restores saved images only where its wallpaper is still showing. Pictures you chose later stay in place. Cropping and placement may change.")
+            Heading(tr("Prepare to Remove Mistle"))
+            Note(tr("Mistle restores saved images only where its wallpaper is still showing. Pictures you chose later stay in place. Cropping and placement may change."))
             ScrollView { steps.padding(2) }
                 .frame(maxHeight: 360)
                 .fixedSize(horizontal: false, vertical: true)
             if flow.current == .quit {
                 if flow.complete {
-                    Text("After quitting, drag Mistle to the Trash in Finder.")
+                    Text(label: tr("After quitting, drag Mistle to the Trash in Finder."))
                 } else {
-                    Text("Some steps are unfinished. Review them before quitting and dragging Mistle to the Trash.")
+                    Text(label: tr("Some steps are unfinished. Review them before quitting and dragging Mistle to the Trash."))
                         .foregroundStyle(Color.removal)
                 }
                 if case .failed(let message) = flow.results[.quit] { failure(message) }
             }
             if agent.state == nil {
-                Note("Waiting for Mistle to reconnect…")
+                Note(tr("Waiting for Mistle to reconnect…"))
             } else if agent.state?.wallpaperChanging == true {
-                Note("Waiting for macOS to confirm the wallpaper change…")
+                Note(tr("Waiting for macOS to confirm the wallpaper change…"))
             }
             actions
         }
@@ -35,7 +35,7 @@ struct RemovalSheet: View {
         .task(id: flow.attempt) {
             guard flow.busy else { return }
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            flow.fail("Mistle didn’t confirm this step. Check the result and try again.")
+            flow.fail(tr("Mistle didn’t confirm this step. Check the result and try again."))
         }
     }
 
@@ -43,13 +43,13 @@ struct RemovalSheet: View {
         Card(spacing: 12) {
             ForEach(RemovalFlow.Step.allCases.dropLast(), id: \.self) { step in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(step.rawValue + 1). \(step.title)").fontWeight(.medium)
+                    Text(label: tr("{0}. {1}", step.rawValue + 1, step.title)).fontWeight(.medium)
                     switch flow.results[step] {
-                    case nil: Note(flow.current == step ? "Ready" : "Waiting")
-                    case .working: Note("Working…")
-                    case .confirming: Note("Checking each desktop…")
+                    case nil: Note(flow.current == step ? tr("Ready") : tr("Waiting"))
+                    case .working: Note(tr("Working…"))
+                    case .confirming: Note(tr("Checking each desktop…"))
                     case .pending:
-                        Note("Still pending. If you chose a new picture, you can continue. Otherwise, return to the desktop showing Mistle and retry.")
+                        Note(tr("Still pending. If you chose a new picture, you can continue. Otherwise, return to the desktop showing Mistle and retry."))
                     case .done(let message): Note(message)
                     case .failed(let message): failure(message)
                     }
@@ -74,16 +74,16 @@ struct RemovalSheet: View {
 
     private var actions: some View {
         HStack {
-            Button("Close") { dismiss() }
+            Button(label: tr("Close")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .disabled(flow.busy)
-                .accessibilityHint("Closes the guide. Completed changes stay in place.")
+                .accessibilityHint(tr("Closes the guide. Completed changes stay in place."))
             Spacer()
             if flow.canContinue {
-                Button("Continue") { flow.skip() }
-                    .accessibilityHint("Leaves this step unfinished and moves to the next one.")
+                Button(label: tr("Continue")) { flow.skip() }
+                    .accessibilityHint(tr("Leaves this step unfinished and moves to the next one."))
             }
-            Button(flow.busy ? "Working…" : flow.results[flow.current] == nil ? flow.current.title : "Retry") {
+            Button(flow.busy ? tr("Working…") : flow.results[flow.current] == nil ? flow.current.title : tr("Retry")) {
                 if let command = flow.start() { agent.send(command) }
             }
             .buttonStyle(HomeButton(primary: true))

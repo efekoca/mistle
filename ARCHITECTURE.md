@@ -31,6 +31,12 @@ The agent is a Rust binary and owns the settings. Home is a separate app that yo
 
 Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. A setting is sent as its new value and never as a toggle, so a second copy of the command stores the same thing. It may still ask the system again, and actions such as making a snowball happen every time. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
 
+## Two languages
+
+Mistle speaks English, or Turkish if you choose it in the settings. The English texts stay in the code, where you read them in place, and go through `tr`. Their Turkish is in one file, [`tr.json`](crates/effects-core/src/tr.json), which the agent, the Mac's Home and the Windows and Linux page all share. The page says some things differently on Linux, and the Turkish for those is in [`home-linux`](crates/home-linux/src/tr.json).
+
+The agent owns the choice like any other setting and writes its messages in that language. Names that travel in the protocol, such as those of the winds, stay English, and Home translates them when it shows them. [`words.rs`](crates/effects-core/tests/words.rs) reads the sources and fails when a text has no Turkish or a Turkish text is no longer used.
+
 ## Crates
 
 ```

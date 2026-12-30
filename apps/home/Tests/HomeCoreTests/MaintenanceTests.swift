@@ -247,7 +247,7 @@ extension PictureTests {
         try render("pending_large", scale: 1.4)
         flow.skip()
         state.applied = flow.start()
-        flow.fail("Couldn’t save your settings. Changes may be lost when Mistle quits.")
+        flow.fail(tr("Couldn’t save your settings. Changes may be lost when Mistle quits."))
         try render("failure")
         state.applied = flow.start()
         state.paused = true

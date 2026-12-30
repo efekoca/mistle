@@ -3,11 +3,29 @@ import Foundation
 public struct TreeDesign: Codable, Equatable, Sendable {
     public enum Lights: String, Codable, CaseIterable, Sendable {
         case off, warm, color
+
+        var title: String {
+            switch self {
+            case .off: tr("Off")
+            case .warm: tr("Warm")
+            case .color: tr("Color")
+            }
+        }
     }
 
     /// What the string of lights does, like the button on a real one.
     public enum LightMode: String, Codable, CaseIterable, Sendable {
         case steady, twinkle, fade, chase, mix
+
+        var title: String {
+            switch self {
+            case .steady: tr("Steady")
+            case .twinkle: tr("Twinkle")
+            case .fade: tr("Fade")
+            case .chase: tr("Chase")
+            case .mix: tr("Mix")
+            }
+        }
     }
 
     public var enabled = false
@@ -65,6 +83,15 @@ public struct TreeDesign: Codable, Equatable, Sendable {
     // the resulting slots, so a saved arrangement remains individually editable.
     enum Arrangement: String, CaseIterable {
         case mine = "Mine", hearth = "Hearth", frost = "Frost", candlelight = "Candlelight"
+
+        var title: String {
+            switch self {
+            case .mine: tr("Mine")
+            case .hearth: tr("Hearth")
+            case .frost: tr("Frost")
+            case .candlelight: tr("Candlelight")
+            }
+        }
     }
 
     struct Layouts {

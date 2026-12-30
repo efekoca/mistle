@@ -2,6 +2,7 @@
 // Turkish by the English in the file that the agent uses too (crates/effects-core/src/tr.json).
 
 import Foundation
+import Observation
 import os
 
 public enum Language: String, Codable, CaseIterable, Sendable {
@@ -15,11 +16,40 @@ public enum Language: String, Codable, CaseIterable, Sendable {
         Locale(languageCode: .init(rawValue), languageRegion: Locale.current.region)
     }
 
-    private static let current = OSAllocatedUnfairLock(initialState: Language.english)
+    // Tracking reads from tr() updates even views with unchanged inputs, without losing drafts.
+    @Observable final class Voice: Sendable {
+        private let storage = OSAllocatedUnfairLock(initialState: Language.english)
+        let translate: @Sendable (String) -> String
 
-    /// The language of everything on screen.
-    public static var spoken: Language { current.withLock { $0 } }
-    public func speak() { Self.current.withLock { $0 = self } }
+        init(translate: @escaping @Sendable (String) -> String = { Words.turkish[$0] ?? $0 }) {
+            self.translate = translate
+        }
+
+        var language: Language {
+            get {
+                access(keyPath: \.language)
+                return storage.withLock { $0 }
+            }
+            set {
+                guard language != newValue else { return }
+                withMutation(keyPath: \.language) { storage.withLock { $0 = newValue } }
+            }
+        }
+    }
+
+    // The app shares one voice. Tests can render a different language in their own task.
+    @TaskLocal static var current = Voice()
+
+    public static var spoken: Language { current.language }
+
+    /// The language in the agent's settings, to speak until the agent itself is heard.
+    public static func saved(in folder: URL) -> Language {
+        struct Settings: Decodable { var language: Language? }
+        let file = try? Data(contentsOf: folder.appendingPathComponent("settings.json"))
+        return file.flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }?.language ?? .english
+    }
+
+    public func speak() { Self.current.language = self }
 }
 
 enum Words {
@@ -53,7 +83,7 @@ enum Words {
 
 /// `english` in the language the user chose, with `values` where it says `{0}`, `{1}` and so on.
 func tr(_ english: String, _ values: Any...) -> String {
-    Words.fill(Language.spoken == .turkish ? Words.turkish[english] ?? english : english, values)
+    Words.fill(Language.spoken == .turkish ? Language.current.translate(english) : english, values)
 }
 
 /// `text` in small letters, for a label inside a sentence.

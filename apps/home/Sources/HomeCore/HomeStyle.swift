@@ -79,6 +79,26 @@ extension EnvironmentValues {
     @Entry var homeTextScale = NSFont.preferredFont(forTextStyle: .body).pointSize / 13
 }
 
+// SwiftUI gives literal labels the app's language for shaping (notably the Turkish i).
+// Keep that typography when passing translated strings verbatim.
+extension Text {
+    init(label: String) {
+        self = Text(verbatim: label).typesettingLanguage(Language.spoken.locale.language)
+    }
+}
+
+extension Toggle where Label == Text {
+    init(label: String, isOn: Binding<Bool>) {
+        self.init(isOn: isOn) { Text(label: label) }
+    }
+}
+
+extension Button where Label == Text {
+    @MainActor init(label: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: { action() }) { Text(label: label) }
+    }
+}
+
 private struct HomeFont: ViewModifier {
     @Environment(\.homeTextScale) private var scale
     let size: CGFloat
@@ -216,7 +236,7 @@ struct SettingsLink: View {
             }
             .foregroundStyle(Color.accent)
         }
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

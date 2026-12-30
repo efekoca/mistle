@@ -2,21 +2,30 @@ import SwiftUI
 
 extension Memory {
     var sentence: String {
-        let count = balls == 3 ? "Three" : "Two"
+        let three = balls == 3
         let time = switch light {
-        case .morning: "morning"
-        case .day: "afternoon"
-        case .evening: "evening"
-        case .night: "night"
+        case .morning: tr("morning")
+        case .day: tr("afternoon")
+        case .evening: tr("evening")
+        case .night: tr("night")
         }
-        let weather = switch wind {
-        case "Calm": "the still \(time) air"
-        case "Breeze": "the \(time) breeze"
-        case "Windy": "the \(time) wind"
-        case "Blizzard": "the \(time) flurries"
-        default: "the \(time) snow"
+        return switch wind {
+        case "Calm":
+            three ? tr("Three snowballs met in the still {0} air.", time)
+                  : tr("Two snowballs met in the still {0} air.", time)
+        case "Breeze":
+            three ? tr("Three snowballs met in the {0} breeze.", time)
+                  : tr("Two snowballs met in the {0} breeze.", time)
+        case "Windy":
+            three ? tr("Three snowballs met in the {0} wind.", time)
+                  : tr("Two snowballs met in the {0} wind.", time)
+        case "Blizzard":
+            three ? tr("Three snowballs met in the {0} flurries.", time)
+                  : tr("Two snowballs met in the {0} flurries.", time)
+        default:
+            three ? tr("Three snowballs met in the {0} snow.", time)
+                  : tr("Two snowballs met in the {0} snow.", time)
         }
-        return "\(count) snowballs met in \(weather)."
     }
 }
 
@@ -34,7 +43,7 @@ struct MemorySection: View {
             HStack(spacing: 16) {
                 MemoryPrint(memory: memory)
                 VStack(alignment: .leading, spacing: 4) {
-                    Heading(memory.kept ? "Kept Memory" : "New Memory")
+                    Heading(memory.kept ? tr("Kept Memory") : tr("New Memory"))
                     Text(memory.sentence).homeFont(12).frame(minHeight: 20)
                         .fixedSize(horizontal: false, vertical: true)
                     ViewThatFits(in: .horizontal) {
@@ -52,23 +61,23 @@ struct MemorySection: View {
                 confirming = false
                 endPreview()
             }
-            .alert("Forget this memory?", isPresented: $confirming) {
-                Button("Cancel", role: .cancel) {}
-                Button("Forget", role: .destructive) { forget() }
+            .alert(tr("Forget this memory?"), isPresented: $confirming) {
+                Button(label: tr("Cancel"), role: .cancel) {}
+                Button(label: tr("Forget"), role: .destructive) { forget() }
             } message: {
-                Text("This will permanently remove the memory you kept.")
+                Text(label: tr("This will permanently remove the memory you kept."))
             }
         }
     }
 
     @ViewBuilder private var actions: some View {
         if !memory.kept {
-            Button("Keep") { send(.keepMemory) }
+            Button(label: tr("Keep")) { send(.keepMemory) }
                 .buttonStyle(HomeButton(primary: true))
-                .accessibilityLabel("Keep this memory")
-                .accessibilityHint("Replaces any memory you kept before.")
+                .accessibilityLabel(tr("Keep this memory"))
+                .accessibilityHint(tr("Replaces any memory you kept before."))
         }
-        Button(trying ? "End Preview" : "Try This Weather") {
+        Button(label: trying ? tr("End Preview") : tr("Try This Weather")) {
             if trying {
                 endPreview()
             } else {
@@ -76,15 +85,15 @@ struct MemorySection: View {
                 send(.preview(density: memory.density, wind: memory.wind))
             }
         }
-        .accessibilityHint(trying ? "Returns to your weather." : "Previews \(memory.density.lowercased()) snow and the \(memory.wind) wind preset.")
-        Button("Forget", role: .destructive) {
+        .accessibilityHint(trying ? tr("Returns to your weather.") : tr("Previews {0} snow and the {1} wind preset.", lower(tr(memory.density)), tr(memory.wind)))
+        Button(label: tr("Forget"), role: .destructive) {
             if memory.kept {
                 confirming = true
             } else {
                 forget()
             }
         }
-        .accessibilityLabel("Forget this memory")
+        .accessibilityLabel(tr("Forget this memory"))
     }
 
     private func forget() {
@@ -138,6 +147,6 @@ private struct MemoryPrint: View {
         }
         .clipShape(.rect(cornerRadius: 8))
         .accessibilityElement()
-        .accessibilityLabel(memory.style == .plain ? "Plain snowman" : "Snowman in a \(memory.style.title.lowercased())")
+        .accessibilityLabel(memory.style == .plain ? tr("Plain snowman") : tr("Snowman in a {0}", lower(memory.style.title)))
     }
 }
