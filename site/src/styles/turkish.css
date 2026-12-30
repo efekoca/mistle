@@ -22,4 +22,8 @@
   :lang(tr) .privacy h2 {
     font-size: calc(var(--column) * 0.147);
   }
+
+  :lang(tr) .download-notes .statement {
+    font-size: clamp(21px, 6.6vw, 60px);
+  }
 }
