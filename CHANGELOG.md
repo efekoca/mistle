@@ -2,6 +2,18 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## 1.3.0
+
+Mistle runs on GNOME too. The Linux version is still a beta. On the Mac nothing changes, and on Windows 1.1.4 is still the latest version.
+
+- You need GNOME 43 or later in its Wayland session, for example on Debian 12, Ubuntu 24.04 or Fedora. KDE Plasma 6.3 or later still works as before.
+- On GNOME, Mistle adds a small GNOME Shell extension of its own. It asks you to log out once, and from the next login on it snows.
+- Everything is there: the snow on your windows and on the dock, Kiri and the Cozy Box, the snowballs, the tree, Hesper, the plow, the four wallpapers and Hide Everything Else. The menu is in the top bar.
+- The .deb now installs on Debian 12 and Ubuntu 24.04 as well. There it is the better choice, as it also brings what the settings window needs.
+- Launch at Login stays off when you turn it off in the desktop's own settings for startup apps.
+- The note that everything else is hidden goes away once you press Esc.
+- It has still only been tested in virtual machines. If something goes wrong on your computer, please [tell us](https://github.com/efekoca/mistle/issues/new/choose).
+
 ## 1.2.0
 
 Mistle comes to Linux, as a beta. On the Mac nothing changes, and on Windows 1.1.4 is still the latest version.
