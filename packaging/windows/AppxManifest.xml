@@ -29,6 +29,7 @@
   <Resources>
     <!-- Explicit language tag because MakeAppx does not expand Visual Studio's x-generate token. -->
     <Resource Language="en-US" />
+    <Resource Language="tr-TR" />
   </Resources>
 
   <Applications>
