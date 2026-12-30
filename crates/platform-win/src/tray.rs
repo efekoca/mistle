@@ -3,7 +3,7 @@
 #[cfg(windows)]
 mod sys;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use effects_core::panel::{
     Action, BREAK_TITLE, BreakLine, Button, GAUGE_TITLES, Panel, State, Status,
@@ -304,35 +304,74 @@ pub fn encode_menu_text_with_mnemonic(text: &str, mnemonic_byte_offset: Option<u
 }
 
 /// The labels of one menu level for Win32 `MENUITEMINFOW`, `&` escaped and with their mnemonics.
-/// A label without a chosen one takes the first free letter, the starts of its words first.
+/// A label without a chosen one takes the first free letter, the starts of its words first. When
+/// none is free, a label that can do with another letter moves over.
 pub fn encode_menu_labels(entries: &[Entry]) -> Vec<Vec<u16>> {
-    let mut taken = BTreeSet::new();
-    let mut encode = |text: &str, clickable: bool| {
-        let label = text.split('\t').next().unwrap_or_default();
-        let letter = |at: usize| label.as_bytes()[at].to_ascii_lowercase();
-        let starts = label
-            .char_indices()
-            .filter(|&(at, _)| at == 0 || label.as_bytes()[at - 1] == b' ');
-        // Turkish has two letters i, so neither is a safe key.
-        let free = starts
-            .chain(label.char_indices())
-            .find(|&(at, c)| {
-                c.is_ascii_alphabetic() && letter(at) != b'i' && !taken.contains(&letter(at))
-            })
-            .map(|(at, _)| at)
-            .filter(|_| clickable);
-        let mnemonic = menu_mnemonic_offset(text).or(free);
-        taken.extend(mnemonic.map(letter));
-        encode_menu_text_with_mnemonic(text, mnemonic)
-    };
-    entries
+    let texts: Vec<(&str, bool)> = entries
         .iter()
         .map(|entry| match entry {
-            Entry::Item { text, id, .. } => encode(text, id.is_some()),
-            Entry::Submenu { text, .. } => encode(text, true),
-            Entry::Separator => Vec::new(),
+            Entry::Item { text, id, .. } => (text.as_str(), id.is_some()),
+            Entry::Submenu { text, .. } => (text.as_str(), true),
+            Entry::Separator => ("", false),
+        })
+        .collect();
+    let wishes: Vec<Vec<(u8, usize)>> = texts.iter().map(|&(t, on)| letters(t, on)).collect();
+    let mut holders = BTreeMap::new();
+    for label in 0..wishes.len() {
+        settle(label, &wishes, &mut holders, &mut BTreeSet::new());
+    }
+    texts
+        .iter()
+        .enumerate()
+        .map(|(label, (text, _))| {
+            let held = |(letter, _): &&(u8, usize)| holders.get(letter) == Some(&label);
+            let mnemonic = wishes[label].iter().find(held).map(|&(_, at)| at);
+            match entries[label] {
+                Entry::Separator => Vec::new(),
+                _ => encode_menu_text_with_mnemonic(text, mnemonic),
+            }
         })
         .collect()
+}
+
+/// The letters that could open a label and where they stand in it, the best ones first.
+fn letters(text: &str, clickable: bool) -> Vec<(u8, usize)> {
+    let label = text.split('\t').next().unwrap_or_default();
+    let letter = |at: usize| (label.as_bytes()[at].to_ascii_lowercase(), at);
+    if let Some(chosen) = menu_mnemonic_offset(text) {
+        return vec![letter(chosen)];
+    }
+    let starts = label
+        .char_indices()
+        .filter(|&(at, _)| at == 0 || label.as_bytes()[at - 1] == b' ');
+    // Turkish has two letters i, so neither is a safe key.
+    starts
+        .chain(label.char_indices())
+        .filter(|&(_, c)| clickable && c.is_ascii_alphabetic() && !c.eq_ignore_ascii_case(&'i'))
+        .map(|(at, _)| letter(at))
+        .collect()
+}
+
+/// Gives `label` a letter, and says whether that worked.
+fn settle(
+    label: usize,
+    wishes: &[Vec<(u8, usize)>],
+    holders: &mut BTreeMap<u8, usize>,
+    asked: &mut BTreeSet<u8>,
+) -> bool {
+    let mut wished = wishes[label].iter().map(|&(letter, _)| letter);
+    let given = wished
+        .clone()
+        .find(|letter| !holders.contains_key(letter))
+        .or_else(|| {
+            wished.find(|&letter| {
+                asked.insert(letter) && settle(holders[&letter], wishes, holders, asked)
+            })
+        });
+    if let Some(letter) = given {
+        holders.insert(letter, label);
+    }
+    given.is_some()
 }
 
 /// NUL-terminated UTF-16 menu text with `&` doubled so Win32 does not treat it as a mnemonic.
@@ -1458,6 +1497,12 @@ mod tests {
         });
         let letters = [Some('k'), Some('a'), Some('p'), Some('r'), Some('d')];
         assert_eq!(mnemonics(&level), letters);
+        let crowded = ["Kar Topu", "Akar", "Ara", "Çık"].map(|text| Entry::Submenu {
+            text: text.into(),
+            entries: Vec::new(),
+        });
+        let letters = [Some('t'), Some('a'), Some('r'), Some('k')];
+        assert_eq!(mnemonics(&crowded), letters);
         let dynamic = &encode_menu_labels(&level)[4];
         assert_eq!(
             String::from_utf16(&dynamic[..dynamic.len() - 1]).unwrap(),

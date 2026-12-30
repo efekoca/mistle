@@ -21,19 +21,21 @@ use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject,
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::SystemServices::MK_LBUTTON;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetLastInputInfo, LASTINPUTINFO, ReleaseCapture, SetCapture,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, HTCLIENT,
-    HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, IDYES, IsWindow, LWA_ALPHA,
-    LoadCursorW, MA_NOACTIVATE, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
-    MB_YESNO, MessageBoxW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CANCELMODE,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WNDCLASS_STYLES, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
+    GetWindowLongPtrW, HCBT_ACTIVATE, HTCLIENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_HAND, IDC_SIZEALL, IDNO, IDYES, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+    MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SetCursor, SetDlgItemTextW, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT,
+    WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR,
+    WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -80,6 +82,20 @@ fn remove_prompt_text(counts: Snowballs, all_displays: bool) -> String {
     tr_with(sentence, &[&counts.text()])
 }
 
+/// Windows labels the buttons of a message box in its own language. This puts them in Mistle's.
+unsafe extern "system" fn name_buttons(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HCBT_ACTIVATE as i32 {
+        let dialog = HWND(wparam.0 as *mut c_void);
+        for (button, label) in [(IDYES, tr("&Yes")), (IDNO, tr("&No"))] {
+            // SAFETY: `dialog` is the window being activated on this thread. One without the button
+            // makes the call fail, which is fine.
+            _ = unsafe { SetDlgItemTextW(dialog, button.0, &HSTRING::from(label)) };
+        }
+    }
+    // SAFETY: Passes the hook's own arguments on.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
 /// Shows a native Yes/No confirmation prompt before removing snowballs or snowmen.
 ///
 /// Uses `None` as the `MessageBoxW` owner so the dialog renders with standard top-level framing
@@ -87,14 +103,20 @@ fn remove_prompt_text(counts: Snowballs, all_displays: bool) -> String {
 pub fn confirm_remove_snowballs(counts: Snowballs, all_displays: bool) -> bool {
     let body = HSTRING::from(remove_prompt_text(counts, all_displays));
     let title = HSTRING::from(tr("Remove Snowballs"));
-    // SAFETY: Both texts are NUL-terminated and live for the duration of the modal dialog.
+    // SAFETY: Both texts are NUL-terminated and live for the duration of the modal dialog. The hook
+    // watches this thread only and goes away with the dialog.
     let result = unsafe {
-        MessageBoxW(
+        let hook = SetWindowsHookExW(WH_CBT, Some(name_buttons), None, GetCurrentThreadId());
+        let result = MessageBoxW(
             None,
             &body,
             &title,
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
-        )
+        );
+        if let Ok(hook) = hook {
+            _ = UnhookWindowsHookEx(hook);
+        }
+        result
     };
     result == IDYES
 }
