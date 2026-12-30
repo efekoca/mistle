@@ -35,6 +35,8 @@ pub fn open(
     command.args(tour.then_some("--tour")).stdin(Stdio::null());
     command.env_remove(REOPEN);
     if let Some(token) = token {
+        // Through X too, as Qt may choose in GNOME.
+        command.env("DESKTOP_STARTUP_ID", &token);
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
     let start = Instant::now();

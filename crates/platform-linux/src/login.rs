@@ -62,9 +62,11 @@ fn is_on(entry: &Path) -> bool {
     let Ok(text) = fs::read_to_string(entry) else {
         return false;
     };
+    // Plasma turns it off the first way, and GNOME's tools the second.
+    let off = [("Hidden", "true"), ("X-GNOME-Autostart-enabled", "false")];
     !text.lines().any(|line| {
-        let mut parts = line.splitn(2, '=').map(str::trim);
-        parts.next() == Some("Hidden") && parts.next() == Some("true")
+        line.split_once('=')
+            .is_some_and(|(name, value)| off.contains(&(name.trim(), value.trim())))
     })
 }
 
@@ -122,8 +124,13 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("TryExec=/opt/my \"$apps\\\\100%/mistle\n"));
-        fs::write(&entry, format!("{text}Hidden=true\n")).unwrap();
-        assert!(!is_on(&entry));
+        for off in [
+            format!("{text}Hidden=true\n"),
+            text.replace("enabled=true", "enabled=false"),
+        ] {
+            fs::write(&entry, off).unwrap();
+            assert!(!is_on(&entry));
+        }
         set_at(&entry, Path::new("/x"), true).unwrap();
         assert!(is_on(&entry));
         set_at(&entry, Path::new("/x"), false).unwrap();

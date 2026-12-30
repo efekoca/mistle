@@ -7,6 +7,8 @@ use super::App;
 /// The windows leave one after the other, and one of them may still be in front meanwhile.
 const SETTLE: Duration = Duration::from_secs(2);
 
+const HIDDEN: &str = "Everything else is hidden";
+
 pub struct Away {
     since: Instant,
     /// The window that had the keyboard.
@@ -33,11 +35,13 @@ impl App {
             empty: false,
         });
         self.changed = true;
-        self.tell(if self.overlay.has_keyboard() {
-            "Everything else is hidden. Press Esc to show it again."
+        // GNOME's extension takes the key for itself.
+        let how = if crate::gnome::here() || self.overlay.has_keyboard() {
+            "Press Esc to show it again."
         } else {
-            "Everything else is hidden. Choose Show Everything from the Mistle icon to bring it back."
-        });
+            "Choose Show Everything from the Mistle icon to bring it back."
+        };
+        self.tell(&format!("{HIDDEN}. {how}"));
     }
 
     pub fn show_else(&mut self) {
@@ -48,6 +52,9 @@ impl App {
         let front = away.front.filter(|_| self.windows.front_id().is_none());
         if let Some(curtain) = &mut self.curtain {
             curtain.open(front);
+        }
+        if let Some(tray) = &self.tray {
+            tray.take_back(HIDDEN);
         }
         self.changed = true;
     }

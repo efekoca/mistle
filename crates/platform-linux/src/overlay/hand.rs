@@ -13,19 +13,27 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
+use super::cursor::Pictures;
 use super::{Overlay, Place, State};
 use crate::desktop::Touch;
 
 /// The left button, as the kernel numbers it.
 const LEFT: u32 = 0x110;
 
+/// An output and how many pixels it has to a point.
+type Under = (u32, u32);
+
 pub(super) struct Hand {
     // Pointers come from it for as long as it lives.
     _seat: WlSeat,
     shapes: Option<WpCursorShapeManagerV1>,
+    /// In their place.
+    pictures: Option<Pictures>,
     pointer: Option<(WlPointer, Option<WpCursorShapeDeviceV1>)>,
     /// The output whose surface the pointer is on, and where.
     over: Option<(u32, [f64; 2])>,
+    /// How many pixels that output has to a point.
+    scale: u32,
     down: bool,
     entered: u32,
     screen: Option<WlTouch>,
@@ -38,12 +46,19 @@ pub(super) struct Hand {
 }
 
 impl Hand {
-    pub(super) fn new(seat: WlSeat, shapes: Option<WpCursorShapeManagerV1>) -> Self {
+    /// Without `shapes` the cursors come from `pictures`.
+    pub(super) fn new(
+        seat: WlSeat,
+        shapes: Option<WpCursorShapeManagerV1>,
+        pictures: impl FnOnce() -> Pictures,
+    ) -> Self {
         Self {
             _seat: seat,
+            pictures: shapes.is_none().then(pictures),
             shapes,
             pointer: None,
             over: None,
+            scale: 1,
             down: false,
             entered: 0,
             screen: None,
@@ -53,9 +68,18 @@ impl Hand {
         }
     }
 
-    fn show(&self, shape: Shape) {
-        if let Some((_, Some(device))) = &self.pointer {
-            device.set_shape(self.entered, shape);
+    fn show(&mut self, shape: Shape) {
+        match (&self.pointer, &mut self.pictures) {
+            (Some((_, Some(device))), _) => device.set_shape(self.entered, shape),
+            (Some((pointer, None)), Some(pictures)) => {
+                let names = match shape {
+                    Shape::Grab => ["grab", "openhand", "hand1"],
+                    Shape::Grabbing => ["grabbing", "closedhand", "fleur"],
+                    _ => ["default", "left_ptr", "arrow"],
+                };
+                pictures.show(pointer, self.entered, &names, self.scale);
+            }
+            _ => {}
         }
     }
 
@@ -92,7 +116,7 @@ impl Hand {
         }
     }
 
-    fn feel(&mut self, output: impl Fn(&WlSurface) -> Option<u32>, event: wl_touch::Event) {
+    fn feel(&mut self, output: impl Fn(&WlSurface) -> Option<Under>, event: wl_touch::Event) {
         match event {
             wl_touch::Event::Down {
                 surface,
@@ -102,7 +126,7 @@ impl Hand {
                 time,
                 ..
             } if !self.down && self.finger.is_none() => {
-                if let Some(output) = output(&surface) {
+                if let Some((output, _)) = output(&surface) {
                     self.time = time;
                     self.finger = Some((id, output, [x, y]));
                     self.note(output, Touch::Down([x, y]));
@@ -128,7 +152,7 @@ impl Hand {
         }
     }
 
-    fn hear(&mut self, output: impl Fn(&WlSurface) -> Option<u32>, event: wl_pointer::Event) {
+    fn hear(&mut self, output: impl Fn(&WlSurface) -> Option<Under>, event: wl_pointer::Event) {
         match event {
             wl_pointer::Event::Enter {
                 serial,
@@ -138,7 +162,9 @@ impl Hand {
             } => {
                 self.lift();
                 self.entered = serial;
-                self.over = output(&surface).map(|o| (o, [surface_x, surface_y]));
+                let under = output(&surface);
+                self.scale = under.map_or(1, |(_, scale)| scale);
+                self.over = under.map(|(o, _)| (o, [surface_x, surface_y]));
                 self.show(match self.over {
                     Some(_) => Shape::Grab,
                     None => Shape::Default,
@@ -278,9 +304,10 @@ impl Dispatch<WlSeat, ()> for State {
 
 impl State {
     /// The output that `surface` lies on, when it is one of ours.
-    fn output_of(outputs: &[super::Output], surface: &WlSurface) -> Option<u32> {
+    fn output_of(outputs: &[super::Output], surface: &WlSurface) -> Option<Under> {
         let covers = |o: &&super::Output| o.covers.iter().flatten().any(|c| c.surface == *surface);
-        outputs.iter().find(covers).map(|o| o.id)
+        let output = outputs.iter().find(covers)?;
+        Some((output.id, output.extent.scale.max(1)))
     }
 }
 

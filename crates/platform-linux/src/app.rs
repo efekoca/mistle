@@ -49,7 +49,7 @@ use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray, last_word};
 use crate::update::{self, Offer, Updates, Way};
 use crate::vulkan::{SHORT, STUCK};
-use crate::{Options, crash, games, home, ipc, login, screens};
+use crate::{Options, crash, games, gnome, home, ipc, login, screens};
 
 mod away;
 mod backdrop;
@@ -57,8 +57,10 @@ mod backdrop;
 use away::Away;
 use backdrop::Backdrop;
 
-/// Breeze rounds its windows and its floating panel this much. Provisional: a theme can change it.
-const RADIUS: f32 = 5.0;
+/// Breeze and GNOME round their windows and panels this much. Provisional: a theme can change it.
+fn radius() -> f32 {
+    if gnome::here() { 12.0 } else { 5.0 }
+}
 /// How long KWin may take to start again after a crash.
 const RETURN: Duration = Duration::from_secs(30);
 /// What goes wrong sooner after Mistle's start would do so again, or is because of Mistle, which
@@ -275,7 +277,7 @@ impl Fall {
         let [width, height] = size.points.map(|n| n as f32);
         let mut snow = Snow::new(width, height, weather.density, settings.fps() as f32);
         snow.set_wind(weather.wind);
-        snow.set_window_corner_radius(RADIUS);
+        snow.set_window_corner_radius(radius());
         snow.set_power_scale(around.power.flake_scale());
         snow.set_reduce_motion(around.session.reduce_motion);
         let mut fall = Self {
@@ -350,6 +352,12 @@ fn eased(seen: f64) -> f64 {
     seen * seen * (3.0 - 2.0 * seen)
 }
 
+/// How long the user has done nothing, where the desktop tells.
+fn idle(overlay: &mut Overlay, feed: Option<&Feed>) -> Option<Duration> {
+    let quiet = cat::quiet();
+    overlay.idle(quiet).or_else(|| feed?.idle(quiet))
+}
+
 /// What the system says, as far as the snow heeds it.
 #[derive(Clone, Copy, Default)]
 struct Around {
@@ -363,8 +371,11 @@ struct App {
     overlay: Overlay,
     painter: Rc<Painter>,
     windows: Windows,
-    /// `None` where there is no KWin.
+    /// `None` where neither KWin nor GNOME tells anything.
     feed: Option<Feed>,
+    /// GNOME's extension is gone for now, as behind the lock screen, and nothing keeps the layers
+    /// in their place.
+    adrift: bool,
     around: Around,
     /// The app in front, by process and class.
     front: Option<(u32, String)>,
@@ -400,6 +411,15 @@ struct App {
 
 pub fn run(options: Options) -> Result<(), String> {
     let ending = ending().map_err(|e| format!("signals: {e}"))?;
+    // Another one may take over, which has to find the socket free.
+    let runs = |path: &Path| ipc::is_heard(&path.with_file_name("agent.sock"));
+    if gnome::here()
+        && !options.path.as_deref().is_some_and(runs)
+        && let Err(door) = gnome::enter()
+    {
+        crate::child::heed();
+        return door.leave();
+    }
     let (mailbox, inbox) = Mailbox::new().map_err(|e| format!("eventfd: {e}"))?;
     let backdrop = Backdrop::new(options.path.as_deref());
     // Whoever holds the socket is the one agent; nothing else may start before that is settled.
@@ -511,7 +531,7 @@ fn attend(
     let overlay = Overlay::connect().inspect_err(|_| {
         last_word(match std::env::var_os("WAYLAND_DISPLAY") {
             None => "Mistle needs a Wayland session. Choose Plasma (Wayland) where you log in.",
-            Some(_) => "Mistle needs KDE Plasma. This desktop can’t show it yet.",
+            Some(_) => "Mistle needs KDE Plasma or GNOME. This desktop can’t show it yet.",
         });
     })?;
     let straight = std::env::var_os(COPY).is_none();
@@ -572,7 +592,7 @@ fn attend(
     let updates = updates.map(|(way, path)| Updates::new(way, path, start));
     let curtain = feed.as_ref().zip(folder).map(|(feed, path)| {
         let mailbox = mailbox.clone();
-        Curtain::new(path, feed.mover(), move || {
+        Curtain::new(path, feed, move || {
             let mailbox = mailbox.clone();
             when_ready(move || mailbox.post(Event::Desktops));
         })
@@ -587,6 +607,7 @@ fn attend(
         painter,
         windows: Windows::new(std::process::id()),
         feed,
+        adrift: false,
         around: Around::default(),
         front: None,
         falls: HashMap::new(),
@@ -612,7 +633,8 @@ fn attend(
     };
     let tray = {
         let mailbox = mailbox.clone();
-        Tray::start(app.shown(), move |action| {
+        let gnome = app.feed.as_ref().and_then(Feed::gnome).cloned();
+        Tray::start(app.shown(), gnome, move |action| {
             mailbox.post(Event::Chosen(action))
         })
     };
@@ -709,6 +731,7 @@ impl App {
                 match event {
                     kwin::Event::Windows(report) => {
                         if self.windows.shows_elsewhere(&report) {
+                            self.backdrop.see(&report.screens);
                             self.backdrop.settle_soon();
                         }
                         self.windows.report(report, at);
@@ -717,6 +740,22 @@ impl App {
                         self.windows.moved(window, at);
                     }
                     kwin::Event::ShowingDesktop(on) => self.windows.showing_desktop = on,
+                    kwin::Event::Here(on) => {
+                        self.adrift = !on;
+                        if !on {
+                            // The extension has brought everything back.
+                            self.show_else();
+                        } else if let Some(gnome) = self.feed.as_ref().and_then(Feed::gnome) {
+                            gnome.repeat();
+                        }
+                    }
+                    kwin::Event::Escaped => self.show_else(),
+                    kwin::Event::Chosen(id, token) => {
+                        let tray = self.tray.as_ref();
+                        if let Some(choice) = tray.and_then(|tray| tray.chosen(id, token)) {
+                            return self.hear(Event::Chosen(choice));
+                        }
+                    }
                 }
                 self.changed |= self.covered() != before;
                 self.watch_for_games();
@@ -1026,10 +1065,14 @@ impl App {
             best = plan.filter(better).map(|plan| (*id, plan)).or(best);
         }
         let Some((id, plan)) = best else {
-            return Err(if lively {
-                "Hesper needs a little more space on the panel or along the bottom of the screen."
-            } else {
-                NOT_NOW
+            return Err(match lively {
+                false => NOT_NOW,
+                true if gnome::here() => {
+                    "Hesper needs a little more space along the bottom of the screen."
+                }
+                true => {
+                    "Hesper needs a little more space on the panel or along the bottom of the screen."
+                }
             }
             .into());
         };
@@ -1054,9 +1097,12 @@ impl App {
         let walks = self.control.event == panel::Event::Hesper;
         if self.resident.is_none() && !due && !walks {
             self.overlay.forget_idle();
+            if let Some(feed) = &self.feed {
+                feed.forget_idle();
+            }
         }
         if due && may.allows_visit() {
-            let idle = self.overlay.idle(cat::quiet());
+            let idle = idle(&mut self.overlay, self.feed.as_ref());
             if self.hesper.ready(now, day, idle) {
                 let likes = self.hesper.preferred().map(str::to_owned);
                 // Without room he tries again later.
@@ -1217,7 +1263,9 @@ impl App {
             .control
             .panel(&self.screens(), &balls, here, away, minute);
         let panel = panel.with_update(offer != Offer::None);
-        Shown::new(&panel, self.control.settings(), self.control.cats, offer)
+        let shelf = if gnome::here() { "Dock" } else { "Panel" };
+        let settings = self.control.settings();
+        Shown::new(&panel, settings, self.control.cats, offer, shelf)
     }
 
     /// Key, name and whether a full-screen window covers it.
@@ -1296,9 +1344,11 @@ impl App {
             self.changed = true;
         }
         let mut showing = false;
-        let elsewhere = self.control.game || self.around.session.locked;
+        let elsewhere = self.control.game || self.around.session.locked || self.adrift;
         for ((id, name), covered) in outputs.iter().zip(self.covered()) {
-            let taken = covered || elsewhere;
+            // GNOME's extension knows where the layers belong once it has named the screens.
+            let lost = gnome::here() && self.windows.screen(name).is_none();
+            let taken = covered || elsewhere || lost;
             let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !taken;
             // Whatever else needs the screen gets it at once.
             let fades = self.overlay.fades() && !taken && settings.effects_break.is_none();
@@ -1510,7 +1560,7 @@ impl App {
         }
         let bar = self.windows.panel(&frame).filter(|_| settings.dock_support);
         if let Some(Bar { gap, .. }) = bar {
-            let radius = if gap > 0.0 { RADIUS } else { 0.0 };
+            let radius = if gap > 0.0 { radius() } else { 0.0 };
             snow.set_dock_glass([0.0, 0.0, gap as f32], radius);
         }
         let panel = snow.dock_towards(bar.map(|bar| bar.rect));
@@ -1518,7 +1568,7 @@ impl App {
         snow.set_panels(&local.panels);
         let pointer = self.feed.as_ref().and_then(Feed::pointer);
         let idle = (at_home || visit.running())
-            .then(|| self.overlay.idle(cat::quiet()))
+            .then(|| idle(&mut self.overlay, self.feed.as_ref()))
             .flatten();
         let still = self.around.session.reduce_motion;
         let by_itself = settings.snowplow_auto.unwrap_or(false)

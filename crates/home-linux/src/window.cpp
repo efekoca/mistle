@@ -8,6 +8,7 @@
 #include <QCloseEvent>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusVariant>
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileDialog>
@@ -19,7 +20,6 @@
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QStyle>
-#include <QStyleHints>
 #include <QUrl>
 #include <QWebChannel>
 #include <QWebEngineNewWindowRequest>
@@ -81,6 +81,40 @@ void tell(Hook hook, const QString &text, More... more) {
     hook(hooks.context, Text{utf8.constData(), size_t(utf8.size())}, more...);
 }
 
+// A setting of the desktop's, whichever desktop it is; nothing where that doesn't have it.
+QVariant desktop_setting(const char *group, const char *key) {
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.portal.Desktop"),
+        QStringLiteral("/org/freedesktop/portal/desktop"),
+        QStringLiteral("org.freedesktop.portal.Settings"), QStringLiteral("Read"));
+    call << QString::fromLatin1(group) << QString::fromLatin1(key);
+    const QDBusMessage answer =
+        QDBusConnection::sessionBus().call(call, QDBus::Block, /*timeout*/ 2000);
+    QVariant value =
+        answer.type() == QDBusMessage::ReplyMessage ? answer.arguments().value(0) : QVariant();
+    while (value.canConvert<QDBusVariant>())
+        value = value.value<QDBusVariant>().variant();
+    return value;
+}
+
+// Older versions of Qt can't tell, and newer ones not on every desktop.
+bool is_dark() {
+    switch (desktop_setting("org.freedesktop.appearance", "color-scheme").toUInt()) {
+    case 1:
+        return true;
+    case 2:
+        return false;
+    default:
+        return QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    }
+}
+
+bool is_still(const QStyle *style) {
+    const QVariant moves = desktop_setting("org.gnome.desktop.interface", "enable-animations");
+    return (moves.isValid() && !moves.toBool()) ||
+           style->styleHint(QStyle::SH_Widget_Animation_Duration) == 0;
+}
+
 class Files final : public QWebEngineUrlSchemeHandler {
     void requestStarted(QWebEngineUrlRequestJob *job) override {
         tell(hooks.asked, job->requestUrl().path(), static_cast<void *>(job));
@@ -136,8 +170,8 @@ public:
     }
 
     void looks() {
-        const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-        const bool still = style()->styleHint(QStyle::SH_Widget_Animation_Duration) == 0;
+        const bool dark = is_dark();
+        const bool still = is_still(style());
         page()->setBackgroundColor(dark ? QColor(0x12, 0x21, 0x35) : QColor(0xf1, 0xf4, 0xf9));
         hooks.looks(hooks.context, dark, still);
     }
@@ -151,7 +185,9 @@ private:
 
     void changeEvent(QEvent *event) override {
         QWebEngineView::changeEvent(event);
-        if (event->type() == QEvent::StyleChange && isVisible())
+        const bool looks_change =
+            event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange;
+        if (looks_change && isVisible())
             looks();
     }
 
@@ -198,15 +234,15 @@ int home_run(const Hooks *to, const Start *start) {
     const QUrl home(string(start->url));
     QWebEngineUrlScheme scheme(home.scheme().toLatin1());
     scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
-    scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::CorsEnabled |
-                    QWebEngineUrlScheme::FetchApiAllowed);
+    scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::CorsEnabled);
     QWebEngineUrlScheme::registerScheme(scheme);
 
     static int argc = 1;
     static char name[] = "mistle-home";
     static char *argv[] = {name, nullptr};
     QApplication app(argc, argv);
-    QApplication::setApplicationDisplayName(QStringLiteral("Mistle"));
+    // Through X the desktop knows the window by this one.
+    QApplication::setApplicationName(QStringLiteral("Mistle"));
     QGuiApplication::setDesktopFileName(QStringLiteral("app.getmistle.mistle"));
     // An AppImage isn't in the desktop's icon theme.
     const QString own = QCoreApplication::applicationDirPath() +
@@ -239,8 +275,14 @@ int home_run(const Hooks *to, const Start *start) {
     view = new View(&page);
     view->watch();
     view->looks();
-    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, view,
-                     [] { view->looks(); });
+    bridge.changed = [] {
+        if (view)
+            view->looks();
+    };
+    QDBusConnection::sessionBus().connect(
+        QString(), QStringLiteral("/org/freedesktop/portal/desktop"),
+        QStringLiteral("org.freedesktop.portal.Settings"), QStringLiteral("SettingChanged"),
+        &bridge, SLOT(setting_changed()));
     QObject::connect(&page, &QWebEnginePage::loadFinished, view, [](bool) { view->show(); });
     QObject::connect(&page, &QWebEnginePage::renderProcessTerminated, view,
                      [](QWebEnginePage::RenderProcessTerminationStatus status, int) {

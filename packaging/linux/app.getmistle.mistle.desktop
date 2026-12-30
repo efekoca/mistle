@@ -7,3 +7,4 @@ Icon=app.getmistle.mistle
 Categories=Utility;
 Keywords=snow;winter;weather;wallpaper;tree;cat;
 StartupNotify=false
+StartupWMClass=Mistle

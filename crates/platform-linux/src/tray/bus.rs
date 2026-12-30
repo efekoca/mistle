@@ -1,24 +1,31 @@
 //! `StatusNotifierItem` for the icon and `com.canonical.dbusmenu` for the menu: what Plasma's tray
-//! speaks, and other desktops' with it.
+//! speaks, and other desktops' with it. GNOME has no tray, and our extension shows both there.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
+use serde_json::json;
 use zbus::export::ordered_stream::OrderedStreamExt;
+use zbus::message::Type;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, interface};
+use zbus::{
+    Connection, MatchRule, MessageStream, ObjectPath, OwnedVariant, Variant, connection, fdo,
+    interface,
+};
 
 use super::{Choice, Entry, Mark, Shown};
+use crate::gnome;
 
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/MenuBar";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
 /// What the desktop looks up in the icon folder. The style lets Plasma draw it in its text colour.
-const ICONS: [(&str, &str, &str); 2] = [
+const ICONS: [(&str, &str, &str); 3] = [
     (
         "mistle-tray",
         include_str!("../../../../assets/art/brand/menubar/glyph.svg"),
@@ -28,6 +35,12 @@ const ICONS: [(&str, &str, &str); 2] = [
         "mistle-tray-paused",
         include_str!("../../../../assets/art/brand/menubar/glyph-paused.svg"),
         "0.45",
+    ),
+    // By this name GNOME knows that it is to colour it.
+    (
+        "mistle-symbolic",
+        include_str!("../../../../assets/art/brand/menubar/glyph.svg"),
+        "1",
     ),
 ];
 
@@ -87,20 +100,45 @@ enum Key {
     Separator(usize),
 }
 
+#[derive(Default)]
+struct Count {
+    texts: usize,
+    separators: usize,
+}
+
+impl Count {
+    fn key(&mut self, entry: &Entry) -> Key {
+        let next = |count: &mut usize| {
+            *count += 1;
+            *count
+        };
+        match entry {
+            Entry::Separator => Key::Separator(next(&mut self.separators)),
+            Entry::Item { action, .. } => {
+                action.map_or_else(|| Key::Text(next(&mut self.texts)), Key::Choice)
+            }
+            Entry::Submenu { name, .. } => Key::Submenu(name),
+        }
+    }
+}
+
 type Shared = Arc<Mutex<State>>;
 
 pub struct Tray {
     state: Shared,
     connection: Connection,
-    /// The number of the last notification: the next one takes its place.
-    note: Arc<Mutex<u32>>,
+    /// Where the menu goes in GNOME, and its icon.
+    gnome: Option<(gnome::Shell, String)>,
+    /// The number and title of the last notification: the next one takes its place.
+    note: Arc<Mutex<(u32, String)>>,
 }
 
 impl Tray {
     /// Offers the icon to the desktop, now and whenever its tray starts anew. Choices go to `on`,
-    /// on the bus thread.
+    /// on the bus thread; those made in `gnome` come through `chosen`.
     pub fn start(
         shown: Shown,
+        gnome: Option<gnome::Shell>,
         on: impl Fn(Choice) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let icons = write_icons().map_err(|e| format!("write the tray icon: {e}"))?;
@@ -110,6 +148,9 @@ impl Tray {
             revision: 1,
             keys: Vec::new(),
         }));
+        let trays = gnome.is_none();
+        let icon = icons.join("mistle-symbolic.svg");
+        let gnome = gnome.map(|gnome| (gnome, icon.to_string_lossy().into_owned()));
         let item = Item {
             state: state.clone(),
             icons: icons.to_string_lossy().into_owned(),
@@ -118,18 +159,22 @@ impl Tray {
             state: state.clone(),
             chosen: Box::new(on),
         };
-        let (ready, started) = std::sync::mpsc::channel();
+        let (ready, started) = mpsc::channel();
         thread::Builder::new()
             .name("tray".into())
             .spawn(move || {
                 let served = zbus::block_on(async move {
-                    let connection = connection::Builder::session()
-                        .serve_at(ITEM, item)
-                        .serve_at(MENU, menu)
-                        .build()
-                        .await?;
+                    let mut builder = connection::Builder::session();
+                    // Ubuntu's own extension finds these on the bus and would show them beside ours.
+                    if trays {
+                        builder = builder.serve_at(ITEM, item).serve_at(MENU, menu);
+                    }
+                    let connection = builder.build().await?;
                     let _ = ready.send(connection.clone());
-                    register(&connection).await
+                    if trays {
+                        register(&connection).await?;
+                    }
+                    zbus::Result::Ok(())
                 });
                 if let Err(e) = served {
                     eprintln!("no tray icon: {e}");
@@ -139,11 +184,34 @@ impl Tray {
         let connection = started
             .recv()
             .map_err(|_| "the session bus can't be reached".to_owned())?;
-        Ok(Self {
+        let tray = Self {
             state,
             connection,
+            gnome,
             note: Arc::default(),
-        })
+        };
+        tray.show_in_gnome();
+        Ok(tray)
+    }
+
+    fn show_in_gnome(&self) {
+        if let Some((gnome, icon)) = &self.gnome {
+            let mut state = self.state.lock().expect("no panic while held");
+            let entries = state.shown.menu.clone();
+            let sleeping = state.shown.sleeping;
+            let entries = state.sheet(&entries);
+            gnome.say(
+                "menu",
+                &json!({ "icon": icon, "sleeping": sleeping, "entries": entries }),
+            );
+        }
+    }
+
+    /// What the entry with this number of GNOME's menu does.
+    pub fn chosen(&self, id: i32, token: String) -> Option<Choice> {
+        let mut state = self.state.lock().expect("no panic while held");
+        state.token = Some(token).filter(|token| !token.is_empty());
+        state.choice(id)
     }
 
     /// Shows `text` as a notification, with its first sentence as the title.
@@ -161,9 +229,29 @@ impl Tray {
         // The service that shows it may have to start first.
         thread::spawn(move || {
             let mut last = last.lock().expect("no panic while held");
-            match zbus::block_on(notify(&connection, *last, &title, &more)) {
-                Ok(number) => *last = number,
+            match zbus::block_on(notify(&connection, last.0, &title, &more, None)) {
+                Ok(number) => *last = (number, title),
                 Err(e) => eprintln!("{title}. {more} (no notification: {e})"),
+            }
+        });
+    }
+
+    /// Takes the last notification away if it has this title, which no longer holds.
+    pub fn take_back(&self, title: &'static str) {
+        let (connection, last) = (self.connection.clone(), self.note.clone());
+        thread::spawn(move || {
+            let last = last.lock().expect("no panic while held");
+            if last.1 == title {
+                let ((name, path), number) = (NOTES, (last.0,));
+                let gone = connection.call_method(
+                    Some(name),
+                    path,
+                    Some(name),
+                    "CloseNotification",
+                    &number,
+                );
+                // It may have gone by itself.
+                let _ = zbus::block_on(gone);
             }
         });
     }
@@ -184,6 +272,9 @@ impl Tray {
             let tip = state.shown.tip != shown.tip;
             (icon, tip, state.change(shown))
         };
+        if self.gnome.is_some() {
+            return self.show_in_gnome();
+        }
         let told = zbus::block_on(async {
             let server = self.connection.object_server();
             let item: InterfaceRef<Item> = server.interface(ITEM).await?;
@@ -211,25 +302,96 @@ impl Tray {
 
 /// Shows why the agent ends before it has shown anything.
 pub fn last_word(why: &str) {
-    let (done, end) = std::sync::mpsc::channel();
-    let why = why.to_owned();
+    let (title, more) = super::told(why);
+    // GNOME takes a notification away together with the program that sent it.
+    let wait = Duration::from_secs(if gnome::here() { 60 } else { 0 });
+    let shown = ask_for(&title, &more, None, wait);
+    if let Err(e) = shown {
+        eprintln!("{why} (no notification: {e})");
+    }
+}
+
+/// Shows a notification with a `button`, and waits until it is pressed, or the notification gone.
+pub fn ask(title: &str, more: &str, button: &str) -> bool {
+    let answer = ask_for(title, more, Some(button), Duration::from_secs(15 * 60));
+    answer.unwrap_or_else(|e| {
+        eprintln!("{title}. {more} (no notification: {e})");
+        false
+    })
+}
+
+const NOTES: (&str, &str) = (
+    "org.freedesktop.Notifications",
+    "/org/freedesktop/Notifications",
+);
+
+/// Waits at most this long for the user to do something about the notification; whether that was
+/// to press its button.
+fn ask_for(title: &str, more: &str, button: Option<&str>, wait: Duration) -> zbus::Result<bool> {
+    let (done, end) = mpsc::channel();
+    let [title, more] = [title, more].map(str::to_owned);
+    let button = button.map(str::to_owned);
     thread::spawn(move || {
-        let (title, more) = super::told(&why);
-        let told =
-            zbus::block_on(async { notify(&Connection::session().await?, 0, &title, &more).await });
-        if let Err(e) = told {
-            eprintln!("{why} (no notification: {e})");
-        }
-        let _ = done.send(());
+        let answer = zbus::block_on(async {
+            let bus = Connection::session().await?;
+            let (name, path) = NOTES;
+            let rule = MatchRule::builder()
+                .msg_type(Type::Signal)
+                .path(path)
+                .interface(name)
+                .build()?;
+            fdo::DBusProxy::new(&bus)
+                .await?
+                .add_match_rule(rule)
+                .await?;
+            let mut news = MessageStream::from(&bus);
+            let id = notify(&bus, 0, &title, &more, button.as_deref()).await?;
+            if wait.is_zero() {
+                return Ok(false);
+            }
+            while let Some(message) = news.next().await {
+                let message = message?;
+                let header = message.header();
+                let pressed = match header.member().map(|m| m.as_str()) {
+                    Some("ActionInvoked") => true,
+                    Some("NotificationClosed") => false,
+                    _ => continue,
+                };
+                // Both start with its number.
+                let body = message.body();
+                let about: Result<u32, _> = match pressed {
+                    true => body.deserialize::<(u32, String)>().map(|(id, _)| id),
+                    false => body.deserialize::<(u32, u32)>().map(|(id, _)| id),
+                };
+                if about.is_ok_and(|about| about == id) {
+                    return Ok(pressed);
+                }
+            }
+            Ok(false)
+        });
+        let _ = done.send(answer);
     });
-    let _ = end.recv_timeout(Duration::from_secs(5));
+    let until = Instant::now() + wait.max(Duration::from_secs(5));
+    while Instant::now() < until && !crate::child::is_told_to_end() {
+        match end.recv_timeout(Duration::from_millis(200)) {
+            Ok(answer) => return answer,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Ok(false)
 }
 
 /// Gives back the number of the notification, which takes the place of the one called `last`.
-async fn notify(connection: &Connection, last: u32, title: &str, more: &str) -> zbus::Result<u32> {
-    const NAME: &str = "org.freedesktop.Notifications";
+async fn notify(
+    connection: &Connection,
+    last: u32,
+    title: &str,
+    more: &str,
+    button: Option<&str>,
+) -> zbus::Result<u32> {
     const ID: &str = "app.getmistle.mistle";
-    let path = "/org/freedesktop/Notifications";
+    let (name, path) = NOTES;
     // An AppImage isn't in the desktop's icon theme.
     let own = env::current_exe().ok().and_then(|program| {
         let share = program.parent()?.parent()?.join("share/icons");
@@ -237,10 +399,12 @@ async fn notify(connection: &Connection, last: u32, title: &str, more: &str) -> 
         icon.is_file().then(|| icon.to_string_lossy().into_owned())
     });
     let icon = own.as_deref().unwrap_or(ID);
-    let hints = HashMap::from([("desktop-entry", Variant::from(ID))]);
-    let actions = Vec::<&str>::new();
+    let mut hints = HashMap::from([("desktop-entry", Variant::from(ID))]);
+    // One that asks for something stays until it has an answer.
+    hints.extend(button.map(|_| ("urgency", Variant::from(2u8))));
+    let actions: Vec<_> = button.into_iter().flat_map(|b| ["button", b]).collect();
     let note = ("Mistle", last, icon, title, more, actions, hints, -1i32);
-    let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
+    let told = connection.call_method(Some(name), path, Some(name), "Notify", &note);
     told.await?.body().deserialize()
 }
 
@@ -410,27 +574,20 @@ impl State {
     }
 
     fn nodes(&mut self, entries: &[Entry]) -> Vec<Node> {
-        let (mut texts, mut separators) = (0, 0);
-        let next = |count: &mut usize| {
-            *count += 1;
-            *count
-        };
+        let mut count = Count::default();
         let node = |entry: &Entry| {
             let mut bits = Bits::new();
             let mut set = |key, value: Variant<'static>| {
                 bits.insert(key, owned(value));
             };
             let mut under = Vec::new();
-            let key = match entry {
-                Entry::Separator => {
-                    set("type", "separator".into());
-                    Key::Separator(next(&mut separators))
-                }
+            match entry {
+                Entry::Separator => set("type", "separator".into()),
                 Entry::Item {
                     text,
                     mark,
-                    action,
                     enabled,
+                    ..
                 } => {
                     set("label", label(text).into());
                     set("enabled", (*enabled).into());
@@ -443,26 +600,56 @@ impl State {
                         set("toggle-type", kind.into());
                         set("toggle-state", i32::from(on).into());
                     }
-                    action.map_or_else(|| Key::Text(next(&mut texts)), Key::Choice)
                 }
-                Entry::Submenu {
-                    name,
-                    text,
-                    entries,
-                } => {
+                Entry::Submenu { text, entries, .. } => {
                     set("label", label(text).into());
                     set("children-display", "submenu".into());
                     under = self.nodes(entries);
-                    Key::Submenu(name)
                 }
-            };
+            }
             Node {
-                id: self.number(key),
+                id: self.number(count.key(entry)),
                 bits,
                 under,
             }
         };
         entries.iter().map(node).collect()
+    }
+
+    /// The same for our extension in GNOME.
+    fn sheet(&mut self, entries: &[Entry]) -> Vec<serde_json::Value> {
+        let mut count = Count::default();
+        let line = |entry: &Entry| {
+            let id = self.number(count.key(entry));
+            match entry {
+                Entry::Separator => json!({ "id": id }),
+                Entry::Item {
+                    text,
+                    mark,
+                    enabled,
+                    ..
+                } => {
+                    let (mark, on) = match mark {
+                        Mark::None => (None, false),
+                        Mark::Check(on) => (Some("check"), *on),
+                        Mark::Radio(on) => (Some("radio"), *on),
+                    };
+                    json!({ "id": id, "text": text, "enabled": enabled, "mark": mark, "on": on })
+                }
+                Entry::Submenu { text, entries, .. } => {
+                    json!({ "id": id, "text": text, "under": self.sheet(entries) })
+                }
+            }
+        };
+        entries.iter().map(line).collect()
+    }
+
+    fn choice(&self, id: i32) -> Option<Choice> {
+        let place = usize::try_from(id - 1).ok()?;
+        match self.keys.get(place)? {
+            Key::Choice(choice) => Some(*choice),
+            _ => None,
+        }
     }
 
     fn root(&mut self) -> Node {
@@ -538,13 +725,12 @@ impl Menu {
         if kind != "clicked" {
             return;
         }
-        let key = {
+        let choice = {
             let state = self.state.lock().expect("no panic while held");
-            let place = usize::try_from(id - 1).ok();
-            place.and_then(|i| state.keys.get(i).copied())
+            state.choice(id)
         };
-        if let Some(Key::Choice(action)) = key {
-            (self.chosen)(action);
+        if let Some(choice) = choice {
+            (self.chosen)(choice);
         }
     }
 
@@ -678,6 +864,52 @@ mod tests {
         more.menu.push(Entry::Separator);
         let news = state.change(more);
         assert_eq!((news.rebuilt, news.changed.len()), (Some(2), 0));
+    }
+
+    #[test]
+    fn gnomes_menu_has_the_same_entries_under_the_same_numbers() {
+        let choice = Choice::Panel(Action::Wind(1));
+        let menu = vec![
+            item("Snowing", None),
+            Entry::Separator,
+            Entry::Submenu {
+                name: "Wind",
+                text: "Wind".into(),
+                entries: vec![Entry::Item {
+                    text: "Breeze".into(),
+                    mark: Mark::Radio(true),
+                    action: Some(choice),
+                    enabled: true,
+                }],
+            },
+        ];
+        let mut state = State {
+            shown: Shown {
+                menu: menu.clone(),
+                tip: String::new(),
+                sleeping: false,
+            },
+            token: None,
+            revision: 1,
+            keys: Vec::new(),
+        };
+        let sheet = state.sheet(&menu);
+        let numbers = state.root().flat().into_iter().map(|(id, _)| id);
+        let under = &sheet[2]["under"][0];
+        assert_eq!(
+            numbers.collect::<Vec<_>>()[1..],
+            [&sheet[0], &sheet[1], &sheet[2], under].map(|e| e["id"].as_i64().unwrap() as i32)
+        );
+        assert_eq!(sheet[1].get("text"), None);
+        assert_eq!(
+            (&under["mark"], &under["on"]),
+            (&json!("radio"), &json!(true))
+        );
+        let id = under["id"].as_i64().unwrap() as i32;
+        assert_eq!(
+            [state.choice(id), state.choice(0), state.choice(99)],
+            [Some(choice), None, None]
+        );
     }
 
     #[test]

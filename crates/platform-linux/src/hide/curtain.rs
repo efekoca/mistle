@@ -7,15 +7,18 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use effects_core::profile;
+use serde_json::json;
 
 use super::{Hidden, asking, hiding, marker, showing};
-use crate::kwin::Mover;
-use crate::plasma;
+use crate::kwin::{Feed, Mover};
+use crate::{gnome, plasma};
 
 /// Drops only after what it hid is back, or left for the next run in the file.
 pub struct Curtain {
     marker: PathBuf,
     mover: Mover,
+    /// GNOME's extension does it all, and brings it back when Mistle goes.
+    gnome: Option<gnome::Shell>,
     drawn: bool,
     last: Option<JoinHandle<()>>,
     /// Called when something stays hidden because Plasma isn't there.
@@ -23,10 +26,11 @@ pub struct Curtain {
 }
 
 impl Curtain {
-    pub fn new(settings: &Path, mover: Mover, owing: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(settings: &Path, feed: &Feed, owing: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             marker: marker(settings),
-            mover,
+            mover: feed.mover(),
+            gnome: feed.gnome().cloned(),
             drawn: false,
             last: None,
             owing: Arc::new(owing),
@@ -39,12 +43,15 @@ impl Curtain {
 
     /// Whether an earlier run left something hidden.
     pub fn owes(&self) -> bool {
-        !self.drawn && self.marker.exists()
+        !self.drawn && self.gnome.is_none() && self.marker.exists()
     }
 
-    /// Hides `windows`, which come back to front, and Plasma's icons and panels.
+    /// Hides `windows`, which come back to front, and the desktop's icons and panels.
     pub fn draw(&mut self, windows: Vec<String>) {
         self.drawn = true;
+        if let Some(gnome) = &self.gnome {
+            return gnome.say("away", &json!({ "windows": windows }));
+        }
         let mover = self.mover.clone();
         self.then(move |marker| {
             // Without Plasma there are still the windows.
@@ -66,6 +73,9 @@ impl Curtain {
     /// Brings everything back, and the keyboard to the window `front`.
     pub fn open(&mut self, front: Option<String>) {
         self.drawn = false;
+        if let Some(gnome) = &self.gnome {
+            return gnome.say("away", &json!({ "front": front }));
+        }
         let (mover, owing) = (self.mover.clone(), self.owing.clone());
         self.then(move |marker| {
             let Some(mut hidden) = Hidden::load(marker) else {

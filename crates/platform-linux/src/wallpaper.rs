@@ -1,5 +1,6 @@
 //! Puts the winter wallpaper on the desktops and the user's own back. Plasma keeps a desktop for
-//! every screen and activity, each with its own wallpaper plugin and settings.
+//! every screen and activity, each with its own wallpaper plugin and settings. GNOME has one
+//! picture for all screens.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -15,14 +16,13 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
 mod changes;
+mod gnome;
 #[cfg(target_os = "linux")]
 mod plasma;
 #[cfg(target_os = "linux")]
 pub use changes::Changes;
-#[cfg(target_os = "linux")]
-pub use plasma::Plasma;
 
-/// Plasma's plugin that shows one picture.
+/// Plasma's plugin that shows one picture. In GNOME it stands for the only kind there is.
 const PICTURE: &str = "org.kde.image";
 /// Its way to fill the screen and crop what is over.
 const FILL: &str = "2";
@@ -34,6 +34,9 @@ pub struct Look {
     pub plugin: String,
     pub image: String,
     pub fill: String,
+    /// What GNOME shows in place of `image` while its style is dark, if that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -43,12 +46,73 @@ pub struct Desk {
     pub look: Look,
     /// Its screen's x, y, width and height in points; `None` while no screen shows it.
     pub at: Option<[f64; 4]>,
+    /// The other screens show it too.
+    #[serde(default)]
+    pub everywhere: bool,
 }
 
 /// The desktops, as the shell keeps them.
 pub trait Shell {
+    /// How it says that a picture fills the screen.
+    fn fill(&self) -> &'static str {
+        FILL
+    }
+    /// The name of its settings.
+    fn settings(&self) -> &'static str {
+        "System Settings"
+    }
     fn desks(&self) -> Result<Vec<Desk>, String>;
     fn dress(&self, id: u32, look: &Look) -> Result<(), String>;
+}
+
+/// The desktops of the session that Mistle runs in.
+#[cfg(target_os = "linux")]
+pub enum Desktops {
+    Plasma(plasma::Plasma),
+    Gnome(gnome::Gnome),
+}
+
+#[cfg(target_os = "linux")]
+impl Desktops {
+    pub fn here() -> Self {
+        match crate::gnome::here() {
+            true => Self::Gnome(gnome::Gnome::default()),
+            false => Self::Plasma(plasma::Plasma),
+        }
+    }
+
+    /// Plasma knows its screens itself.
+    pub fn see(&self, screens: impl Iterator<Item = [f64; 4]>) {
+        if let Self::Gnome(gnome) = self {
+            gnome.see(screens);
+        }
+    }
+
+    fn shell(&self) -> &dyn Shell {
+        match self {
+            Self::Plasma(plasma) => plasma,
+            Self::Gnome(gnome) => gnome,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Shell for Desktops {
+    fn fill(&self) -> &'static str {
+        self.shell().fill()
+    }
+
+    fn settings(&self) -> &'static str {
+        self.shell().settings()
+    }
+
+    fn desks(&self) -> Result<Vec<Desk>, String> {
+        self.shell().desks()
+    }
+
+    fn dress(&self, id: u32, look: &Look) -> Result<(), String> {
+        self.shell().dress(id, look)
+    }
 }
 
 impl Look {
@@ -166,12 +230,16 @@ impl<S: Shell> Wallpapers<S> {
         }
     }
 
+    pub fn shell(&self) -> &S {
+        &self.shell
+    }
+
     pub fn scenes(&self) -> &[String] {
         self.library.scenes()
     }
 
     fn ours(&self, look: &Look) -> bool {
-        look.plugin == PICTURE && self.names_ours(look)
+        look.plugin == PICTURE && look.dark.is_none() && self.names_ours(look)
     }
 
     fn names_ours(&self, look: &Look) -> bool {
@@ -209,7 +277,8 @@ impl<S: Shell> Wallpapers<S> {
         Ok(Look {
             plugin: PICTURE.into(),
             image: url(&file),
-            fill: FILL.into(),
+            fill: self.shell.fill().into(),
+            dark: None,
         })
     }
 
@@ -322,7 +391,7 @@ impl<S: Shell> Wallpapers<S> {
             if ask == Ask::Change && next.wallpaper {
                 return Err(match desks.iter().any(|desk| desk.at.is_some()) {
                     true => DIFFERENT.into(),
-                    false => "Plasma shows no desktop.".into(),
+                    false => "There is no desktop to show it.".into(),
                 });
             }
             self.desks = desks;
@@ -341,7 +410,10 @@ impl<S: Shell> Wallpapers<S> {
         };
         let done = Plan::prepare(next, old.wallpaper, &displays, readable)
             .and_then(|plan| plan.execute(old, current, persist, set))
-            .map_err(|e| e.replace("this Mac", "this computer"));
+            .map_err(|e| {
+                e.replace("this Mac", "this computer")
+                    .replace("System Settings", self.shell.settings())
+            });
         self.look_again();
         if done.is_ok() {
             self.hour = scene.and_then(|scene| self.hour_of(&scene, now));
@@ -405,7 +477,10 @@ impl<S: Shell> Wallpapers<S> {
     /// `scene` shows there.
     pub fn drawing(&self, scene: &str, [x, y]: [f64; 2]) -> Option<[u32; 2]> {
         let near = |a: f64, b: f64| (a - b).abs() < 1.0;
-        let shows = |desk: &&Desk| desk.at.is_some_and(|at| near(at[0], x) && near(at[1], y));
+        let shows = |desk: &&Desk| {
+            let there = desk.at.is_some_and(|at| near(at[0], x) && near(at[1], y));
+            desk.everywhere || there
+        };
         let look = &self.desks.iter().find(shows)?.look;
         let name = look.image.rsplit('/').next().filter(|_| self.ours(look))?;
         self.library.size(scene, name)
@@ -512,6 +587,7 @@ mod tests {
             plugin: plugin.into(),
             image: image.into(),
             fill: "1".into(),
+            dark: None,
         }
     }
 
@@ -540,7 +616,12 @@ mod tests {
             }
             std::fs::write(dir.join("mine.jpg"), "mine").unwrap();
             let mine = look(PICTURE, &url(&dir.join("mine.jpg")));
-            let desk = |id, look, at| Desk { id, look, at };
+            let desk = |id, look, at| Desk {
+                id,
+                look,
+                at,
+                everywhere: false,
+            };
             let shell = Pretend(Rc::new(RefCell::new(vec![
                 desk(4, mine, Some([0.0, 0.0, 1920.0, 1080.0])),
                 desk(

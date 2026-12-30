@@ -1,22 +1,30 @@
-//! Serves the scripts' reports on the session bus and loads the scripts into KWin.
+//! Serves the reports about the windows on the session bus. They come from scripts, which this
+//! loads into KWin, or from the extension in GNOME.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fmt, fs};
 
 use zbus::export::ordered_stream::OrderedStreamExt;
 use zbus::{Connection, Proxy, connection, interface};
 
 use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, numbers, stowing};
+use crate::gnome;
 
 pub enum Event {
     Windows(Report),
     Moved(Reported),
     /// KWin hides every window to show the desktop, or no longer does.
     ShowingDesktop(bool),
+    /// GNOME's extension has come, or it goes, as before the lock screen.
+    Here(bool),
+    /// Esc was pressed in GNOME while everything else is hidden.
+    Escaped,
+    /// The entry of the menu in GNOME's top bar, with the leave to open a window.
+    Chosen(i32, String),
 }
 
 #[derive(Debug)]
@@ -41,10 +49,15 @@ static LOADING: Mutex<()> = Mutex::new(());
 /// In the compositor's points; `None` until it moves.
 type Pointer = Arc<Mutex<Option<[f64; 2]>>>;
 
+/// How long nobody has to touch anything to count, and since when nobody has.
+type Rest = Arc<Mutex<(Duration, Option<Instant>)>>;
+
 /// Keeps the scripts in KWin until it is dropped.
 pub struct Feed {
     connection: Connection,
+    gnome: Option<gnome::Shell>,
     pointer: Pointer,
+    rest: Rest,
     /// Whether to follow the pointer, as last asked for, and who sees to it: KWin may take its time.
     follows: bool,
     follow: Option<(Sender<bool>, JoinHandle<()>)>,
@@ -56,7 +69,12 @@ impl Feed {
         let (ready, started) = mpsc::channel();
         let pointer = Pointer::default();
         let on: Heard = Arc::new(on);
-        let listener = Listener(on.clone(), pointer.clone());
+        let rest = Rest::default();
+        let listener = Listener {
+            on: on.clone(),
+            pointer: pointer.clone(),
+            rest: rest.clone(),
+        };
         thread::Builder::new()
             .name("kwin".into())
             .spawn(move || {
@@ -66,7 +84,9 @@ impl Feed {
                     let bus = served.as_ref().ok().cloned();
                     let _ = ready.send(served);
                     if let Some(bus) = bus {
-                        if let Err(e) = watch_desktop(&bus, &on).await {
+                        if !gnome::here()
+                            && let Err(e) = watch_desktop(&bus, &on).await
+                        {
                             eprintln!("can't tell when the desktop is shown: {e}");
                         }
                         std::future::pending::<()>().await;
@@ -101,8 +121,10 @@ impl Feed {
             })
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(Self {
+            gnome: gnome::here().then(|| gnome::Shell::new(connection.clone())),
             connection,
             pointer,
+            rest,
             follows: false,
             follow: Some((follow, follower)),
         })
@@ -111,6 +133,31 @@ impl Feed {
     /// Where the pointer is, once it has moved while being followed.
     pub fn pointer(&self) -> Option<[f64; 2]> {
         *self.pointer.lock().expect("no panic while held")
+    }
+
+    /// To speak to GNOME, if this is it.
+    pub fn gnome(&self) -> Option<&gnome::Shell> {
+        self.gnome.as_ref()
+    }
+
+    /// How long the user has done nothing, exact once it is `quiet` or longer and zero before.
+    /// `None` where only the compositor tells.
+    pub fn idle(&self, quiet: Duration) -> Option<Duration> {
+        let gnome = self.gnome.as_ref()?;
+        gnome.say("idle", &(quiet.as_millis() as u32));
+        let mut rest = self.rest.lock().expect("no panic while held");
+        if rest.0 != quiet {
+            *rest = (quiet, None);
+        }
+        Some(rest.1.map_or(Duration::ZERO, |since| since.elapsed()))
+    }
+
+    /// Nobody asks any more.
+    pub fn forget_idle(&self) {
+        if let Some(gnome) = &self.gnome {
+            gnome.say("idle", &0);
+            self.rest.lock().expect("no panic while held").1 = None;
+        }
     }
 
     pub fn mover(&self) -> Mover {
@@ -123,7 +170,9 @@ impl Feed {
             return;
         }
         *self.pointer.lock().expect("no panic while held") = None;
-        if let Some((follow, _)) = &self.follow {
+        if let Some(gnome) = &self.gnome {
+            gnome.say("follow", &on);
+        } else if let Some((follow, _)) = &self.follow {
             let _ = follow.send(on);
         }
     }
@@ -160,6 +209,9 @@ impl Drop for Feed {
             drop(follow);
             let _ = follower.join();
         }
+        if self.gnome.is_some() {
+            return;
+        }
         let unloaded = zbus::block_on(async {
             unload(&self.connection, POINTER.name).await?;
             unload(&self.connection, WINDOWS.name).await
@@ -172,7 +224,11 @@ impl Drop for Feed {
 
 type Heard = Arc<dyn Fn(Event) + Send + Sync>;
 
-struct Listener(Heard, Pointer);
+struct Listener {
+    on: Heard,
+    pointer: Pointer,
+    rest: Rest,
+}
 
 #[interface(name = "app.getmistle.mistle.Windows")]
 impl Listener {
@@ -187,17 +243,36 @@ impl Listener {
     /// Nothing waits for this: the next frame looks.
     fn pointer(&self, at: &str) {
         match serde_json::from_str(at) {
-            Ok(at) => *self.1.lock().expect("no panic while held") = Some(at),
-            Err(e) => eprintln!("a KWin report didn't parse: {e}"),
+            Ok(at) => *self.pointer.lock().expect("no panic while held") = Some(at),
+            Err(e) => eprintln!("a report about the pointer didn't parse: {e}"),
         }
+    }
+
+    /// Nor for this.
+    fn idle(&self, on: &str) {
+        let mut rest = self.rest.lock().expect("no panic while held");
+        let now = Instant::now();
+        rest.1 = (on == "true").then(|| now.checked_sub(rest.0).unwrap_or(now));
+    }
+
+    fn here(&self, on: &str) {
+        (self.on)(Event::Here(on == "true"));
+    }
+
+    fn escaped(&self, _on: &str) {
+        (self.on)(Event::Escaped);
+    }
+
+    fn chosen(&self, entry: &str) {
+        self.forward(serde_json::from_str(entry).map(|(id, token)| Event::Chosen(id, token)));
     }
 }
 
 impl Listener {
     fn forward(&self, event: serde_json::Result<Event>) {
         match event {
-            Ok(event) => (self.0)(event),
-            Err(e) => eprintln!("a KWin report didn't parse: {e}"),
+            Ok(event) => (self.on)(event),
+            Err(e) => eprintln!("a report about the windows didn't parse: {e}"),
         }
     }
 }
@@ -215,9 +290,11 @@ async fn serve(listener: Listener) -> Result<Connection, Error> {
             zbus::Error::NameTaken => Error::Taken,
             e => Error::Other(format!("claim {SERVICE} on the session bus: {e}")),
         })?;
-    load(&connection, &WINDOWS)
-        .await
-        .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
+    if !gnome::here() {
+        load(&connection, &WINDOWS)
+            .await
+            .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
+    }
     Ok(connection)
 }
 

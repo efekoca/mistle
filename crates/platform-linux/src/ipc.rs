@@ -57,6 +57,11 @@ fn busy() -> io::Error {
     io::Error::new(io::ErrorKind::AddrInUse, "another agent is listening")
 }
 
+/// Whether an agent listens at `path`.
+pub fn is_heard(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok()
+}
+
 /// The lock lasts as long as the file stays open, however this process ends.
 fn lock(path: &Path) -> io::Result<File> {
     let file = fs::OpenOptions::new()
@@ -185,6 +190,7 @@ mod tests {
     #[test]
     fn a_second_agent_is_refused_and_leaves_the_first_one_listening() {
         let path = fresh("second");
+        assert!(!is_heard(&path));
         let (_server, heard) = serve(&path).unwrap();
         let refused = serve(&path).err().unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
