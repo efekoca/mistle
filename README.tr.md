@@ -2,18 +2,18 @@
 
 # Mistle
 
-Mistle masaüstünüze hava olaylarını getirir. Kar açık olan her şeyin üstüne yağar, pencerelerinizde ve Dock’ta ya da görev çubuğunda birikir, bir pencereyi çekince de aşağı kayar. Kiri adında bir kedi de orada yaşar.
+Mistle masaüstünüze hava olaylarını getirir. Kar açık olan her şeyin üstüne yağar, pencerelerinizde ve Dock’ta ya da görev çubuğunda birikir ve bir pencereyi çekince aşağı kayar. Kiri adında bir kedi de orada yaşar.
 
 Ücretsizdir, hesap istemez ve ekranınızı kaydetmek için hiçbir zaman izin istemez.
 
 **[Mac için indir](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Windows için indir](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; **[Linux için indir (beta)](#kurulum)** &emsp; [Web sitesi](https://getmistle.app/tr/) &emsp; [Yenilikler (İngilizce)](CHANGELOG.md) &emsp; [English](README.md)
 
-![İki pencerenin ve Dock’un üstünde kar, Dock’ta süslü bir ağacın yanında Kiri ve bir kardan adam](.github/media/desktop.webp)
+![İki pencerenin ve Dock’un üstünde kar var. Dock’ta süslü bir ağacın yanında Kiri ve bir kardan adam duruyor](.github/media/desktop.webp)
 
 ## Neler yapar
 
 - **Konacak yeri olan kar.** Pencerelerin üstünde, Dock’ta ya da görev çubuğunda ve ekranın altında birikir. İmleçle süpürün ya da küçük kar küreme aracını çağırın.
-- **Kendiliğinden değişen hava.** Kar ve rüzgâr gelip geçsin ya da yalnızca yağışı durdurun, geri kalan her şey yerinde dursun.
+- **Kendiliğinden değişen hava.** Kar ve rüzgâr kendiliğinden gelip geçsin. İsterseniz yalnızca yağışı durdurun ve geri kalan her şey yerinde dursun.
 - **Okumaya engel olmayan kar.** Pencerelerinizin önünde soluklaşır ve yazılar rahat okunur. Ne kadarının görüneceğini bir sürgüyle seçersiniz.
 - **Kartopu ve kardan adam.** Kartopu yuvarlandıkça büyür. İki ya da üç kartopunu üst üste koyarak kardan adam yapabilirsiniz. Yüksekten bırakınca kartopu da kardan adam da dağılır.
 - **Süsleyeceğiniz bir ağaç.** On iki süs, bir yıldız, hediye kutuları ve ışıldayabilen, yavaşça yanıp sönebilen ya da dallardan akabilen ışıklar.
@@ -33,7 +33,7 @@ Kiri pencerelerinizin, Dock’un ya da görev çubuğunun üstünde yürüyen, k
 
 Dört kış manzarası günün saatine göre değişir ve hep hareketlidir. Gündüz bulutlar, sis ve baca dumanı süzülür. Hava kararınca kutup ışıkları, bir deniz feneri ve titreşen fenerler görünür.
 
-![Yan yana dört duvar kâğıdı, şafaktan geceye](.github/media/wallpapers.webp)
+![Şafaktan geceye yan yana dört duvar kâğıdı](.github/media/wallpapers.webp)
 
 ## Kurulum
 
@@ -45,16 +45,16 @@ Dört kış manzarası günün saatine göre değişir ve hep hareketlidir. Gün
 
 Mistle İngilizce açılır. Türkçe kullanmak için menüsünden Settings’i açın ve General sekmesinde dili Türkçe yapın.
 
-Mistle’ı kaldırmadan önce Ayarlar’ın Genel sekmesini açın. Mac’te “Mistle’ı Kaldırmaya Hazırlan…” düğmesine, Windows ve Linux’ta “Kaldırmaya Hazırlan…” düğmesine basın. Böylece uygulama kaldırılmadan önce kendi duvar kâğıdınız geri gelir.
+Mistle’ı kaldırmadan önce Ayarlar’ın Genel sekmesini açın. Mac’te “Mistle’ı Kaldırmaya Hazırlan…” düğmesine basın. Windows ve Linux’ta bu düğmenin adı “Kaldırmaya Hazırlan…”. Böylece uygulama kaldırılmadan önce kendi duvar kâğıdınız geri gelir.
 
 ## Nasıl yapıldı
 
-İki süreç var, oyun motoru yok.
+İki süreç var ve oyun motoru yok.
 
 - **Ajan** Rust ile yazıldı. Ekranın üstündeki katmanı çizer, pencereleri izler, simülasyonu çalıştırır ve ayarları tutar.
 - **Home** ayarlar penceresidir. Mac’te SwiftUI, Windows’ta WebView2, Linux’ta Qt WebEngine kullanır. Uzaktan kumanda gibi çalışır. Ajana her satırda bir JSON nesnesi gönderir ve hiçbir ayarı kendisi değiştirmez.
 
-Kar GPU’da hesaplanır ve çizilir. Mistle aynı WGSL gölgelendiricilerini Mac’te Metal, Windows’ta Direct3D 11 ve Linux’ta Vulkan ile kullanır. Nesnelerin nasıl davranacağını platformdan bağımsız iki ortak crate belirler, bu yüzden bir kartopu her platformda aynı ağırlıktadır. Derleyici bu crate’lere unsafe kod girmesini engeller, bir test de sistem kitaplıklarını dışarıda tutar.
+Kar GPU’da hesaplanır ve çizilir. Mistle aynı WGSL gölgelendiricilerini Mac’te Metal, Windows’ta Direct3D 11 ve Linux’ta Vulkan ile kullanır. Nesnelerin nasıl davranacağını platformdan bağımsız iki ortak crate belirler. Bu yüzden bir kartopu her platformda aynı ağırlıktadır. Derleyici bu crate’lere unsafe kod girmesini engeller. Bir test de sistem kitaplıklarını dışarıda tutar.
 
 | Klasör | İçinde ne var |
 |:---|:---|
@@ -71,7 +71,7 @@ Kar GPU’da hesaplanır ve çizilir. Mistle aynı WGSL gölgelendiricilerini Ma
 | [`tools/cat-rig`](tools/cat-rig) | Kiri’nin karelerinin üretildiği 3B model |
 | [`site`](site) | web sitesi, [getmistle.app](https://getmistle.app/tr/) |
 
-Bilgisayarı yormamak da bir özellik, bu yüzden bir bütçesi var. Ölçtüğümüz sahnede (60 Hz’lik tek bir Retina ekran, 3.000 kar tanesi, saniyede 30 kare) ajan saniyede en fazla 50 ms işlemci süresi kullanabilir. Son ölçümde Kiri ekrandayken 42 ile 48 ms arasında çıktı. Duraklatılan ekran için GPU hiç çalışmaz.
+Bilgisayarı yormamak da bir özellik ve onun da bir bütçesi var. Ölçtüğümüz sahnede (60 Hz’lik tek bir Retina ekran, 3.000 kar tanesi, saniyede 30 kare) ajan saniyede en fazla 50 ms işlemci süresi kullanabilir. Son ölçümde Kiri ekrandayken 42 ile 48 ms arasında çıktı. Duraklatılan ekran için GPU hiç çalışmaz.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) bir kareyi baştan sona izler ve okumaya değer testleri gösterir. Büyük kararların nedenleri ve ölçtüğümüz sayılar [decisions](decisions) klasöründe. İkisi de İngilizce.
 
@@ -85,11 +85,11 @@ cargo test --workspace       # sahneleri ekran dışında çizip pikselleri dene
 scripts/bundle.sh            # uygulamanın tamamı, target/bundle/Mistle.app içinde
 ```
 
-Kiri’nin kareleri Git için çok büyük, bu yüzden kaynaktan derlenen uygulama siz onları ekleyene kadar kedisiz çalışır. Nasıl ekleneceğini ve bir değişiklik göndermeden önce bilmeniz gerekenleri [CONTRIBUTING.md](CONTRIBUTING.md) anlatır (İngilizce).
+Kiri’nin kareleri Git için çok büyük. Bu yüzden kaynaktan derlenen uygulama siz onları ekleyene kadar kedisiz çalışır. Nasıl ekleneceğini ve bir değişiklik göndermeden önce bilmeniz gerekenleri [CONTRIBUTING.md](CONTRIBUTING.md) anlatır (İngilizce).
 
 ## Gizlilik
 
-Mistle pencerelerinizin nerede olduğuna bakar, içlerinde ne olduğuna bakmaz. Hiçbir bilgi toplamaz. Mac’te ve Linux’ta internete sorduğu tek şey yeni bir sürüm olup olmadığıdır. Bunu günde bir kez sorar ve isterseniz kapatabilirsiniz. Windows’ta hiçbir şey sormaz çünkü yeni sürümler Store’dan gelir. Ayrıntılar [PRIVACY.md](PRIVACY.md) dosyasında (İngilizce).
+Mistle pencerelerinizin nerede olduğuna bakar. İçlerinde ne olduğuna bakmaz. Hiçbir bilgi toplamaz. Mac’te ve Linux’ta internete sorduğu tek şey yeni bir sürüm olup olmadığıdır. Bunu günde bir kez sorar ve isterseniz kapatabilirsiniz. Windows’ta hiçbir şey sormaz çünkü yeni sürümler Store’dan gelir. Ayrıntılar [PRIVACY.md](PRIVACY.md) dosyasında (İngilizce).
 
 Bir güvenlik sorunu mu buldunuz? Lütfen [bize özel olarak bildirin](SECURITY.md).
 
