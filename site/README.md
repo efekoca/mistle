@@ -23,8 +23,9 @@ If the size of the download has changed, set `megabytes` in `release.json`, buil
 ## Where things are
 
 - `src/index.html`, `src/404.html`: the pages
-- `src/styles`: one file for each section, `base.css` holds the colors and type, `no-script.css` is for browsers without JavaScript
-- `src/scripts/page`: menu bar, browser bar colors, windows, option lists, Kiri, wallpapers, snowball
+- `src/tr.json`: the front page in Turkish. `translate.ts` makes `/tr/` from it, and the build stops if a sentence has no translation
+- `src/styles`: one file for each section, `base.css` holds the colors and type, `turkish.css` sizes the Turkish headlines, `no-script.css` is for browsers without JavaScript
+- `src/scripts/page`: menu bar, language link, browser bar colors, windows, option lists, Kiri, wallpapers, snowball
 - `src/scripts/snow`: falling flakes and the snow that piles up on elements with `data-snow`
 - `src/scripts/wipe`: brushing the snow off the window corner
 - `src/live-kiri`: the moving Kiri, drawn in a worker. `live-kiri.ts` bundles that worker with the rig in `../tools/cat-rig`, so keep `three` at the version the rig uses

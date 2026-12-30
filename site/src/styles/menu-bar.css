@@ -68,6 +68,7 @@
 }
 
 .menu-bar nav a,
+.language,
 footer nav a {
   position: relative;
   display: inline-flex;
@@ -77,6 +78,7 @@ footer nav a {
 }
 
 .menu-bar nav a::after,
+.language::after,
 footer nav a::after {
   content: '';
   position: absolute;
@@ -92,8 +94,15 @@ footer nav a::after {
 }
 
 .menu-bar nav a:hover::after,
+.language:hover::after,
 footer nav a:hover::after {
   transform: none;
+}
+
+@media (max-width: 900px) {
+  .menu-bar nav a:last-child {
+    display: none;
+  }
 }
 
 @media (max-width: 700px) {
@@ -104,5 +113,18 @@ footer nav a:hover::after {
 
   .menu-bar nav {
     display: none;
+  }
+}
+
+@media (max-width: 379px) {
+  .menu-bar {
+    gap: 12px;
+  }
+}
+
+@media (max-width: 349px) {
+  .menu-bar .brand span {
+    position: absolute;
+    clip-path: inset(50%);
   }
 }

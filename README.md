@@ -6,7 +6,7 @@ Mistle brings weather to your desktop. Snow falls over everything you have open,
 
 It's free, it needs no account and it never asks to record your screen.
 
-**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Download for Windows](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; **[Download for Linux (beta)](#get-it)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
+**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; **[Download for Windows](https://apps.microsoft.com/detail/9NFV7KSD8BFF)** &emsp; **[Download for Linux (beta)](#get-it)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md) &emsp; [Türkçe](README.tr.md)
 
 ![Snow on two windows and the Dock, where Kiri and a snowman sit next to a decorated tree](.github/media/desktop.webp)
 
@@ -42,6 +42,8 @@ Four winter scenes follow the time of day and never stand still. Clouds, mist an
 **Windows.** You need Windows 11, or Windows 10 version 2004 or later, on an Intel, AMD or ARM processor. [Get Mistle from the Microsoft Store](https://apps.microsoft.com/detail/9NFV7KSD8BFF). The Store installs new versions for you.
 
 **Linux, in beta.** You need GNOME 43 or later, or KDE Plasma 6.3 or later, in its Wayland session. On Debian 12, Ubuntu 24.04 and their later versions, get the .deb for [Intel and AMD](https://github.com/efekoca/mistle/releases/latest/download/mistle_amd64.deb) or [ARM](https://github.com/efekoca/mistle/releases/latest/download/mistle_arm64.deb). It also installs what the settings window needs. On other systems, download the AppImage for [Intel and AMD](https://github.com/efekoca/mistle/releases/latest/download/Mistle-x86_64.AppImage) or [ARM](https://github.com/efekoca/mistle/releases/latest/download/Mistle-aarch64.AppImage), allow it to run and open it. If a package is missing, Mistle tells you which one to install. On GNOME, Mistle adds a small GNOME Shell extension of its own and asks you to log out once. From the next login on, it snows. Mistle tells you about new versions. The AppImage also installs them for you and downloads only what changed. So far the Linux version has only been tested in virtual machines, and computers with an NVIDIA card are the least tested. If something goes wrong on yours, please [tell us](https://github.com/efekoca/mistle/issues/new/choose).
+
+Mistle speaks English and Turkish. Choose the language in Settings, under General.
 
 If you ever want to remove Mistle, open the General tab in Settings first and choose Prepare to Remove Mistle, or Prepare to Uninstall on Windows and Linux. That puts your own wallpaper back before the app goes.
 

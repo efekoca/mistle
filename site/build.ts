@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { bundleLiveKiri } from './live-kiri.ts';
 import release from './release.json' with { type: 'json' };
+import turkish from './src/tr.json' with { type: 'json' };
+import { translate } from './translate.ts';
 
 const OUT = process.env.OUT ?? 'dist';
 const LIVE_KIRI = join('src', 'assets', 'kiri-live.js');
@@ -44,8 +46,8 @@ const fill = (template: string, values: Record<string, string>): string =>
         return text.replaceAll(mark, () => value);
     }, template);
 
-const withStyles = async (path: string): Promise<string> => {
-    let page = await readFile(path, 'utf8');
+const withStyles = async (template: string): Promise<string> => {
+    let page = template;
     for (const [link, entry] of page.matchAll(/<link rel="stylesheet" href="(.+)" \/>/g)) {
         const styles = await bundle(`src/${entry}`);
         page = page.replace(link, () => `<style>${styles}</style>`);
@@ -62,21 +64,29 @@ const assets = `assets-${hash(...(await Promise.all(contents)))}`;
 const script = await bundle('src/scripts/main.ts', { ASSETS: JSON.stringify(assets) });
 const scriptName = `mistle-${hash(script)}.js`;
 
-const front = fill(await withStyles('src/index.html'), {
-    '{{megabytes}}': String(release.megabytes),
-    '{{latest}}': 'https://github.com/efekoca/mistle/releases/latest',
-    'scripts/main.ts': scriptName,
-    'assets/': `${assets}/`,
-});
-const notFound = fill(await withStyles('src/404.html'), {
+const template = await readFile('src/index.html', 'utf8');
+const front = async (page: string, language: string, address: string, root = ''): Promise<string> =>
+    fill(await withStyles(page), {
+        '{{language}}': language,
+        '{{address}}': address,
+        '{{megabytes}}': String(release.megabytes),
+        '{{latest}}': 'https://github.com/efekoca/mistle/releases/latest',
+        'scripts/main.ts': root + scriptName,
+        'assets/': `${root}${assets}/`,
+    });
+const english = await front(template, 'en', 'https://getmistle.app/');
+const translated = translate(template, turkish);
+const inTurkish = await front(translated, 'tr', 'https://getmistle.app/tr/', '../');
+const notFound = fill(await withStyles(await readFile('src/404.html', 'utf8')), {
     'assets/': `/${assets}/`,
 });
 
 await rm(OUT, { recursive: true, force: true });
-await mkdir(OUT, { recursive: true });
+await mkdir(join(OUT, 'tr'), { recursive: true });
 await cp('public', OUT, { recursive: true });
 await cp('src/assets', join(OUT, assets), { recursive: true });
 await writeFile(join(OUT, assets, 'kiri-live.js'), liveKiri);
 await writeFile(join(OUT, scriptName), script);
-await writeFile(join(OUT, 'index.html'), trim(front));
+await writeFile(join(OUT, 'index.html'), trim(english));
+await writeFile(join(OUT, 'tr', 'index.html'), trim(inTurkish));
 await writeFile(join(OUT, '404.html'), trim(notFound));

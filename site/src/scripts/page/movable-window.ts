@@ -23,7 +23,6 @@ const bringToFront = (element: HTMLElement): void => {
 export class MovableWindow {
     private readonly element: HTMLElement;
     private readonly pile: Pile | undefined;
-    private readonly name: string;
     private readonly dots: HTMLElement;
     private readonly room: HTMLElement;
     private readonly at = { x: 0, y: 0 };
@@ -33,10 +32,9 @@ export class MovableWindow {
     private request = 0;
     private lastFrame = 0;
 
-    constructor(element: HTMLElement, pile: Pile | undefined, name: string) {
+    constructor(element: HTMLElement, pile: Pile | undefined) {
         this.element = element;
         this.pile = pile;
-        this.name = name;
         this.dots = find('.window-buttons', element);
         this.room = element.closest<HTMLElement>('.section') ?? document.body;
         this.dress();
@@ -63,10 +61,7 @@ export class MovableWindow {
         }
         element.tabIndex = 0;
         element.setAttribute('role', 'group');
-        element.setAttribute(
-            'aria-label',
-            `${this.name}. Drag it, or press the arrow keys to move it.`,
-        );
+        element.setAttribute('aria-label', element.dataset.label ?? '');
     }
 
     private refit(): void {

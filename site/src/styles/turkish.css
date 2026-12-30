@@ -1,0 +1,25 @@
+:lang(tr) .headline-snow {
+  font-size: 1.2em;
+}
+
+:lang(tr) .headline-rest {
+  font-size: calc(var(--unit) * 5.5);
+}
+
+@media (max-width: 900px) {
+  :lang(tr) .headline-rest {
+    font-size: calc(var(--column) * 0.1315);
+  }
+
+  :lang(tr) .snowmen h2 {
+    font-size: calc(var(--column) * 0.194);
+  }
+
+  :lang(tr) .tree h2 br:nth-of-type(odd) {
+    display: none;
+  }
+
+  :lang(tr) .privacy h2 {
+    font-size: calc(var(--column) * 0.147);
+  }
+}

@@ -4,13 +4,6 @@ import { reducedMotion } from '../../lib/environment';
 import { followChoices } from '../options';
 import { LivingScene, type View } from './living-scene';
 
-const DESCRIPTIONS: Record<string, string> = {
-    'alpine-village': 'Alpine Village wallpaper: a village under steep snowy peaks',
-    'pine-valley':
-        'Pine Valley wallpaper: snowy mountains, a frozen lake and a cabin among the pines',
-    'aurora-fjord': 'Aurora Fjord wallpaper: a red lighthouse by the water under snowy mountains',
-    'lantern-bridge': 'Lantern Bridge wallpaper: a stone bridge with lanterns over a frozen stream',
-};
 const TURN_LASTS = 900;
 const SHOW_WAITING_AFTER = 350;
 
@@ -52,7 +45,7 @@ export const startWallpapers = (): void => {
         find<HTMLSourceElement>('source', picture).srcset = srcset;
         image.removeAttribute('loading');
         image.src = src;
-        image.alt = `Mistle’s ${DESCRIPTIONS[wanted.place]}`;
+        image.alt = find('[name=place]:checked', form).dataset.alt ?? '';
         picture.style.opacity = '0';
         return picture;
     };

@@ -1,4 +1,7 @@
-export const asset = (path: string): string => `${ASSETS}/${path}`;
+const { src } = document.currentScript as HTMLScriptElement;
+const folder = new URL(`${ASSETS}/`, src).href;
+
+export const asset = (path: string): string => folder + path;
 
 export const loadScript = (path: string): Promise<boolean> =>
     new Promise((resolve) => {

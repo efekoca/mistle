@@ -6,6 +6,7 @@ import { startDownloads } from './page/downloads';
 import { guardAgainstDragging } from './page/drag-guard';
 import { startCoats } from './page/kiri/coat';
 import { startLiveKiri } from './page/kiri/live';
+import { startLanguage } from './page/language';
 import { startMenuBar } from './page/menu-bar';
 import { MovableWindow } from './page/movable-window';
 import { measureOptionLists, startOptionLists } from './page/options';
@@ -16,14 +17,11 @@ import { measureSnow, pileOn, startSnow } from './snow';
 import { startWipe } from './wipe';
 
 const startWindows = (): void => {
-    findAll('.window').forEach((element, index) => {
-        const legend = element.querySelector('legend');
-        const name = legend ? `${legend.textContent}, in a window` : `Window ${index}`;
-        new MovableWindow(element, pileOn(element), name);
-    });
+    for (const element of findAll('.window')) new MovableWindow(element, pileOn(element));
 };
 
 startMenuBar();
+startLanguage();
 startDownloads();
 guardAgainstDragging();
 startOptionLists();

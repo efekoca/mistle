@@ -106,6 +106,12 @@ await check('is the newest build', async () => {
     expect(response.status === 200, `answered ${response.status}`);
     expect((await response.text()) === page, 'differs from dist/index.html');
 });
+await check('is there in Turkish', async () => {
+    const response = await open('/tr/');
+    expect(response.status === 200, `answered ${response.status}`);
+    const page = await readFile('dist/tr/index.html', 'utf8');
+    expect((await response.text()) === page, 'differs from dist/tr/index.html');
+});
 await check('is compressed', async () => {
     const encoding = header(
         await open('/', { headers: { 'accept-encoding': 'br, gzip' } }),
@@ -155,6 +161,7 @@ await check('AVIF picture', () =>
 await check('WebP picture', () => expectFile(`/${assets}/postcard.webp`, 'image/webp', FOREVER));
 await check('font', () => expectFile(`/${assets}/fonts/mistle-sans.woff2`, 'font/woff2', FOREVER));
 await check('preview for links', () => expectFile('/og.png', 'image/png', 'no-cache'));
+await check('preview in Turkish', () => expectFile('/og-tr.png', 'image/png', 'no-cache'));
 await check('robots.txt', () => expectFile('/robots.txt', 'text/plain', 'no-cache'));
 await check('sitemap.xml', () => expectFile('/sitemap.xml', 'application/xml', 'no-cache'));
 

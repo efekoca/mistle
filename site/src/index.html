@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-coat="ginger">
+<html lang="{{language}}" data-coat="ginger">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,14 +8,17 @@
       name="description"
       content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for Mac and Windows, and in beta for Linux."
     />
-    <link rel="canonical" href="https://getmistle.app/" />
+    <link rel="canonical" href="{{address}}" />
+    <link rel="alternate" hreflang="en" href="https://getmistle.app/" />
+    <link rel="alternate" hreflang="tr" href="https://getmistle.app/tr/" />
+    <link rel="alternate" hreflang="x-default" href="https://getmistle.app/" />
     <meta name="theme-color" content="#0a5a50" />
     <link rel="icon" href="assets/brand/app-icon.svg" type="image/svg+xml" />
     <link rel="icon" href="assets/brand/icon-64.png" sizes="64x64" type="image/png" />
     <link rel="apple-touch-icon" href="assets/brand/icon-180.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Mistle" />
-    <meta property="og:url" content="https://getmistle.app/" />
+    <meta property="og:url" content="{{address}}" />
     <meta property="og:title" content="Snow days for your desktop" />
     <meta
       property="og:description"
@@ -41,7 +44,7 @@
         "@type": "SoftwareApplication",
         "name": "Mistle",
         "description": "Snow for your desktop. It piles up on your open windows until you brush it off, and a cat named Kiri walks around up there.",
-        "url": "https://getmistle.app/",
+        "url": "{{address}}",
         "sameAs": [
           "https://www.youtube.com/@getmistle",
           "https://x.com/getmistle",
@@ -80,6 +83,7 @@
         <a href="#privacy">Privacy</a>
         <a href="https://github.com/efekoca/mistle">GitHub</a>
       </nav>
+      <a class="language" href="tr/" hreflang="tr" lang="tr">Türkçe</a>
       <a class="menu-download" href="#download">Download</a>
     </header>
 
@@ -138,7 +142,12 @@
               </p>
             </div>
           </div>
-          <div class="window wardrobe js-only" data-snow="box" data-deep="62">
+          <div
+            class="window wardrobe js-only"
+            data-snow="box"
+            data-deep="62"
+            data-label="Kiri’s coat, in a window. Drag it, or press the arrow keys to move it."
+          >
             <i class="window-buttons"></i>
             <fieldset class="coats">
               <legend>Kiri’s coat</legend>
@@ -174,21 +183,36 @@
           <br />
           gets some
         </h2>
-        <div class="window window-one" data-snow="box" data-deep="78">
+        <div
+          class="window window-one"
+          data-snow="box"
+          data-deep="78"
+          data-label="Window 1. Drag it, or press the arrow keys to move it."
+        >
           <i class="window-buttons"></i>
           <p>
             Mistle looks up where your windows are and piles snow along their top edges. It adds up
             while you work, a few flakes at a time.
           </p>
         </div>
-        <div class="window window-two" data-snow="box" data-deep="72">
+        <div
+          class="window window-two"
+          data-snow="box"
+          data-deep="72"
+          data-label="Window 2. Drag it, or press the arrow keys to move it."
+        >
           <i class="window-buttons"></i>
           <p>
             Pull a window away and the snow it was carrying slides off the edge.
             <span class="js-only motion-only">These three move, so go ahead.</span>
           </p>
         </div>
-        <div class="window window-three" data-snow="box" data-deep="76">
+        <div
+          class="window window-three"
+          data-snow="box"
+          data-deep="76"
+          data-label="Window 3. Drag it, or press the arrow keys to move it."
+        >
           <i class="window-buttons"></i>
           <p>
             Flakes fade in front of your windows, so you can keep reading. Clicks go through the
@@ -525,19 +549,40 @@
             <legend class="visually-hidden">Place</legend>
             <div class="options">
               <label>
-                <input type="radio" name="place" value="alpine-village" />
+                <input
+                  type="radio"
+                  name="place"
+                  value="alpine-village"
+                  data-alt="Mistle’s Alpine Village wallpaper: a village under steep snowy peaks"
+                />
                 <span>Alpine Village</span>
               </label>
               <label>
-                <input type="radio" name="place" value="pine-valley" checked />
+                <input
+                  type="radio"
+                  name="place"
+                  value="pine-valley"
+                  data-alt="Mistle’s Pine Valley wallpaper: snowy mountains, a frozen lake and a cabin among the pines"
+                  checked
+                />
                 <span>Pine Valley</span>
               </label>
               <label>
-                <input type="radio" name="place" value="aurora-fjord" />
+                <input
+                  type="radio"
+                  name="place"
+                  value="aurora-fjord"
+                  data-alt="Mistle’s Aurora Fjord wallpaper: a red lighthouse by the water under snowy mountains"
+                />
                 <span>Aurora Fjord</span>
               </label>
               <label>
-                <input type="radio" name="place" value="lantern-bridge" />
+                <input
+                  type="radio"
+                  name="place"
+                  value="lantern-bridge"
+                  data-alt="Mistle’s Lantern Bridge wallpaper: a stone bridge with lanterns over a frozen stream"
+                />
                 <span>Lantern Bridge</span>
               </label>
             </div>
@@ -745,6 +790,7 @@
             <a href="https://github.com/efekoca/mistle/issues/new/choose">tell us</a>
             if something goes wrong on yours.
           </p>
+          <p>Mistle speaks English and Turkish. Choose the language in Settings, under General.</p>
         </div>
         <picture class="app-icon">
           <source
