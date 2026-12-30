@@ -56,6 +56,8 @@ struct Segments<Choice: Hashable>: View {
     var kind = SegmentKind.text
     var icon: ((Choice) -> String)?
     var spokenTitle: ((Choice) -> String)?
+    /// For a place where the background is hard to see, so the choices don't seem to float.
+    var outlined = false
     @Binding var selection: Choice
     @FocusState private var focused: Bool
 
@@ -86,6 +88,7 @@ struct Segments<Choice: Hashable>: View {
         .padding(4)
         .background(background, in: shape)
         .overlay {
+            if outlined { shape.strokeBorder(Color.edge).allowsHitTesting(false) }
             if focused { shape.stroke(Color.accent, lineWidth: 2).padding(-2).allowsHitTesting(false) }
         }
     }

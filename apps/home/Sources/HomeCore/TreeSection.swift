@@ -220,7 +220,7 @@ struct TreeEditor: View {
             HStack {
                 if mode == .ornaments {
                     Segments(label: tr("Ornament arrangement"), choices: TreeDesign.Arrangement.allCases,
-                             title: \.title, selection: Binding(get: { layouts.selection }, set: { choice in
+                             title: \.title, outlined: true, selection: Binding(get: { layouts.selection }, set: { choice in
                         layouts.select(choice, in: &draft)
                         showSpots = false
                     }))
@@ -289,7 +289,7 @@ struct TreeEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label: tr("Lights")).font(.headline)
             Segments(label: tr("Lights"), choices: TreeDesign.Lights.allCases,
-                     title: \.title, selection: $draft.lights)
+                     title: \.title, outlined: true, selection: $draft.lights)
                 .help(tr("Choose warm or colorful lights, or turn them off."))
         }
         .disabled(draft.plain)
