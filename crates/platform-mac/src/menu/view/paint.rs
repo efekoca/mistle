@@ -1,4 +1,5 @@
 use effects_core::panel::{Action, Availability, BREAK_TITLE, GAUGE_TITLES};
+use effects_core::tr;
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -177,9 +178,12 @@ pub fn bar(bounds: NSRect, tiles: [Control; BAR], art: &Art) {
     for tile in tiles {
         draw_control(tile, p, art, false);
     }
-    let press = Text::new("Press", 13., 0.23, &p.text);
+    let (press, rest) = tr("Press {0} to show everything again")
+        .split_once("{0}")
+        .expect("the sentence names the key");
+    let press = Text::new(press.trim_end(), 13., 0.23, &p.text);
     let key = Text::new("esc", 12., 0.23, &p.soft);
-    let rest = Text::new("to show everything again", 13., 0.23, &p.text);
+    let rest = Text::new(rest.trim_start(), 13., 0.23, &p.text);
     let width = press.width() + 8. + KEY + 8. + rest.width();
     let start = (bounds.mid().x - width / 2.).round();
     let middle = (tiles[0].frame.max().y + bounds.max().y) / 2.;
@@ -216,7 +220,7 @@ pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
         None,
         false,
     );
-    let title = model.status.title();
+    let title = tr(model.status.title());
     let title_y = if model.break_line.is_some() { 40. } else { 38. };
     let mut heading = Text::new(title, 18., 0.35, &p.text);
     if heading.width() > 216. {
@@ -225,28 +229,31 @@ pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
     heading.at(116., title_y);
     let mut y = title_y + 22.;
     if let Some(rest) = &model.break_line {
-        let prefix = Text::new(rest.prefix, 12., 0.12, &p.text);
-        prefix.at(116., y);
+        let (before, after) = rest.around_time();
+        let before = Text::new(before, 12., 0.12, &p.text);
+        before.at(116., y);
         let time = if dark {
             color(0xffe49a, 1.)
         } else {
             p.accent.clone()
         };
-        Text::new(&rest.time, 12., 0.33, &time).at(116. + prefix.width(), y);
+        let time = Text::new(&rest.time, 12., 0.33, &time);
+        time.at(116. + before.width(), y);
+        Text::new(after, 12., 0.12, &p.text).at(116. + before.width() + time.width(), y);
         y += 20.;
         if let Some(note) = rest.note {
             Text::new(note, 12., 0.12, &p.text).at(116., y);
             y += 20.;
         }
     } else {
-        Text::new(BREAK_TITLE, 12., 0.31, &p.text).at(24., layout.head.max().y + 18.);
+        Text::new(tr(BREAK_TITLE), 12., 0.31, &p.text).at(24., layout.head.max().y + 18.);
     }
     if let Some(warning) = model.status.warning {
-        Text::new(warning, 12., 0.31, &p.soft).at(116., y);
+        Text::new(tr(warning), 12., 0.31, &p.soft).at(116., y);
     }
 
     for (gauge, title) in layout.gauges.into_iter().zip(GAUGE_TITLES) {
-        Text::new(title, 12., 0.31, &p.text).at(24., gauge.min().y - 18.);
+        Text::new(tr(title), 12., 0.31, &p.text).at(24., gauge.min().y - 18.);
         p.card(gauge);
     }
     p.card(layout.toggles);

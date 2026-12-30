@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, io};
 
 use ed25519_compact::{PublicKey, Signature};
-use effects_core::ipc;
+use effects_core::{ipc, tr, tr_with, word};
 use serde::{Deserialize, Serialize};
 
 mod fetch;
@@ -140,7 +140,7 @@ impl Release {
 
     /// Puts this version in the place of the AppImage at `image`, which may be running.
     fn install(&self, image: &Path) -> Result<(), String> {
-        let folder = image.parent().ok_or("The AppImage has no folder.")?;
+        let folder = image.parent().ok_or(tr("The AppImage has no folder."))?;
         let part = folder.join(PART);
         let installed = self.fetch_to(&part, image).and_then(|()| {
             fetch::try_out(&part, &self.version)?;
@@ -156,7 +156,7 @@ impl Release {
     /// is enough, or all of it.
     fn fetch_to(&self, part: &Path, image: &Path) -> Result<(), String> {
         const UNFINISHED: &str =
-            "Couldn’t download the update. Check your internet connection, then try again.";
+            word("Couldn’t download the update. Check your internet connection, then try again.");
         // Says why nothing can be put here before a long download does.
         fs::File::create(part)
             .and_then(|file| has_room(&file, self.size))
@@ -168,11 +168,11 @@ impl Release {
         }
         fetch::file(&self.url(), part, self.size).map_err(|e| {
             eprintln!("update: {e}");
-            UNFINISHED
+            tr(UNFINISHED)
         })?;
         match self.describes(part) {
             Ok(true) => Ok(()),
-            Ok(false) => Err("The update arrived damaged. Try again.".into()),
+            Ok(false) => Err(tr("The update arrived damaged. Try again.").into()),
             Err(e) => Err(replacing(part, &e)),
         }
     }
@@ -205,10 +205,9 @@ fn has_room(file: &fs::File, size: u64) -> io::Result<()> {
     #[allow(clippy::unnecessary_cast)]
     let free = (disk.f_bavail as u64).saturating_mul(disk.f_frsize as u64);
     if known && free < size {
-        return Err(io::Error::other(format!(
-            "There is room for {} MB, and it takes {} MB.",
-            free / 1_000_000,
-            size / 1_000_000
+        return Err(io::Error::other(tr_with(
+            "There is room for {0} MB, and it takes {1} MB.",
+            &[&(free / 1_000_000), &(size / 1_000_000)],
         )));
     }
     Ok(())
@@ -221,7 +220,7 @@ fn has_room(_: &fs::File, _: u64) -> io::Result<()> {
 
 fn replacing(file: &Path, e: &io::Error) -> String {
     let folder = file.parent().unwrap_or(file).display();
-    format!("Couldn’t save the update in {folder}. {e}")
+    tr_with("Couldn’t save the update in {0}. {1}", &[&folder, e])
 }
 
 /// What is remembered from one start to the next.
@@ -354,7 +353,7 @@ impl Updates {
             ..self.kept.clone()
         };
         kept.save(&self.path)
-            .map_err(|e| format!("Couldn’t save your choice. {e}"))?;
+            .map_err(|e| tr_with("Couldn’t save your choice. {0}", &[&e]))?;
         self.kept = kept;
         Ok(())
     }
@@ -426,8 +425,9 @@ impl Updates {
             News::Replaced(program) => Next::Restart(program),
             News::Latest(None) => {
                 self.not_before = now + RETRY;
-                let why =
-                    "Couldn’t check for updates. Check your internet connection, then try again.";
+                let why = tr(
+                    "Couldn’t check for updates. Check your internet connection, then try again.",
+                );
                 if asked {
                     Next::Tell(why.into())
                 } else {
@@ -448,12 +448,14 @@ impl Updates {
                     eprintln!("the check for updates wasn't noted: {e}");
                 }
                 match (new, first || asked) {
-                    (true, true) => Next::Tell(format!(
-                        "Mistle {version} is available. Choose Install Update in Mistle’s menu."
+                    (true, true) => Next::Tell(tr_with(
+                        "Mistle {0} is available. Choose Install Update in Mistle’s menu.",
+                        &[&version],
                     )),
-                    (false, _) if asked => {
-                        Next::Tell(format!("You have the latest version, Mistle {THIS}."))
-                    }
+                    (false, _) if asked => Next::Tell(tr_with(
+                        "You have the latest version, Mistle {0}.",
+                        &[&THIS],
+                    )),
                     _ => Next::Nothing,
                 }
             }

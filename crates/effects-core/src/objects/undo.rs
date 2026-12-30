@@ -104,11 +104,11 @@ impl Desks {
     ) -> Result<Snowballs, String> {
         let counts = self.undo_counts();
         if counts.is_empty() {
-            return Err("There’s no removal to undo.".into());
+            return Err(tr("There’s no removal to undo.").into());
         }
         let (path, mut objects) = self
             .to_save()
-            .ok_or("Desktop positions can’t be saved right now.")?;
+            .ok_or(tr("Desktop positions can’t be saved right now."))?;
         let mut prepared = Vec::new();
         let mut restored = Snowballs::default();
         for (key, count) in counts {
@@ -119,7 +119,7 @@ impl Desks {
             let add_balls: usize = removed.saved.iter().map(|s| s.radii.len()).sum();
             let existing = if removed.replace {
                 if objects.screens.contains_key(&key) {
-                    return Err("These snowballs no longer fit on this display.".into());
+                    return Err(tr("These snowballs no longer fit on this display.").into());
                 }
                 Vec::new()
             } else if let Some((_, desk)) = self.desks.iter().find(|(k, _)| k == &key) {
@@ -133,7 +133,7 @@ impl Desks {
             if removed.saved.iter().any(|s| s.radii.len() > STACK)
                 || existing_balls + add_balls > BALLS
             {
-                return Err("These snowballs no longer fit on this display.".into());
+                return Err(tr("These snowballs no longer fit on this display.").into());
             }
             let mut restored_saved = removed.saved.clone();
             if !removed.replace && !existing.is_empty() {
@@ -172,7 +172,7 @@ impl Desks {
             restored.snowmen += count.snowmen;
         }
         if prepared.is_empty() {
-            return Err("Reconnect or turn on a display with removed snowballs first.".into());
+            return Err(tr("Reconnect or turn on a display with removed snowballs first.").into());
         }
         save((path, objects))?;
         for (key, size, restored, replace, shatters) in prepared {

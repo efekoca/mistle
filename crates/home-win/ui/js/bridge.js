@@ -2,6 +2,8 @@
  * Typed WebView2 bridge matching crates/home-win/src/protocol.rs (UiToHost / HostToUi).
  */
 
+import { tr } from "./words.js";
+
 const webview = typeof window !== "undefined" && window.chrome && window.chrome.webview
   ? window.chrome.webview
   : null;
@@ -69,14 +71,14 @@ function requestAction(payload, { timeoutMs = 60_000 } = {}) {
   const request_id = allocRequestId();
   return new Promise((resolve) => {
     if (!webview) {
-      resolve({ ok: false, error: "Native host bridge unavailable." });
+      resolve({ ok: false, error: tr("Native host bridge unavailable.") });
       return;
     }
     const timer =
       timeoutMs > 0
         ? setTimeout(() => {
             pendingActions.delete(request_id);
-            resolve({ ok: false, error: "Request timed out." });
+            resolve({ ok: false, error: tr("Request timed out.") });
           }, timeoutMs)
         : null;
     pendingActions.set(request_id, (res) => {

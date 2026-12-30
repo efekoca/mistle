@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
-use effects_core::Settings;
 use effects_core::wallpaper::change::{DIFFERENT, Display, Plan, Shown};
 use effects_core::wallpaper::library::Library;
 use effects_core::wallpaper::schedule::TimeOfDay;
+use effects_core::{Settings, tr, tr_with, word};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
@@ -51,6 +51,8 @@ pub struct Desk {
     pub everywhere: bool,
 }
 
+const SETTINGS: &str = word("System Settings");
+
 /// The desktops, as the shell keeps them.
 pub trait Shell {
     /// How it says that a picture fills the screen.
@@ -59,7 +61,7 @@ pub trait Shell {
     }
     /// The name of its settings.
     fn settings(&self) -> &'static str {
-        "System Settings"
+        SETTINGS
     }
     fn desks(&self) -> Result<Vec<Desk>, String>;
     fn dress(&self, id: u32, look: &Look) -> Result<(), String>;
@@ -259,11 +261,11 @@ impl<S: Shell> Wallpapers<S> {
 
     /// The picture of the hour for `desk`, at hand in the folder.
     fn target(&self, scene: &str, desk: &Desk, now: TimeOfDay) -> Result<Look, String> {
-        const MISSING: &str = "The selected scene is missing from this build.";
-        let [_, _, width, height] = desk.at.ok_or(MISSING)?;
+        const MISSING: &str = word("The selected scene is missing from this build.");
+        let [_, _, width, height] = desk.at.ok_or(tr(MISSING))?;
         let size = [width, height].map(|side| side.round() as u32);
-        let picture = self.library.picture(scene, size, now).ok_or(MISSING)?;
-        let name = picture.file_name().ok_or(MISSING)?;
+        let picture = self.library.picture(scene, size, now).ok_or(tr(MISSING))?;
+        let name = picture.file_name().ok_or(tr(MISSING))?;
         let file = self.folder.join(name);
         let length = |path: &Path| path.metadata().ok().map(|m| m.len());
         if length(&file) != length(&picture) {
@@ -272,7 +274,12 @@ impl<S: Shell> Wallpapers<S> {
             std::fs::create_dir_all(&self.folder)
                 .and_then(|()| std::fs::copy(&picture, &part))
                 .and_then(|_| std::fs::rename(&part, &file))
-                .map_err(|e| format!("Couldn’t copy the wallpaper to your home folder. {e}"))?;
+                .map_err(|e| {
+                    tr_with(
+                        "Couldn’t copy the wallpaper to your home folder. {0}",
+                        &[&e],
+                    )
+                })?;
         }
         Ok(Look {
             plugin: PICTURE.into(),
@@ -293,7 +300,7 @@ impl<S: Shell> Wallpapers<S> {
     ) -> Result<(), String> {
         if !self.scenes().iter().any(|id| id == next.scene()) && (next.wallpaper || !old.wallpaper)
         {
-            return Err("The selected scene is missing from this build.".into());
+            return Err(tr("The selected scene is missing from this build.").into());
         }
         self.go(Ask::Change, old, next, now, persist)
     }
@@ -390,8 +397,8 @@ impl<S: Shell> Wallpapers<S> {
         if displays.is_empty() {
             if ask == Ask::Change && next.wallpaper {
                 return Err(match desks.iter().any(|desk| desk.at.is_some()) {
-                    true => DIFFERENT.into(),
-                    false => "There is no desktop to show it.".into(),
+                    true => tr(DIFFERENT).into(),
+                    false => tr("There is no desktop to show it.").into(),
                 });
             }
             self.desks = desks;
@@ -411,8 +418,8 @@ impl<S: Shell> Wallpapers<S> {
         let done = Plan::prepare(next, old.wallpaper, &displays, readable)
             .and_then(|plan| plan.execute(old, current, persist, set))
             .map_err(|e| {
-                e.replace("this Mac", "this computer")
-                    .replace("System Settings", self.shell.settings())
+                e.replace(tr("this Mac"), tr("this computer"))
+                    .replace(tr(SETTINGS), tr(self.shell.settings()))
             });
         self.look_again();
         if done.is_ok() {

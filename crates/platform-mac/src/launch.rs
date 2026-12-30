@@ -6,7 +6,9 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationDelegate};
-use objc2_foundation::{NSBundle, NSObject, NSObjectProtocol, ns_string};
+use objc2_foundation::{NSBundle, NSObject, NSObjectProtocol, NSString};
+
+use effects_core::tr;
 
 use crate::control;
 
@@ -54,12 +56,12 @@ pub(crate) fn installed(app: &NSApplication) -> bool {
         return true;
     }
     let alert = NSAlert::new(MainThreadMarker::from(app));
-    alert.setMessageText(ns_string!("Move Mistle to Applications"));
-    alert.setInformativeText(ns_string!(
-        "Mistle can’t update itself or keep your wallpaper while it runs from the disk image. Drag it to the Applications folder, then open it there."
-    ));
-    alert.addButtonWithTitle(ns_string!("Quit"));
-    alert.addButtonWithTitle(ns_string!("Continue Anyway"));
+    alert.setMessageText(&NSString::from_str(tr("Move Mistle to Applications")));
+    alert.setInformativeText(&NSString::from_str(tr(
+        "Mistle can’t update itself or keep your wallpaper while it runs from the disk image. Drag it to the Applications folder, then open it there.",
+    )));
+    alert.addButtonWithTitle(&NSString::from_str(tr("Quit")));
+    alert.addButtonWithTitle(&NSString::from_str(tr("Continue Anyway")));
     crate::run_alert(&alert) != NSAlertFirstButtonReturn
 }
 

@@ -52,6 +52,11 @@ impl Language {
     }
 }
 
+/// Marks an English text that [`tr`] looks up later, where it is shown.
+pub const fn word(english: &'static str) -> &'static str {
+    english
+}
+
 /// `english` in the language the user chose.
 pub fn tr(english: &str) -> &str {
     Language::spoken().tr(english)

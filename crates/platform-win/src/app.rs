@@ -28,7 +28,8 @@ use effects_core::tree::TreeGifts;
 use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{
-    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Rect, Settings, WINDS,
+    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Language, Rect, Settings,
+    WINDS, tr, tr_with,
 };
 use effects_render::{Params, SLOTS, Snow};
 
@@ -832,8 +833,11 @@ fn refusal_notice(refusals: &[(Action, &str)]) -> Option<(&'static str, String)>
     Some((title, text))
 }
 
+/// What the icon and its tooltip show.
+type TraySync = (Status, bool, Option<u64>, Language);
+
 fn take_tray_sync(
-    synced: &mut Option<(Status, bool, Option<u64>)>,
+    synced: &mut Option<TraySync>,
     status: Status,
     settings: &Settings,
 ) -> Option<(Status, bool)> {
@@ -841,6 +845,7 @@ fn take_tray_sync(
         status,
         settings.effects_paused(),
         settings.effects_break.map(|b| b.until_ms),
+        settings.language,
     );
     (*synced != Some(next)).then(|| {
         *synced = Some(next);
@@ -857,7 +862,7 @@ fn resolve_tray_make_screen(
     anchor_px: Option<(i32, i32)>,
 ) -> Result<(String, f64), &'static str> {
     if recovering {
-        return Err("Wait for snow to resume on a display, then try again.");
+        return Err(tr("Wait for snow to resume on a display, then try again."));
     }
     let is_active_enabled = |key: &str| {
         !screens_off.iter().any(|k| k == key)
@@ -882,7 +887,7 @@ fn resolve_tray_make_screen(
         return Ok((fallback.key.clone(), x));
     }
     match primary {
-        Ok(_) => Err("Wait for snow to resume on a display, then try again."),
+        Ok(_) => Err(tr("Wait for snow to resume on a display, then try again.")),
         Err(err) => Err(err),
     }
 }
@@ -1190,7 +1195,7 @@ fn update_wallpaper<B: wallpaper::Backend>(
                 .iter()
                 .any(|id| id == next.scene())
         {
-            return Err("The selected scene is missing from this build.".into());
+            return Err(tr("The selected scene is missing from this build.").into());
         }
         if scene && !next.wallpaper {
             commit_wallpaper(settings, next, &mut persist)?;
@@ -1308,7 +1313,7 @@ impl ReportSession {
         if let Some(reports) = &mut self.0 {
             reports
                 .dismiss(report_ms)
-                .map_err(|err| format!("Couldn’t dismiss the report. {err}"))?;
+                .map_err(|err| tr_with("Couldn’t dismiss the report. {0}", &[&err]))?;
         }
         Ok(())
     }
@@ -1407,8 +1412,9 @@ impl SettingsStore {
                 |path| Settings::recover_with_dock_default(path, true),
             )
             .map_err(|e| {
-                format!(
-                    "Couldn't read your settings. Check the file and restart Mistle to save changes. {e}"
+                tr_with(
+                    "Couldn't read your settings. Check the file and restart Mistle to save changes. {0}",
+                    &[&e],
                 )
             });
         let settings_error = saved.as_ref().err().cloned();
@@ -1446,7 +1452,7 @@ impl SettingsStore {
         if let Some(path) = &self.path {
             let dir = path.parent().unwrap_or_else(|| Path::new(""));
             tree::save_tree_gifts(dir, &gifts)
-                .map_err(|e| format!("Couldn't save tree gifts. {e}"))?;
+                .map_err(|e| tr_with("Couldn't save tree gifts. {0}", &[&e]))?;
         }
         self.tree_gifts = gifts;
         Ok(())
@@ -1540,7 +1546,10 @@ impl SettingsStore {
         edit(saved);
         let result = saved.save(path).map_err(|e| {
             eprintln!("saving settings to {}: {e}", path.display());
-            format!("Couldn't save your settings. Changes may be lost when Mistle quits. {e}")
+            tr_with(
+                "Couldn't save your settings. Changes may be lost when Mistle quits. {0}",
+                &[&e],
+            )
         });
         self.settings_error = result.as_ref().err().cloned();
         result
@@ -1651,11 +1660,11 @@ impl SettingsStore {
         let saved = &mut self.saved;
         let settings_error = &mut self.settings_error;
         let mut persist = |snapshot: &Settings| {
-            let path = path.ok_or("Wallpaper settings are unavailable.")?;
+            let path = path.ok_or(tr("Wallpaper settings are unavailable."))?;
             let mut disk = saved.clone()?;
             copy_wallpaper_fields(&mut disk, snapshot);
             disk.save(path)
-                .map_err(|e| format!("Couldn't save wallpaper settings. {e}"))?;
+                .map_err(|e| tr_with("Couldn't save wallpaper settings. {0}", &[&e]))?;
             *saved = Ok(disk);
             *settings_error = None;
             Ok(())
@@ -1692,17 +1701,17 @@ impl StateInputs<'_> {
     fn paused_reason(&self, key: &str) -> Option<&'static str> {
         match self.status.state {
             PanelState::Paused if self.store.settings.paused => {
-                Some("Effects are paused on every display.")
+                Some(tr("Effects are paused on every display."))
             }
-            PanelState::Paused => Some("Paused."),
-            PanelState::Break => Some("Paused for a break."),
-            PanelState::Game => Some("Paused while a game is active."),
-            PanelState::Thermal => Some("Paused while this PC cools down."),
+            PanelState::Paused => Some(tr("Paused.")),
+            PanelState::Break => Some(tr("Paused for a break.")),
+            PanelState::Game => Some(tr("Paused while a game is active.")),
+            PanelState::Thermal => Some(tr("Paused while this PC cools down.")),
             PanelState::Snowing | PanelState::PowerSaver | PanelState::FullScreen => {
                 // A failed overlay leaves a gap in the list of connected displays.
                 let index = self.overlay_keys.iter().position(|k| k == key)?;
                 (self.active.get(index) == Some(&false))
-                    .then_some("Paused while an app is in full screen.")
+                    .then_some(tr("Paused while an app is in full screen."))
             }
             _ => None,
         }
@@ -1743,6 +1752,7 @@ impl StateInputs<'_> {
         });
         State {
             version: ipc::VERSION,
+            language: Some(s.language),
             densities: ipc::names(&DENSITIES),
             winds: ipc::names(&WINDS),
             frame_rates: FRAME_RATES.to_vec(),
@@ -1952,7 +1962,7 @@ impl LoginState {
     fn reserve_change(&mut self, from: Option<Client>) -> Result<(), String> {
         // Ignoring an old reply cannot undo a change Windows has already begun.
         if self.client.is_some() {
-            return Err("UI state is busy.".into());
+            return Err(tr("UI state is busy.").into());
         }
         self.client = from;
         Ok(())

@@ -1,5 +1,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::{tr, tr_with};
+
 pub const DEFAULT_CAT_NAME: &str = "Kiri";
 pub const CAT_NAME_LIMIT: usize = 24;
 
@@ -21,12 +23,12 @@ impl TryFrom<String> for CatName {
             .chars()
             .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
-            return Err("Use a single line without control characters.".into());
+            return Err(tr("Use a single line without control characters.").into());
         }
         let name = value.trim();
         // A single grapheme can fill the entire state message with combining marks.
         if name.len() > 4096 || name.graphemes(true).nth(CAT_NAME_LIMIT).is_some() {
-            return Err(format!("Use up to {CAT_NAME_LIMIT} characters."));
+            return Err(tr_with("Use up to {0} characters.", &[&CAT_NAME_LIMIT]));
         }
         Ok(Self(
             if name.is_empty() {

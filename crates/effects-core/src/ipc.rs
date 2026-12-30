@@ -10,7 +10,7 @@ use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
     CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Language, MotionLevel,
-    ObjectLayer, Settings, SnowmanStyle, WINDS,
+    ObjectLayer, Settings, SnowmanStyle, WINDS, tr, tr_with,
 };
 
 /// Raised whenever a change would break the other side.
@@ -381,6 +381,24 @@ pub struct Snowballs {
     pub snowmen: u32,
 }
 
+impl Snowballs {
+    pub fn text(self) -> String {
+        let balls = match self.loose {
+            1 => tr("1 snowball").into(),
+            loose => tr_with("{0} snowballs", &[&loose]),
+        };
+        let stacks = match self.snowmen {
+            1 => tr("1 snowman").into(),
+            snowmen => tr_with("{0} snowmen", &[&snowmen]),
+        };
+        match (self.loose, self.snowmen) {
+            (_, 0) => balls,
+            (0, _) => stacks,
+            _ => tr_with("{0} and {1}", &[&balls, &stacks]),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecipeTrial {
     pub code: String,
@@ -446,7 +464,7 @@ impl Command {
         if let Self::SetScreen { key, on: false } = self
             && !connected(key)
         {
-            return Err("The selected display is no longer connected.".into());
+            return Err(tr("The selected display is no longer connected.").into());
         }
         Ok(())
     }
@@ -464,21 +482,21 @@ impl Command {
             Command::SetDensity { name } => known(Some(name), &DENSITIES, "density"),
             Command::SetWind { name } => known(Some(name), &WINDS, "wind"),
             Command::HoldWind { share: Some(s) } if !(0.0..=1.0).contains(s) => {
-                Err("The wind's share must be from 0 to 1.".into())
+                Err(tr("The wind's share must be from 0 to 1.").into())
             }
             Command::SetWallpaperScene { scene }
                 if !crate::wallpaper::SCENES.contains(&scene.as_str()) =>
             {
-                Err("Unknown wallpaper scene.".into())
+                Err(tr("Unknown wallpaper scene.").into())
             }
             Command::SetFps { fps } if !FRAME_RATES.contains(fps) => {
                 Err(format!("unsupported frame rate '{fps}'"))
             }
             Command::SetWindowSnow { percent } if *percent > 100 => {
-                Err("Choose how much snow shows from 0% to 100%.".into())
+                Err(tr("Choose how much snow shows from 0% to 100%.").into())
             }
             Command::SetTreeSize { percent } if !crate::tree::valid_size(*percent) => {
-                Err("Choose a tree size from 60% to 150% in steps of 5%.".into())
+                Err(tr("Choose a tree size from 60% to 150% in steps of 5%.").into())
             }
             Command::Preview { density, wind } => known(density.as_ref(), &DENSITIES, "density")
                 .and(known(wind.as_ref(), &WINDS, "wind")),
@@ -742,6 +760,14 @@ mod tests {
         ] {
             assert!(kinds.iter().any(|k| k == kind), "no example of {kind}");
         }
+    }
+
+    #[test]
+    fn a_count_names_loose_balls_and_whole_snowmen() {
+        let text = |loose, snowmen| Snowballs { loose, snowmen }.text();
+        assert_eq!(text(3, 1), "3 snowballs and 1 snowman");
+        assert_eq!(text(1, 0), "1 snowball");
+        assert_eq!(text(0, 2), "2 snowmen");
     }
 
     #[test]

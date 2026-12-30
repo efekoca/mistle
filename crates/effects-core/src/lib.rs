@@ -28,7 +28,7 @@ pub mod visitor;
 pub mod wallpaper;
 pub mod weather;
 
-pub use language::{Language, tr, tr_with};
+pub use language::{Language, tr, tr_with, word};
 pub use persistence::{replace as replace_file, write_beside};
 
 /// A rectangle in points, origin top-left, y down.
@@ -91,11 +91,11 @@ pub struct Density {
 
 /// Presets offered in the menu, lightest first.
 pub const DENSITIES: [(&str, Density); 5] = [
-    ("Very light", Density::new(140, 0.0, 0.0)),
-    ("Light", Density::new(1500, 0.007, 0.14)),
-    ("Moderate", Density::new(3000, 0.010, 0.18)),
-    ("Heavy", Density::new(6000, 0.012, 0.20)),
-    ("Very heavy", Density::new(12000, 0.015, 0.22)),
+    (word("Very light"), Density::new(140, 0.0, 0.0)),
+    (word("Light"), Density::new(1500, 0.007, 0.14)),
+    (word("Moderate"), Density::new(3000, 0.010, 0.18)),
+    (word("Heavy"), Density::new(6000, 0.012, 0.20)),
+    (word("Very heavy"), Density::new(12000, 0.015, 0.22)),
 ];
 
 /// Index of "Light" in `DENSITIES`.
@@ -121,10 +121,10 @@ pub struct Wind {
 
 /// Presets offered in the menu, calmest first; the last is a blizzard.
 pub const WINDS: [(&str, Wind); 4] = [
-    ("Calm", Wind::new(0.5, 2.0)),
-    ("Breeze", Wind::new(1.5, 9.0)),
-    ("Windy", Wind::new(3.0, 30.0)),
-    ("Blizzard", Wind::new(5.0, 80.0)),
+    (word("Calm"), Wind::new(0.5, 2.0)),
+    (word("Breeze"), Wind::new(1.5, 9.0)),
+    (word("Windy"), Wind::new(3.0, 30.0)),
+    (word("Blizzard"), Wind::new(5.0, 80.0)),
 ];
 
 /// Index of "Breeze" in `WINDS`.
@@ -545,7 +545,7 @@ impl Settings {
     }
 
     pub fn cat_label(&self) -> String {
-        format!("{}, cat", self.cat_name())
+        tr_with("{0}, cat", &[&self.cat_name()])
     }
 
     pub fn hesper_auto(&self) -> bool {

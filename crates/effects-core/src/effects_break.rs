@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Settings;
+use crate::{Settings, tr, tr_with};
 
 pub const MAX_MINUTES: u32 = 24 * 60;
 const MINUTE_MS: u64 = 60_000;
@@ -40,12 +40,15 @@ pub struct EffectsBreak {
 impl EffectsBreak {
     pub fn start(minutes: u32, now: Clock) -> Result<Self, String> {
         if !(1..=MAX_MINUTES).contains(&minutes) {
-            return Err(format!("Choose a break from 1 to {MAX_MINUTES} minutes."));
+            return Err(tr_with(
+                "Choose a break from 1 to {0} minutes.",
+                &[&MAX_MINUTES],
+            ));
         }
         let until_ms = now
             .unix_ms
             .checked_add(u64::from(minutes) * MINUTE_MS)
-            .ok_or("Couldn't set the break end time.")?;
+            .ok_or(tr("Couldn't set the break end time."))?;
         Ok(Self {
             observed: now,
             until_ms,

@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use effects_core::{tr, tr_with, word};
+
 use crate::bridge::decode_base64_bounded;
 
 /// Maximum video width/height in pixels (4K UHD ceiling).
@@ -224,7 +226,7 @@ impl Drop for UnfinishedClip {
 }
 
 pub const NAME_TAKEN: &str =
-    "Another file has taken this name meanwhile. Save the postcard under another name.";
+    word("Another file has taken this name meanwhile. Save the postcard under another name.");
 
 /// Where a postcard goes, and the file the save dialog has asked about replacing there.
 #[derive(Clone, Debug)]
@@ -259,8 +261,8 @@ impl Destination {
     pub fn save_png(&self, bytes: &[u8]) -> Result<(), String> {
         effects_core::write_beside(&self.path, bytes, |file| self.receive(file)).map_err(|err| {
             match err.kind() {
-                io::ErrorKind::AlreadyExists => NAME_TAKEN.into(),
-                _ => format!("Could not save PNG file: {err}"),
+                io::ErrorKind::AlreadyExists => tr(NAME_TAKEN).into(),
+                _ => tr_with("Could not save PNG file: {0}", &[&err]),
             }
         })
     }
@@ -321,6 +323,8 @@ mod job_sync {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
+
+    use effects_core::{tr, tr_with};
 
     use super::NAME_TAKEN;
 
@@ -399,10 +403,13 @@ mod job_sync {
                 }
                 let Err(err) = rename() else { return Ok(()) };
                 if err.kind() == std::io::ErrorKind::AlreadyExists {
-                    return Err((false, NAME_TAKEN.into()));
+                    return Err((false, tr(NAME_TAKEN).into()));
                 }
                 if retries == 0 {
-                    return Err((false, format!("Could not save finalized clip: {err}")));
+                    return Err((
+                        false,
+                        tr_with("Could not save finalized clip: {0}", &[&err]),
+                    ));
                 }
                 retries -= 1;
                 wait();
@@ -546,6 +553,7 @@ mod win {
     use std::sync::{Arc, OnceLock};
     use std::thread;
 
+    use effects_core::{tr, tr_with};
     use windows::Win32::Media::MediaFoundation::{
         IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, MF_MT_AVG_BITRATE,
         MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
@@ -637,7 +645,7 @@ mod win {
                     job_id,
                     ok: false,
                     cancelled: false,
-                    error: Some("Another clip export is already in progress.".into()),
+                    error: Some(tr("Another clip export is already in progress.").into()),
                 });
                 return;
             }
@@ -664,7 +672,10 @@ mod win {
                         job_id,
                         ok: false,
                         cancelled: false,
-                        error: Some(format!("Could not start video encoder thread: {err}")),
+                        error: Some(tr_with(
+                            "Could not start video encoder thread: {0}",
+                            &[&err],
+                        )),
                     });
                 }
             }
@@ -1024,7 +1035,7 @@ mod win {
         let clip = UnfinishedClip::beside(&target.path, job_id).map_err(|err| {
             (
                 false,
-                format!("Could not save a clip in this folder: {err}"),
+                tr_with("Could not save a clip in this folder: {0}", &[&err]),
             )
         })?;
 

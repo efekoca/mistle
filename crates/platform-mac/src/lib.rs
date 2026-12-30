@@ -41,7 +41,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use effects_core::retry::{RetryBackoff, now_ns};
 use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
-use effects_core::{DENSITIES, Rect, Settings, WINDS};
+use effects_core::{DENSITIES, Language, Rect, Settings, WINDS, tr, tr_with};
 use effects_render::Snow;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -58,9 +58,9 @@ use objc2_core_graphics::{
     CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayUnitNumber, CGDisplayVendorNumber,
 };
 use objc2_foundation::{
-    NSHomeDirectory, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
-    NSObjectProtocol, NSString, NSSystemClockDidChangeNotification,
-    NSSystemTimeZoneDidChangeNotification, ns_string,
+    NSArray, NSBundle, NSHomeDirectory, NSNotification, NSNotificationCenter, NSNotificationName,
+    NSNumber, NSObjectProtocol, NSString, NSSystemClockDidChangeNotification,
+    NSSystemTimeZoneDidChangeNotification, NSUserDefaults, ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCopyAllDevices, MTLCreateSystemDefaultDevice, MTLDevice};
 use objc2_quartz_core::CACurrentMediaTime;
@@ -156,16 +156,30 @@ fn follow_reduce_motion() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
     }
 }
 
+/// Speaks `language`, and has what AppKit and Sparkle bring along speak it from the next start on.
+/// They would follow the system's language otherwise.
+fn speak(language: Language) {
+    language.speak();
+    if NSBundle::mainBundle().bundleIdentifier().is_some() {
+        let languages = NSArray::from_retained_slice(&[NSString::from_str(language.code())]);
+        let own = NSUserDefaults::standardUserDefaults();
+        unsafe { own.setObject_forKey(Some(&languages), ns_string!("AppleLanguages")) };
+    }
+}
+
 fn startup_alert(error: &std::io::Error) -> (&'static str, String) {
     if error.kind() == std::io::ErrorKind::AddrInUse {
         (
-            "Mistle Is Already Running",
-            "Look for Mistle in the menu bar.".into(),
+            tr("Mistle Is Already Running"),
+            tr("Look for Mistle in the menu bar.").into(),
         )
     } else {
         (
-            "Mistle Couldn’t Start",
-            format!("Couldn’t access Mistle’s Application Support folder. {error}"),
+            tr("Mistle Couldn’t Start"),
+            tr_with(
+                "Couldn’t access Mistle’s Application Support folder. {0}",
+                &[error],
+            ),
         )
     }
 }
@@ -178,12 +192,13 @@ pub fn run(options: Options) {
     };
     stats::name_thread(c"main");
     stats::since_start();
+    let settings = options.settings;
+    speak(settings.language);
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     if options.path.is_some() && !launch::installed(&app) {
         return;
     }
-    let settings = options.settings;
     if let Err(error) = control::install(settings.clone(), options.path.clone()) {
         eprintln!("Cannot start Mistle: {error}");
         if options.path.is_some() && !cfg!(test) {

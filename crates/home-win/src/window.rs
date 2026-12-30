@@ -234,6 +234,7 @@ mod win {
 
     use effects_core::ipc::Command;
     use effects_core::ipc::server::MAX_QUEUED;
+    use effects_core::tr;
     use windows::Win32::Foundation::{
         COLORREF, CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
         ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
@@ -291,6 +292,7 @@ mod win {
     use crate::video::{Destination, Mp4ExportParams, Mp4Exporter, VideoEvent};
     use crate::wake::Wake;
     use crate::webview::{self, SharedFrameRing, WebViewCallbacks, WebViewConfig, WebViewHost};
+    use crate::words;
 
     const WINDOW_STYLE_FLAGS: WINDOW_STYLE = WINDOW_STYLE(
         WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_THICKFRAME.0,
@@ -1054,6 +1056,7 @@ mod win {
                         PipeEvent::Opened => state.on_pipe_opened(),
                         PipeEvent::Line(line) => {
                             let outcome = state.on_agent_line(&line);
+                            words::speak_as(&state);
                             outbound.extend(outcome.messages);
                             if outcome.drop_connection {
                                 drop_pipe = true;
@@ -1297,7 +1300,7 @@ mod win {
                     if self.save_dialog_open.get() {
                         self.send_action_result(
                             request_id,
-                            Err("A save dialog is already open.".into()),
+                            Err(tr("A save dialog is already open.").into()),
                         );
                         return;
                     }
@@ -1320,8 +1323,8 @@ mod win {
                         let _guard = SaveDialogGuard::enter(&self.save_dialog_open);
                         bridge::pick_save_path(
                             self.hwnd,
-                            "Save Postcard",
-                            "PNG Image",
+                            tr("Save Postcard"),
+                            tr("PNG Image"),
                             "*.png",
                             "png",
                             &safe_name,
@@ -1361,7 +1364,7 @@ mod win {
                     let saved = self.last_saved_postcard.borrow().clone();
                     let res = match saved {
                         Some(path) => bridge::open_saved_file(self.hwnd, &path),
-                        None => Err("No saved postcard is available to open.".into()),
+                        None => Err(tr("No saved postcard is available to open.").into()),
                     };
                     self.send_action_result(request_id, res);
                 }
@@ -1369,7 +1372,7 @@ mod win {
                     let saved = self.last_saved_postcard.borrow().clone();
                     let res = match saved {
                         Some(path) => bridge::show_saved_file(&path),
-                        None => Err("No saved postcard is available to show.".into()),
+                        None => Err(tr("No saved postcard is available to show.").into()),
                     };
                     self.send_action_result(request_id, res);
                 }
@@ -1401,7 +1404,7 @@ mod win {
                             job_id,
                             ok: false,
                             cancelled: false,
-                            error: Some("A save dialog is already open.".into()),
+                            error: Some(tr("A save dialog is already open.").into()),
                         });
                         return;
                     }
@@ -1410,7 +1413,7 @@ mod win {
                             job_id,
                             ok: false,
                             cancelled: false,
-                            error: Some("Another clip export is already in progress.".into()),
+                            error: Some(tr("Another clip export is already in progress.").into()),
                         });
                         return;
                     }
@@ -1425,8 +1428,8 @@ mod win {
                         let _guard = SaveDialogGuard::enter(&self.save_dialog_open);
                         bridge::pick_save_path(
                             self.hwnd,
-                            "Save Postcard Clip",
-                            "MP4 Video",
+                            tr("Save Postcard Clip"),
+                            tr("MP4 Video"),
                             "*.mp4",
                             "mp4",
                             &safe_name,
@@ -1485,7 +1488,7 @@ mod win {
                             job_id,
                             ok: false,
                             cancelled: false,
-                            error: Some("Another clip export is already in progress.".into()),
+                            error: Some(tr("Another clip export is already in progress.").into()),
                         });
                         return;
                     }
@@ -1589,6 +1592,8 @@ mod win {
             }
         };
 
+        let local_app_data = paths::resolve_local_app_data();
+        words::speak_saved(&local_app_data.join("Mistle"));
         let user_sid = match current_user_sid() {
             Ok(sid) => sid,
             Err(err) => {
@@ -1623,7 +1628,6 @@ mod win {
             return 1;
         }
 
-        let local_app_data = paths::resolve_local_app_data();
         let user_data_dir = paths::user_data_folder(&local_app_data);
         let tour_path = paths::tour_flag_path(&local_app_data);
         let tour_completed = paths::load_tour_completed(&tour_path);
@@ -1637,7 +1641,7 @@ mod win {
         let Some(ui_dir) = assets.ui_dir.clone() else {
             show_error_box(
                 None,
-                "Mistle Home UI assets could not be found. Reinstall Mistle to restore them.",
+                tr("Mistle Home UI assets could not be found. Reinstall Mistle to restore them."),
             );
             return 1;
         };

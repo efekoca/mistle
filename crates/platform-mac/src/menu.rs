@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use dispatch2::DispatchQueue;
 use effects_core::Settings;
-use effects_core::ipc::Snowballs;
 use effects_core::objects::SnowballScope;
 use effects_core::panel::{Action, Context, Panel, Status};
+use effects_core::{tr, tr_with};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -149,7 +149,7 @@ fn update_button(items: &Items) {
         .setAccessibilityLabel(Some(ns_string!("Mistle")));
     items
         .button
-        .setAccessibilityValueDescription(Some(&NSString::from_str(&status.line())));
+        .setAccessibilityValueDescription(Some(&NSString::from_str(&status.text())));
 }
 
 pub(crate) fn show_status(status: Status) {
@@ -293,49 +293,31 @@ pub(crate) fn refused(action: Action, reason: &str) {
     crate::run_alert(&alert);
 }
 
-fn removal_description(Snowballs { loose, snowmen }: Snowballs) -> String {
-    let balls = if loose == 1 {
-        "1 snowball".into()
-    } else {
-        format!("{loose} snowballs")
-    };
-    let stacks = if snowmen == 1 {
-        "1 snowman".into()
-    } else {
-        format!("{snowmen} snowmen")
-    };
-    match (loose, snowmen) {
-        (_, 0) => balls,
-        (0, _) => stacks,
-        _ => format!("{balls} and {stacks}"),
-    }
-}
-
 fn confirm_removal(mtm: MainThreadMarker, key: &str) {
     let Some((here, total)) = hit::removal_counts(key) else {
         return;
     };
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(&format!(
-        "Remove {} from this screen?",
-        removal_description(here)
+    alert.setMessageText(&NSString::from_str(&tr_with(
+        "Remove {0} from this screen?",
+        &[&here.text()],
     )));
     alert
-        .addButtonWithTitle(ns_string!("Cancel"))
+        .addButtonWithTitle(&NSString::from_str(tr("Cancel")))
         .setKeyEquivalent(ns_string!("\x1b"));
     alert
-        .addButtonWithTitle(ns_string!("Remove from This Screen"))
+        .addButtonWithTitle(&NSString::from_str(tr("Remove from This Screen")))
         .setHasDestructiveAction(true);
     if total != here {
-        alert.setInformativeText(&NSString::from_str(&format!(
-            "All Screens removes {} in total, including any on disconnected screens. Trees stay in place.",
-            removal_description(total)
+        alert.setInformativeText(&NSString::from_str(&tr_with(
+            "All Screens removes {0} in total, including any on disconnected screens. Trees stay in place.",
+            &[&total.text()],
         )));
         alert
-            .addButtonWithTitle(ns_string!("Remove from All Screens"))
+            .addButtonWithTitle(&NSString::from_str(tr("Remove from All Screens")))
             .setHasDestructiveAction(true);
     } else {
-        alert.setInformativeText(ns_string!("Your tree stays in place."));
+        alert.setInformativeText(&NSString::from_str(tr("Your tree stays in place.")));
     }
     let response = crate::run_alert(&alert);
     let (scope, expected) = if response == NSAlertSecondButtonReturn {
@@ -347,18 +329,5 @@ fn confirm_removal(mtm: MainThreadMarker, key: &str) {
     };
     if let Err(reason) = hit::clear(scope, Some(expected)) {
         refused(Action::Remove, &reason);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_confirmation_counts_loose_balls_and_whole_snowmen() {
-        let describe = |loose, snowmen| removal_description(Snowballs { loose, snowmen });
-        assert_eq!(describe(3, 1), "3 snowballs and 1 snowman");
-        assert_eq!(describe(1, 0), "1 snowball");
-        assert_eq!(describe(0, 2), "2 snowmen");
     }
 }

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use effects_core::panel::Action;
+use effects_core::tr;
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -76,9 +77,9 @@ impl Curtain {
         curtain.setIgnoresMouseEvents(false);
         // Fully clear, the window server would pass clicks through.
         curtain.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 1.0 / 255.0)));
-        curtain.setTitle(ns_string!(
-            "Everything else is hidden. Press Escape to show it again."
-        ));
+        curtain.setTitle(&NSString::from_str(tr(
+            "Everything else is hidden. Press Escape to show it again.",
+        )));
         curtain
     }
 

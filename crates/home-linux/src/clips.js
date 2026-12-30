@@ -5,6 +5,7 @@ const clipEncoder = (host, send, tell) => {
   const SLOTS = 2;
   const SECONDS_TO_KEY = 2;
   let clip = null;
+  let tr;
   // A clip that failed here: the program only has to clear it away.
   let failed = null;
   let own = false;
@@ -86,12 +87,15 @@ const clipEncoder = (host, send, tell) => {
   const begin = async (message) => {
     const mine = { ...message, known: false, encoder: null, waiting: 0, done: 0 };
     clip = mine;
+    // The host injects this script before the page and its modules exist.
+    ({ tr } = await import(new URL("js/words.js", document.baseURI).href));
+    if (clip !== mine) return;
     let can = false;
     try {
       can = (await VideoEncoder.isConfigSupported(settings(message))).supported;
     } catch {}
     if (clip !== mine) return;
-    if (!can) return fail("This computer has no H.264 encoder for clips. Save a picture instead.");
+    if (!can) return fail(tr("This computer has no H.264 encoder for clips. Save a picture instead."));
     mine.known = true;
     send(message);
   };
@@ -125,7 +129,7 @@ const clipEncoder = (host, send, tell) => {
         });
       },
       error: (e) => {
-        if (clip === mine) fail(`Couldn’t encode the clip: ${e.message}`);
+        if (clip === mine) fail(tr("Couldn’t encode the clip: {0}", e.message));
       },
     });
     mine.encoder.addEventListener("dequeue", () => next(mine));
@@ -155,7 +159,7 @@ const clipEncoder = (host, send, tell) => {
       mine.encoder.encode(picture, { keyFrame: frame_index % (SECONDS_TO_KEY * fps) === 0 });
       picture.close();
     } catch (e) {
-      return fail(`Couldn’t encode the clip: ${e.message}`);
+      return fail(tr("Couldn’t encode the clip: {0}", e.message));
     }
     mine.waiting += 1;
     queueMicrotask(() => next(mine));
@@ -166,7 +170,7 @@ const clipEncoder = (host, send, tell) => {
     try {
       await mine.encoder.flush();
     } catch (e) {
-      if (clip === mine) fail(`Couldn’t encode the clip: ${e.message}`);
+      if (clip === mine) fail(tr("Couldn’t encode the clip: {0}", e.message));
       return;
     }
     if (clip === mine) send(message);

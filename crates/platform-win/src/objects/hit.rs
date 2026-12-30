@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use effects_core::ObjectLayer;
 use effects_core::ipc::Snowballs;
+use effects_core::{ObjectLayer, tr, tr_with};
 use windows::Win32::Foundation::{
     COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
     WPARAM,
@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::{DesktopStore, HitArea, HitKind, format_remove_prompt, hit_area_to_pixel_rect};
+use super::{DesktopStore, HitArea, HitKind, hit_area_to_pixel_rect};
 use crate::geometry::Monitor;
 use crate::stats::since_start;
 use crate::system::close_requested;
@@ -72,14 +72,12 @@ pub fn system_idle_duration() -> Option<Duration> {
 }
 
 fn remove_prompt_text(counts: Snowballs, all_displays: bool) -> String {
-    let prompt = format_remove_prompt(counts);
-    if !all_displays {
-        return prompt;
-    }
-    match prompt.strip_suffix(" from this display?") {
-        Some(prefix) => format!("{prefix} across all displays?"),
-        None => format!("{} across all displays?", prompt.trim_end_matches('?')),
-    }
+    let sentence = if all_displays {
+        tr("Remove {0} across all displays?")
+    } else {
+        tr("Remove {0} from this display?")
+    };
+    tr_with(sentence, &[&counts.text()])
 }
 
 /// Shows a native Yes/No confirmation prompt before removing snowballs or snowmen.
@@ -87,17 +85,14 @@ fn remove_prompt_text(counts: Snowballs, all_displays: bool) -> String {
 /// Uses `None` as the `MessageBoxW` owner so the dialog renders with standard top-level framing
 /// rather than anchoring to a hidden 0×0 tool window at `(0, 0)`.
 pub fn confirm_remove_snowballs(counts: Snowballs, all_displays: bool) -> bool {
-    let body: Vec<u16> = remove_prompt_text(counts, all_displays)
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: `body` is NUL-terminated UTF-16 and lives for the duration of the modal dialog;
-    // `w!("Remove Snowballs")` is a static NUL-terminated UTF-16 string.
+    let body = HSTRING::from(remove_prompt_text(counts, all_displays));
+    let title = HSTRING::from(tr("Remove Snowballs"));
+    // SAFETY: Both texts are NUL-terminated and live for the duration of the modal dialog.
     let result = unsafe {
         MessageBoxW(
             None,
-            PCWSTR(body.as_ptr()),
-            w!("Remove Snowballs"),
+            &body,
+            &title,
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };

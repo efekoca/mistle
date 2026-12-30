@@ -76,6 +76,9 @@ const WORDS: [(&str, &str); 28] = [
     ("Mistle Home for Windows", "Mistle Home"),
 ];
 
+/// The Turkish of what only this page says.
+pub const TURKISH: &str = include_str!("tr.json");
+
 /// And in GNOME, which has docks where Plasma has panels, and a top bar in place of the tray.
 const IN_GNOME: [(&str, &str); 11] = [
     (

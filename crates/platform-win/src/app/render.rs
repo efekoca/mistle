@@ -21,7 +21,7 @@ use effects_core::retry::RetryBackoff;
 use effects_core::screens::Snapshot;
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::Weather;
-use effects_core::{ObjectLayer, Rect, SnowmanStyle};
+use effects_core::{ObjectLayer, Rect, SnowmanStyle, tr};
 use effects_render::piles::Ledger;
 use effects_render::{Params, Snow, cat, object_windows};
 use windows::Win32::Foundation::{
@@ -1172,11 +1172,13 @@ impl RenderState {
         }
         if surprise.is_none() {
             let reason = if !eligible {
-                "Wait for snow to resume on a display, then try again."
+                tr("Wait for snow to resume on a display, then try again.")
             } else if request == Event::Hesper {
-                "Hesper needs a little more space on the taskbar or along the bottom of the screen."
+                tr(
+                    "Hesper needs a little more space on the taskbar or along the bottom of the screen.",
+                )
             } else {
-                "The snowplow needs a wider stretch of snow."
+                tr("The snowplow needs a wider stretch of snow.")
             };
             self.emit(RenderEvent::EventFailed {
                 from,
@@ -1190,14 +1192,14 @@ impl RenderState {
         let Some(idx) = self.monitors.iter().position(|m| m.key.as_ref() == key) else {
             self.emit(RenderEvent::SnowballActionFailed {
                 from,
-                reason: "Try again on a connected display.",
+                reason: tr("Try again on a connected display."),
             });
             return;
         };
         if !self.monitors[idx].can_run() {
             self.emit(RenderEvent::SnowballActionFailed {
                 from,
-                reason: "Wait for snow to resume on this display, then try again.",
+                reason: tr("Wait for snow to resume on this display, then try again."),
             });
             return;
         }
@@ -1223,9 +1225,11 @@ impl RenderState {
                     SnowballCommand::Make { x } => desk
                         .make_snowball(x, mon.taskbar, obstacles, reduce_motion)
                         .map_err(|error| match error {
-                            PlacementError::Full => "This display has reached its snowball limit.",
+                            PlacementError::Full => {
+                                tr("This display has reached its snowball limit.")
+                            }
                             PlacementError::NoRoom => {
-                                "Make some space along the bottom of the screen and try again."
+                                tr("Make some space along the bottom of the screen and try again.")
                             }
                         }),
                     SnowballCommand::Stack => desk

@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use effects_core::profile;
+use effects_core::{profile, tr, tr_with};
 
 const ENTRY: &str = "app.getmistle.mistle.desktop";
 
@@ -92,8 +92,9 @@ pub fn starts_mistle() -> Option<bool> {
 }
 
 pub fn set(on: bool) -> Result<(), String> {
-    let program = program().ok_or("Launch at Login is unavailable.")?;
-    set_at(&entry(), &program, on).map_err(|e| format!("Couldn’t change Launch at Login. {e}"))
+    let program = program().ok_or(tr("Launch at Login is unavailable."))?;
+    set_at(&entry(), &program, on)
+        .map_err(|e| tr_with("Couldn’t change Launch at Login. {0}", &[&e]))
 }
 
 /// Follows a program that was moved since it was last started.

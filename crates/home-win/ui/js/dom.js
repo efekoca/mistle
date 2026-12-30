@@ -2,6 +2,7 @@
  * Accessible DOM primitives, vector brand glyphs, switches, segmented controls, and modal dialog manager.
  */
 
+import { spoken, tr } from "./words.js";
 import { ART_ORIGIN } from "./constants.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -643,7 +644,7 @@ export function createSegments({
   ariaDescribedBy = null,
   title = null,
   getValue = (c) => (typeof c === "object" && c !== null ? c.id : c),
-  getTitle = (c) => (typeof c === "object" && c !== null ? c.title ?? c.label ?? String(c.id) : String(c)),
+  getTitle = (choice) => tr(typeof choice === "string" ? choice : choice.title),
   getSpoken = null,
   getIcon = null,
   getSwatch = null,
@@ -871,6 +872,7 @@ export function openDialog({
   onCleanup = null,
   onKeyDownExtra = null,
   renderContent,
+  rebuildOnLanguageChange = false,
 }) {
   closeActiveDialog();
   const root = document.getElementById("modal-root");
@@ -931,6 +933,18 @@ export function openDialog({
     previousFocusId,
     onCleanup,
     onKeyDown: null,
+    refreshLanguage() {
+      // The preview and removal wizard refresh their own controls on the next snapshot.
+      handle.languageFocusId = document.activeElement?.dataset?.focusId;
+      if (!rebuildOnLanguageChange) return;
+      const scrollTop = dialog.querySelector(".modal-scroll")?.scrollTop;
+      preserveDialogFocus(dialog, () => {
+        clear(dialog);
+        renderContent(dialog, handle);
+        const scroll = dialog.querySelector(".modal-scroll");
+        if (scroll && scrollTop) scroll.scrollTop = scrollTop;
+      });
+    },
     close() {
       pointerDownOnBackdrop = false;
       if (activeDialog !== handle) return;
@@ -1017,6 +1031,10 @@ function getFocusable(container) {
  * `data-focus-id`, falling back to `dialog` so focus never drops to `document.body`.
  */
 export function preserveDialogFocus(dialog, renderBody, preferredFocusId = null) {
+  if (activeDialog?.dialog === dialog && activeDialog.languageFocusId) {
+    preferredFocusId ??= activeDialog.languageFocusId;
+    activeDialog.languageFocusId = null;
+  }
   const active = document.activeElement;
   const wasInDialog = Boolean(active && dialog.contains(active));
   const prevFocusId =
@@ -1060,61 +1078,24 @@ export function preserveDialogFocus(dialog, renderBody, preferredFocusId = null)
 /**
  * Simple accessible confirmation dialog for destructive actions (Remove Snowballs, Forget Memory, Reset Effects).
  */
-export function openConfirmDialog({
-  title,
-  message = null,
-  body = null,
-  bodyNodes = null,
-  buttons = [],
-  stacked = false,
-  initialFocusIndex = null,
-}) {
-  let safeIdx = -1;
-  if (
-    typeof initialFocusIndex === "number" &&
-    Number.isInteger(initialFocusIndex) &&
-    initialFocusIndex >= 0 &&
-    initialFocusIndex < buttons.length
-  ) {
-    safeIdx = initialFocusIndex;
-  } else {
-    safeIdx = buttons.findIndex((b) => b && b.role === "cancel");
-    if (safeIdx < 0) {
-      safeIdx = buttons.findIndex(
-        (b) => b && !b.destructive && /^cancel$/i.test(String(b.label || "").trim())
-      );
-    }
-    if (safeIdx < 0) {
-      safeIdx = buttons.findIndex(
-        (b) => b && !b.destructive && !/remove|forget|reset|delete/i.test(String(b.label || ""))
-      );
-    }
-    if (safeIdx < 0) safeIdx = 0;
-  }
-
-  let buttonEls = [];
-  const textContent = message ?? body;
-  const paragraphs =
-    textContent != null && String(textContent).length > 0
-      ? String(textContent)
-          .split("\n\n")
-          .filter((para) => para.length > 0)
-          .map((para) => h("p", { className: "note", text: para }))
-      : [];
-  const extraNodes = Array.isArray(bodyNodes) ? bodyNodes.filter(Boolean) : [];
-
+export function openConfirmDialog(getContent) {
+  let cancel;
   return openDialog({
-    ariaLabel: title,
-    initialFocus: () => buttonEls[safeIdx] || null,
+    rebuildOnLanguageChange: true,
+    initialFocus: () => cancel,
     renderContent(dialog, handle) {
-      buttonEls = buttons.map((spec) =>
+      const { title, message, bodyNodes = [], buttons, stacked } = getContent();
+      dialog.setAttribute("aria-label", title);
+      const paragraphs = (message || "").split("\n\n").filter(Boolean)
+        .map((text) => createNote(text));
+      const buttonEls = buttons.map((spec, i) =>
         createButton(spec.label, {
           primary: Boolean(spec.primary),
           destructive: Boolean(spec.destructive),
           ghost: Boolean(spec.ghost),
           compact: Boolean(spec.compact),
           disabled: Boolean(spec.disabled),
-          focusId: spec.focusId || null,
+          focusId: spec.focusId || `confirm:${i}`,
           onClick: () => {
             handle.close();
             if (spec.onClick) spec.onClick();
@@ -1122,13 +1103,14 @@ export function openConfirmDialog({
         })
       );
 
+      cancel = buttonEls[buttons.findIndex((button) => button.role === "cancel")];
       const actionsClass = stacked ? "modal-actions modal-actions-stacked" : "modal-actions";
       const content = h(
         "div",
         { className: "modal-scroll" },
         h("h2", { className: "heading", text: title }),
         ...paragraphs,
-        ...extraNodes,
+        ...bodyNodes,
         h("div", { className: actionsClass, style: { marginTop: "6px" } }, ...buttonEls)
       );
       dialog.appendChild(content);
@@ -1140,7 +1122,8 @@ export function announceStatus(text) {
   const region = document.getElementById("live-region");
   if (!region) return;
   region.textContent = "";
+  const language = spoken();
   requestAnimationFrame(() => {
-    region.textContent = text;
+    if (language === spoken()) region.textContent = text;
   });
 }

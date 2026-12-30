@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use effects_core::tr;
 use png::{ColorType, Decoder, Transformations};
 
 use crate::paths;
@@ -260,15 +261,15 @@ pub fn strip_win32_verbatim_prefix(path: &str) -> String {
 /// symlinks and oversized files.
 pub fn read_crash_report_text(local_app_data: &Path, report_ms: u64) -> Result<String, String> {
     let path = paths::crash_report_path(local_app_data, report_ms);
-    let meta =
-        fs::symlink_metadata(&path).map_err(|_| "The report is no longer available.".to_owned())?;
+    let meta = fs::symlink_metadata(&path)
+        .map_err(|_| tr("The report is no longer available.").to_owned())?;
     if !meta.file_type().is_file() {
-        return Err("The report is no longer available.".to_owned());
+        return Err(tr("The report is no longer available.").to_owned());
     }
     if meta.len() > MAX_CRASH_REPORT_BYTES {
-        return Err("The crash report is too large to copy.".to_owned());
+        return Err(tr("The crash report is too large to copy.").to_owned());
     }
-    fs::read_to_string(&path).map_err(|_| "The report is no longer available.".to_owned())
+    fs::read_to_string(&path).map_err(|_| tr("The report is no longer available.").to_owned())
 }
 
 #[cfg(windows)]
@@ -283,6 +284,7 @@ mod win {
     use std::thread;
     use std::time::Duration;
 
+    use effects_core::{tr, tr_with};
     use windows::Win32::Foundation::{ERROR_CANCELLED, GlobalFree, HANDLE, HGLOBAL, HWND};
     use windows::Win32::Storage::FileSystem::{
         FILE_NAME_NORMALIZED, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW,
@@ -326,7 +328,7 @@ mod win {
                     thread::sleep(Duration::from_millis(10));
                 }
             }
-            Err("Could not open the Windows clipboard.".into())
+            Err(tr("Could not open the Windows clipboard.").into())
         }
     }
     impl Drop for ClipboardGuard {
@@ -379,18 +381,18 @@ mod win {
     pub fn start_agent(agent_exe: Option<&Path>) -> Result<(), String> {
         let exe = agent_exe
             .filter(|p| p.is_file())
-            .ok_or_else(|| "Could not find Mistle.exe beside Home.".to_owned())?;
+            .ok_or_else(|| tr("Could not find Mistle.exe beside Home.").to_owned())?;
         Command::new(exe)
             .creation_flags(DETACHED_PROCESS)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("Could not start Mistle: {e}"))
+            .map_err(|e| tr_with("Could not start Mistle: {0}", &[&e]))
     }
 
     /// Opens Windows Settings -> Apps -> Startup.
     pub fn open_startup_settings(hwnd: HWND) -> Result<(), String> {
         shell_open(hwnd, "ms-settings:startupapps").map_err(|_| {
-            "Couldn’t open Windows Startup Apps settings. Open Settings → Apps → Startup manually."
+            tr("Couldn’t open Windows Startup Apps settings. Open Settings → Apps → Startup manually.")
                 .to_owned()
         })
     }
@@ -451,16 +453,16 @@ mod win {
             Some(s) => s,
             None => path
                 .to_str()
-                .ok_or_else(|| "File path contains unsupported characters.".to_owned())?,
+                .ok_or_else(|| tr("File path contains unsupported characters.").to_owned())?,
         };
         if path_str.contains('"') || path_str.contains('\0') {
-            return Err("File path contains unsupported characters.".to_owned());
+            return Err(tr("File path contains unsupported characters.").to_owned());
         }
         Command::new("explorer.exe")
             .raw_arg(format!("/select,\"{path_str}\""))
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("Could not open File Explorer: {e}"))
+            .map_err(|e| tr_with("Could not open File Explorer: {0}", &[&e]))
     }
 
     /// Reveals `%LOCALAPPDATA%\Mistle\Crashes\mistle-<ms>.txt` in File Explorer.
@@ -471,18 +473,18 @@ mod win {
     pub fn show_crash_report(local_app_data: &Path, report_ms: u64) -> Result<(), String> {
         reveal_file_in_explorer(
             &paths::crash_report_path(local_app_data, report_ms),
-            "The report is no longer available.",
+            tr("The report is no longer available."),
         )
     }
 
     /// Reveals a previously saved postcard file in File Explorer.
     pub fn show_saved_file(path: &Path) -> Result<(), String> {
-        reveal_file_in_explorer(path, "The saved file is no longer available.")
+        reveal_file_in_explorer(path, tr("The saved file is no longer available."))
     }
 
     /// Opens a previously saved regular postcard file with its default Windows viewer.
     pub fn open_saved_file(hwnd: HWND, path: &Path) -> Result<(), String> {
-        let missing_err = "The saved file is no longer available.";
+        let missing_err = tr("The saved file is no longer available.");
         let meta = fs::symlink_metadata(path).map_err(|_| missing_err.to_owned())?;
         if !meta.file_type().is_file() {
             return Err(missing_err.to_owned());
@@ -495,10 +497,10 @@ mod win {
             Some(s) => s,
             None => path
                 .to_str()
-                .ok_or_else(|| "File path contains unsupported characters.".to_owned())?,
+                .ok_or_else(|| tr("File path contains unsupported characters.").to_owned())?,
         };
         if path_str.contains('\0') {
-            return Err("File path contains unsupported characters.".to_owned());
+            return Err(tr("File path contains unsupported characters.").to_owned());
         }
         shell_open(hwnd, path_str)
     }
@@ -592,7 +594,7 @@ mod win {
         // SAFETY: STA COM/OLE is initialized on the UI thread before window creation.
         let dialog: IFileSaveDialog =
             unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }
-                .map_err(|e| format!("Could not open Save dialog: {e}"))?;
+                .map_err(|e| tr_with("Could not open Save dialog: {0}", &[&e]))?;
 
         let title_w = to_wide_z(title);
         let label_w = to_wide_z(filter_label);
@@ -620,7 +622,7 @@ mod win {
                 Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => {
                     return Ok(SaveOutcome::Cancelled);
                 }
-                Err(err) => return Err(format!("Save dialog failed: {err}")),
+                Err(err) => return Err(tr_with("Save dialog failed: {0}", &[&err])),
             }
 
             let item = dialog

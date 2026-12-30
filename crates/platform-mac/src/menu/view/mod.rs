@@ -6,6 +6,7 @@ mod paint;
 use std::cell::{Cell, RefCell};
 
 use effects_core::panel::{Action, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
+use effects_core::tr;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
@@ -86,32 +87,29 @@ impl PanelButton {
         self.setAccessibilityEnabled(button.enabled());
         self.setAccessibilityLabel(Some(&NSString::from_str(button.label)));
         let hint = match button.action {
-            Action::Snowfall => Some(ns_string!(
-                "Stop the falling snow and keep everything else on the desktop."
+            Action::Snowfall => Some(tr(
+                "Stop the falling snow and keep everything else on the desktop.",
             )),
-            Action::Automatic => Some(ns_string!(
-                "Snow and wind come and go by themselves. Choosing a density or a wind turns this off."
+            Action::Automatic => Some(tr(
+                "Snow and wind come and go by themselves. Choosing a density or a wind turns this off.",
             )),
-            Action::Dock => Some(ns_string!(
-                "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let snow fall from minimized windows."
+            Action::Dock => Some(tr(
+                "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let snow fall from minimized windows.",
             )),
-            Action::Tree => Some(ns_string!("Resize and decorate the tree in Settings.")),
-            Action::Plow => Some(ns_string!(
-                "Push settled snow to the right on each active display."
+            Action::Tree => Some(tr("Resize and decorate the tree in Settings.")),
+            Action::Plow => Some(tr("Push settled snow to the right on each active display.")),
+            Action::Invite => Some(tr(
+                "Watch Hesper walk across the snow and raise a lantern on one active display.",
             )),
-            Action::Invite => Some(ns_string!(
-                "Watch Hesper walk across the snow and raise a lantern on one active display."
-            )),
-            Action::EndVisit => Some(ns_string!(
-                "End Hesper’s visit and leave the snow in place."
-            )),
-            Action::HideElse => Some(ns_string!(
-                "Hide windows, desktop icons, the Dock and the menu bar until you press Esc."
+            Action::EndVisit => Some(tr("End Hesper’s visit and leave the snow in place.")),
+            Action::HideElse => Some(tr(
+                "Hide windows, desktop icons, the Dock and the menu bar until you press Esc.",
             )),
             _ => None,
         };
-        self.setToolTip(hint);
-        self.setAccessibilityHelp(hint);
+        let hint = hint.map(NSString::from_str);
+        self.setToolTip(hint.as_deref());
+        self.setAccessibilityHelp(hint.as_deref());
         unsafe {
             match button.action {
                 Action::Density(_) | Action::Wind(_) => {
@@ -258,7 +256,7 @@ impl PanelView {
             }
             self.addSubview(&label);
         };
-        text(rect(116., 26., 216., 24.), model.status.title());
+        text(rect(116., 26., 216., 24.), tr(model.status.title()));
         if let Some(rest) = &model.break_line {
             text(
                 rect(
@@ -273,7 +271,7 @@ impl PanelView {
         if let Some(warning) = model.status.warning {
             text(
                 rect(116., layout.controls[0].frame.min().y - 28., 216., 20.),
-                warning,
+                tr(warning),
             );
         }
 
@@ -287,7 +285,9 @@ impl PanelView {
                         let group = NSView::initWithFrame(NSView::alloc(self.mtm()), bounds);
                         group.setAccessibilityElement(true);
                         group.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
-                        group.setAccessibilityLabel(Some(&NSString::from_str(GAUGE_TITLES[index])));
+                        group.setAccessibilityLabel(Some(&NSString::from_str(tr(
+                            GAUGE_TITLES[index]
+                        ))));
                         self.addSubview(&group);
                         gauge = Some(group);
                     }
@@ -297,7 +297,7 @@ impl PanelView {
                 }
                 _ => {
                     if i == 1 && model.break_line.is_none() {
-                        text(rect(24., frame.min().y - 28., 308., 20.), BREAK_TITLE);
+                        text(rect(24., frame.min().y - 28., 308., 20.), tr(BREAK_TITLE));
                     }
                     &**self
                 }

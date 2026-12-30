@@ -2,7 +2,7 @@
 //! change, including a failed scene switch or an unplugged display.
 
 use super::Previous;
-use crate::Settings;
+use crate::{Settings, tr, tr_with, word};
 
 pub struct Display {
     pub key: String,
@@ -54,11 +54,16 @@ pub struct Plan {
     next: Settings,
 }
 
-const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.";
-const CHANGED: &str = "The desktop changed. Please try again.";
-const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
-pub const DIFFERENT: &str =
-    "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
+const NO_ORIGINAL: &str = word(
+    "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.",
+);
+const CHANGED: &str = word("The desktop changed. Please try again.");
+const NO_BACKUP: &str = word(
+    "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.",
+);
+pub const DIFFERENT: &str = word(
+    "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.",
+);
 
 /// Tells the Spaces of one display apart: what our picture carries in place of `original`.
 pub fn mark(original: &str) -> u8 {
@@ -76,15 +81,15 @@ impl Plan {
         readable: impl Fn(&str) -> bool,
     ) -> Result<Self, String> {
         if displays.is_empty() {
-            return Err("No connected display.".into());
+            return Err(tr("No connected display.").into());
         }
         let mut changes = Vec::new();
         for (index, d) in displays.iter().enumerate() {
             if displays[..index].iter().any(|other| other.key == d.key) {
-                return Err(
-                    "Mistle can’t distinguish two displays to restore their pictures separately."
-                        .into(),
-                );
+                return Err(tr(
+                    "Mistle can’t distinguish two displays to restore their pictures separately.",
+                )
+                .into());
             }
             let previous = next.wallpaper_before.find(&d.key, d.mark);
             // The same display can show the same file in more than one Space.
@@ -95,25 +100,25 @@ impl Plan {
             // Our scene can still be up in another Space. Only the user turning the wallpaper on
             // means this desktop too.
             if !d.ours && previous.is_some() && was_on {
-                return Err(DIFFERENT.into());
+                return Err(tr(DIFFERENT).into());
             }
-            let current = d.current.as_deref().ok_or(NO_ORIGINAL)?;
+            let current = d.current.as_deref().ok_or(tr(NO_ORIGINAL))?;
             let missing = if d.ours { NO_BACKUP } else { NO_ORIGINAL };
             let original = if d.ours {
-                let i = previous.ok_or(missing)?;
+                let i = previous.ok_or(tr(missing))?;
                 next.wallpaper_before.0[i].1.clone()
             } else {
                 current.to_owned()
             };
             if !readable(&original) {
-                return Err(missing.into());
+                return Err(tr(missing).into());
             }
             let to = if next.wallpaper {
                 let target = d
                     .target
                     .as_deref()
                     .filter(|url| readable(url))
-                    .ok_or("The selected scene is missing from this build.")?;
+                    .ok_or(tr("The selected scene is missing from this build."))?;
                 if !d.ours {
                     next.wallpaper_before.push(&d.key, current);
                 }
@@ -160,7 +165,7 @@ impl Plan {
             for change in &self.changes {
                 // A Space switch can invalidate the snapshot between display writes.
                 if !current(change.display).is_some_and(|now| change.found(&now)) {
-                    return Err(CHANGED.into());
+                    return Err(tr(CHANGED).into());
                 }
                 let original = on.then_some(change.original.as_str());
                 set(change.display, &change.to, original)?;
@@ -186,7 +191,8 @@ impl Plan {
             }
         }
         if !failed.is_empty() {
-            error.push_str(" Some displays could not be reverted. The restore record was kept.");
+            error.push(' ');
+            error += tr("Some displays could not be reverted. The restore record was kept.");
         }
         if &checkpoint != old {
             // An unused backup would block the next attempt on that display.
@@ -199,9 +205,8 @@ impl Plan {
             if checkpoint.wallpaper_before != self.next.wallpaper_before
                 && let Err(cleanup) = persist(&checkpoint)
             {
-                error.push_str(&format!(
-                    " Couldn’t clear unused restore records. {cleanup}"
-                ));
+                error.push(' ');
+                error += &tr_with("Couldn’t clear unused restore records. {0}", &[&cleanup]);
             }
         }
         Err(error)

@@ -681,6 +681,7 @@ mod tests {
         fn sample_state() -> State {
             State {
                 version: VERSION,
+                language: None,
                 densities: vec!["Light".into()],
                 winds: vec!["Breeze".into()],
                 frame_rates: vec![30],

@@ -25,7 +25,7 @@ use effects_core::wallpaper::MotionScene;
 use effects_core::weather::{Automatic, Chosen, Weather};
 use effects_core::{
     CatCoat, DEFAULT_FPS, DEFAULT_WIND, DEFAULT_WINDOW_SNOW, DENSITIES, FRAME_RATES, Settings,
-    WINDS,
+    WINDS, tr, tr_with,
 };
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
@@ -178,16 +178,18 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
         .as_deref()
         .map_or_else(|| Ok(Settings::default()), Settings::recover)
         .map_err(|e| {
-            format!("Couldn't read your settings. Check the file and restart Mistle to save changes. {e}")
+            tr_with("Couldn't read your settings. Check the file and restart Mistle to save changes. {0}", &[&e])
         });
     let memories = path
         .as_ref()
         .map(|p| Memories::recover(&p.with_file_name("memory.json")))
         .transpose();
-    let memory_error = memories
-        .as_ref()
-        .err()
-        .map(|e| format!("Couldn’t read your memory. Check memory.json and restart Mistle. {e}"));
+    let memory_error = memories.as_ref().err().map(|e| {
+        tr_with(
+            "Couldn’t read your memory. Check memory.json and restart Mistle. {0}",
+            &[&e],
+        )
+    });
     let memories = memories.ok().flatten();
     crate::render::hesper::install(path.as_deref(), settings.hesper_auto());
     FPS.store(settings.fps(), Relaxed);
@@ -318,7 +320,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     }
     if command == Command::Quit {
         if with(|c| c.wallpaper_changing) == Some(true) {
-            return Err("Wait for the wallpaper change to finish before quitting.".into());
+            return Err(tr("Wait for the wallpaper change to finish before quitting.").into());
         }
         NSApplication::sharedApplication(mtm).terminate(None);
         return Ok(());
@@ -330,7 +332,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     // Desktop actions never edit settings.json.
     let target = |screen: Option<String>| {
         with(|c| crate::hit::snowball_screen(mtm, screen.as_deref(), &c.settings.screens_off))
-            .ok_or("Mistle isn’t running.")?
+            .ok_or(tr("Mistle isn’t running."))?
     };
     match command {
         Command::CheckForUpdates => return crate::updates::check(),
@@ -359,7 +361,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         } => {
             if all {
                 if screen.is_some() {
-                    return Err("Choose one display or all displays.".into());
+                    return Err(tr("Choose one display or all displays.").into());
                 }
                 return crate::hit::clear(SnowballScope::All, confirmed);
             }
@@ -375,18 +377,18 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
                 if let Some(reports) = &mut c.reports {
                     reports
                         .dismiss(report_ms)
-                        .map_err(|e| format!("Couldn’t dismiss the report. {e}"))?;
+                        .map_err(|e| tr_with("Couldn’t dismiss the report. {0}", &[&e]))?;
                 }
                 Ok::<_, String>(())
             })
-            .ok_or("Mistle isn’t running.")??;
+            .ok_or(tr("Mistle isn’t running."))??;
             publish();
             return Ok(());
         }
         Command::KeepMemory | Command::ForgetMemory => {
             let shown = with(|c| c.memory.clone())
                 .flatten()
-                .ok_or("There’s no memory to edit.")?;
+                .ok_or(tr("There’s no memory to edit."))?;
             return edit_memory(move |cards| {
                 // A second click on a disappearing offer must not discard the kept card below.
                 if cards.visible() != Some(&shown) {
@@ -403,7 +405,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     }
     if matches!(command, Command::RunSnowplow | Command::InviteHesper) {
         if !crate::pause::event_available() {
-            return Err("Wait for snow to resume on a display, then try again.".into());
+            return Err(tr("Wait for snow to resume on a display, then try again.").into());
         }
         let request = if matches!(command, Command::RunSnowplow) {
             DesktopEvent::Plow
@@ -434,7 +436,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         c.preview = next_preview(c.preview.take(), &command, from);
         Ok((c.settings.clone(), resting_trial))
     })
-    .ok_or_else(|| "Mistle isn’t running.".to_owned())??;
+    .ok_or_else(|| tr("Mistle isn’t running.").to_owned())??;
     if command.invalidates_snowball_undo() {
         crate::hit::forget_removal();
     }
@@ -444,6 +446,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     }
     let mut result = Ok(());
     match &command {
+        Command::SetLanguage { language } => crate::speak(*language),
         Command::SetTreeGifts { gifts } => crate::render::set_tree_gifts(*gifts),
         Command::ResetTreePositions => result = crate::hit::reset_tree_positions(),
         Command::SetFlakeMode { .. }
@@ -505,7 +508,7 @@ fn edit_memory(edit: impl FnOnce(&mut Memories) -> bool + Send + 'static) -> Res
         ))
     })
     .flatten()
-    .ok_or("Memories are unavailable.")?;
+    .ok_or(tr("Memories are unavailable."))?;
     crate::hit::WRITES.exec_async(move || {
         let mut cards = profile.lock().unwrap();
         let mut next = cards.clone();
@@ -517,7 +520,7 @@ fn edit_memory(edit: impl FnOnce(&mut Memories) -> bool + Send + 'static) -> Res
                 *cards = next;
                 None
             }
-            Err(e) => Some(format!("Couldn’t save your memory. {e}")),
+            Err(e) => Some(tr_with("Couldn’t save your memory. {0}", &[&e])),
         };
         let visible = cards.visible().cloned();
         drop(cards);
@@ -538,7 +541,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         let path = c
             .path
             .as_ref()
-            .ok_or("Wallpaper settings are unavailable.")?;
+            .ok_or(tr("Wallpaper settings are unavailable."))?;
         let mut disk = c.saved.clone()?;
         let copy = |s: &mut Settings| {
             s.wallpaper = next.wallpaper;
@@ -547,7 +550,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         };
         copy(&mut disk);
         disk.save(path)
-            .map_err(|e| format!("Couldn't save wallpaper settings. {e}"))?;
+            .map_err(|e| tr_with("Couldn't save wallpaper settings. {0}", &[&e]))?;
         c.saved = Ok(disk);
         copy(&mut c.settings);
         if c.settings_error.take().is_some() {
@@ -555,7 +558,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         }
         Ok(())
     })
-    .unwrap_or_else(|| Err("Mistle isn’t running.".into()))
+    .unwrap_or_else(|| Err(tr("Mistle isn’t running.").into()))
 }
 
 type WallpaperChange = (Rc<crate::wallpaper::Library>, Settings, Settings);
@@ -563,16 +566,16 @@ type WallpaperChange = (Rc<crate::wallpaper::Library>, Settings, Settings);
 /// The refusals that come before anything changes.
 fn plan_wallpaper(command: &Command) -> Result<WallpaperChange, String> {
     if with(|c| c.wallpaper_changing) == Some(true) {
-        return Err("Please wait for the current wallpaper change to finish.".into());
+        return Err(tr("Please wait for the current wallpaper change to finish.").into());
     }
     let (library, old) =
-        with(|c| (c.library.clone(), c.settings.clone())).ok_or("Mistle isn’t running.")?;
+        with(|c| (c.library.clone(), c.settings.clone())).ok_or(tr("Mistle isn’t running."))?;
     let mut next = old.clone();
     next.apply(command)?;
     if (next.wallpaper || matches!(command, Command::SetWallpaperScene { .. }))
         && !library.scenes.iter().any(|id| id == next.scene())
     {
-        return Err("The selected scene is missing from this build.".into());
+        return Err(tr("The selected scene is missing from this build.").into());
     }
     Ok((library, old, next))
 }
@@ -688,7 +691,7 @@ fn wait_for_wallpaper(pending: crate::wallpaper::Pending, checks: u32) {
         }
         let quitting = with(|c| c.quit_after_wallpaper) == Some(true);
         if !left.is_empty() {
-            let message = "macOS couldn’t confirm the wallpaper change. Check your desktop.";
+            let message = tr("macOS couldn’t confirm the wallpaper change. Check your desktop.");
             if quitting {
                 eprintln!("{message}");
             } else {
@@ -780,7 +783,10 @@ fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
         edit(saved);
         let result = saved.save(path).map_err(|e| {
             eprintln!("saving settings to {}: {e}", path.display());
-            format!("Couldn't save your settings. Changes may be lost when Mistle quits. {e}")
+            tr_with(
+                "Couldn't save your settings. Changes may be lost when Mistle quits. {0}",
+                &[&e],
+            )
         });
         let changed = c.settings_error.is_some() != result.is_err();
         c.settings_error = result.as_ref().err().cloned();
@@ -1072,6 +1078,7 @@ fn state(c: &Control) -> (State, SnowballState) {
     let available = crate::pause::event_available();
     let state = State {
         version: ipc::VERSION,
+        language: Some(s.language),
         densities: ipc::names(&DENSITIES),
         winds: ipc::names(&WINDS),
         frame_rates: FRAME_RATES.to_vec(),

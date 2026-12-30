@@ -7,6 +7,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
+use effects_core::{tr, tr_with};
+
 /// What the loader ends with when a library is missing.
 const NOT_LOADED: i32 = 127;
 /// A window that ends in trouble within this time never opened.
@@ -101,32 +103,33 @@ fn trouble(end: ExitStatus, after: Duration) -> Option<String> {
     let release = || fs::read_to_string("/etc/os-release").unwrap_or_default();
     match (end.code(), end.signal()) {
         (Some(0), _) => None,
-        (Some(NOT_LOADED), _) => Some(format!(
-            "Settings need Qt WebEngine. Install {}, then try again.",
-            engine(&release())
-        )),
+        (Some(NOT_LOADED), _) => Some(match engine(&release()) {
+            Some(package) => tr_with(
+                "Settings need Qt WebEngine. Install {0}, then try again.",
+                &[&package],
+            ),
+            None => tr("Settings need Qt WebEngine. Install it with your software manager, then try again.").into(),
+        }),
         // The session ends, or the user ends it.
         (_, Some(libc::SIGTERM | libc::SIGINT | libc::SIGHUP)) => None,
-        _ => (after < OPENING).then(|| "Settings couldn’t open. Try again.".into()),
+        _ => (after < OPENING).then(|| tr("Settings couldn’t open. Try again.").into()),
     }
 }
 
 /// The package with the engine, on the system that `/etc/os-release` describes.
-fn engine(release: &str) -> &'static str {
+fn engine(release: &str) -> Option<&'static str> {
     let families = release.lines().filter_map(|line| {
         line.strip_prefix("ID=")
             .or_else(|| line.strip_prefix("ID_LIKE="))
     });
     let mut families = families.flat_map(|line| line.trim_matches('"').split(' '));
-    families
-        .find_map(|family| match family {
-            "debian" | "ubuntu" => Some("libqt6webenginewidgets6"),
-            "fedora" => Some("qt6-qtwebengine"),
-            "suse" | "opensuse" => Some("libQt6WebEngineWidgets6"),
-            "arch" => Some("qt6-webengine"),
-            _ => None,
-        })
-        .unwrap_or("it with your software manager")
+    families.find_map(|family| match family {
+        "debian" | "ubuntu" => Some("libqt6webenginewidgets6"),
+        "fedora" => Some("qt6-qtwebengine"),
+        "suse" | "opensuse" => Some("libQt6WebEngineWidgets6"),
+        "arch" => Some("qt6-webengine"),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -160,9 +163,9 @@ mod tests {
                 "libQt6WebEngineWidgets6",
             ),
             ("ID=cachyos\nID_LIKE=arch\n", "qt6-webengine"),
-            ("", "it with your software manager"),
+            ("", ""),
         ] {
-            assert_eq!(engine(release), package, "{release}");
+            assert_eq!(engine(release).unwrap_or_default(), package, "{release}");
         }
     }
 }

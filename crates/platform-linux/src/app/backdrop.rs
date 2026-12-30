@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use effects_core::Settings;
 use effects_core::ipc::Command;
 use effects_core::profile;
 use effects_core::recipe::Recipe;
@@ -15,6 +14,7 @@ use effects_core::wallpaper::schedule::{SECONDS_PER_DAY, TimeOfDay};
 use effects_core::wallpaper::skein::{Sky, Watch};
 use effects_core::wallpaper::time::WallpaperTime;
 use effects_core::wallpaper::{Light, MotionScene};
+use effects_core::{Settings, tr, tr_with};
 use effects_render::motion::artwork;
 
 use super::{App, Event, clock, eased, local_seconds_at, unix_seconds};
@@ -167,9 +167,9 @@ impl App {
         let path = self
             .control
             .path()
-            .ok_or("Wallpaper settings are unavailable.")?;
+            .ok_or(tr("Wallpaper settings are unavailable."))?;
         time.save(path)
-            .map_err(|e| format!("Couldn’t save the wallpaper’s time of day. {e}"))?;
+            .map_err(|e| tr_with("Couldn’t save the wallpaper’s time of day. {0}", &[&e]))?;
         *self.backdrop.kept.lock().expect("no panic while held") = time;
         self.changed = true;
         let time = self.backdrop.time();

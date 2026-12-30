@@ -4,6 +4,7 @@
  * and renders Connection chrome, Tour banner, and the 4 Mac-parity tabs.
  */
 
+import { speak, spoken, tr } from "./js/words.js";
 import { loadTokens } from "./js/assets.js";
 import {
   onHostMessage,
@@ -38,6 +39,8 @@ import { PostcardController, renderObjectsTab } from "./js/views/objects-tab.js"
 import { renderSnowTab } from "./js/views/snow-tab.js";
 import { TOUR_STEPS, renderTourBanner } from "./js/views/tour.js";
 import { renderWallpaperTab } from "./js/views/wallpaper-tab.js";
+
+speak(spoken());
 
 const mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 const mqForcedColors = window.matchMedia ? window.matchMedia("(forced-colors: active)") : null;
@@ -197,7 +200,7 @@ function endTourPreviewIfNeeded({ sendEnd = true } = {}) {
 function toggleTourFlurryPreview() {
   if (store.uiState.tourPreviewing) {
     endTourPreviewIfNeeded();
-    announceStatus("Flurry preview stopped.");
+    announceStatus(tr("Flurry preview stopped."));
     scheduleRender("tour-try-flurry");
     return;
   }
@@ -218,7 +221,7 @@ function toggleTourFlurryPreview() {
   if (heavyDensity) cmd.density = heavyDensity;
   if (breezyWind) cmd.wind = breezyWind;
   sendCommand(cmd);
-  announceStatus("Previewing a snow flurry. Your saved settings are unchanged.");
+  announceStatus(tr("Previewing a snow flurry. Your saved settings are unchanged."));
   scheduleRender("tour-try-flurry");
 }
 
@@ -309,7 +312,7 @@ function confirmTreeReset() {
   const { uiState } = store;
   hideTreeReset();
   uiState.treePositionReset = true;
-  announceStatus("Position reset.");
+  announceStatus(tr("Position reset."));
   uiState.treePositionResetTimer = setTimeout(() => {
     uiState.treePositionReset = false;
     scheduleRender();
@@ -428,7 +431,7 @@ function renderApp() {
       "div",
       { className: "tabs-wrap" },
       createSegments({
-        label: "Settings",
+        label: tr("Settings"),
         choices: tabs,
         value: store.activeTab,
         kind: "tabs",
@@ -464,7 +467,7 @@ function renderApp() {
           {
             type: "button",
             className: "error-banner-close",
-            "aria-label": "Dismiss error",
+            "aria-label": tr("Dismiss error"),
             dataset: { focusId: "error-banner-close" },
             onClick: () => {
               store.transientError = null;
@@ -499,7 +502,7 @@ function renderApp() {
           store.tourPage = clamped;
           const step = TOUR_STEPS[clamped];
           if (step) {
-            announceStatus(`Step ${clamped + 1} of ${TOUR_STEPS.length}: ${step.title}`);
+            announceStatus(tr("Step {0} of {1}: {2}", clamped + 1, TOUR_STEPS.length, tr(step.title)));
           }
           const focusTarget = viaDot
             ? `tour-dot:${clamped}`
@@ -592,7 +595,7 @@ function renderApp() {
   }
 
   const activeTabMeta = tabs.find((t) => t.id === store.activeTab);
-  const activeTabTitle = activeTabMeta ? activeTabMeta.title : store.activeTab;
+  const activeTabTitle = activeTabMeta ? tr(activeTabMeta.title) : store.activeTab;
 
   const tabPanel = h(
     "div",
@@ -609,7 +612,7 @@ function renderApp() {
     "main",
     {
       className: "scroll-body",
-      "aria-label": `${activeTabTitle} settings`,
+      "aria-label": tr("{0} settings", activeTabTitle),
     },
     tourNode,
     tabPanel
@@ -652,19 +655,19 @@ function renderConnectionScreen() {
       "main",
       { className: "connection-screen", role: "main" },
       h("div", { className: "connection-icon warn" }, warningTriangleSvg(38)),
-      h("h1", { className: "connection-title", text: "Mistle Version Mismatch" }),
+      h("h1", { className: "connection-title", text: tr("Mistle Version Mismatch") }),
       h("p", {
         className: "connection-detail",
-        text: "Quit Mistle from the system tray, then reopen the updated app.",
+        text: tr("Quit Mistle from the system tray, then reopen the updated app."),
       }),
       h("p", {
         className: "connection-meta tabular selectable",
-        text: `Agent protocol v${agentVer}, Home protocol v${store.protocolVersion}`,
+        text: tr("Agent protocol v{0}, Home protocol v{1}", agentVer, store.protocolVersion),
       }),
       h(
         "div",
         { className: "connection-actions" },
-        createButton("Try Again", {
+        createButton(tr("Try Again"), {
           primary: true,
           focusId: "conn-retry",
           onClick: () => sendReconnect(),
@@ -679,10 +682,10 @@ function renderConnectionScreen() {
       "main",
       { className: "connection-screen", role: "main" },
       h("div", { className: "connection-icon soft" }, eolinGlyphSvg(40, true)),
-      h("h1", { className: "connection-title", text: "Mistle isn’t running" }),
+      h("h1", { className: "connection-title", text: tr("Mistle isn’t running") }),
       h("p", {
         className: "connection-detail",
-        text: "Settings appear here while Mistle is running.",
+        text: tr("Settings appear here while Mistle is running."),
       }),
       store.transientError
         ? h(
@@ -695,7 +698,7 @@ function renderConnectionScreen() {
               {
                 type: "button",
                 className: "error-banner-close",
-                "aria-label": "Dismiss error",
+                "aria-label": tr("Dismiss error"),
                 dataset: { focusId: "conn-error-banner-close" },
                 onClick: () => {
                   store.transientError = null;
@@ -710,7 +713,7 @@ function renderConnectionScreen() {
         "div",
         { className: "connection-actions" },
         canStart
-          ? createButton(store.startingAgent ? "Starting…" : "Start Mistle", {
+          ? createButton(store.startingAgent ? tr("Starting…") : tr("Start Mistle"), {
               primary: true,
               disabled: store.startingAgent,
               focusId: "conn-start",
@@ -722,7 +725,7 @@ function renderConnectionScreen() {
                   const res = await requestStartAgent();
                   if (!res || !res.ok) {
                     store.startingAgent = false;
-                    store.transientError = (res && res.error) || "Couldn’t start Mistle.";
+                    store.transientError = (res && res.error) || tr("Couldn’t start Mistle.");
                     scheduleRender();
                   } else if (store.connection && store.connection.kind !== "not_running") {
                     store.startingAgent = false;
@@ -731,13 +734,13 @@ function renderConnectionScreen() {
                 } catch (err) {
                   store.startingAgent = false;
                   store.transientError =
-                    (err && err.message) || "Couldn’t start Mistle.";
+                    (err && err.message) || tr("Couldn’t start Mistle.");
                   scheduleRender();
                 }
               },
             })
           : null,
-        createButton("Try Again", {
+        createButton(tr("Try Again"), {
           focusId: "conn-retry",
           onClick: () => {
             store.startingAgent = false;
@@ -754,10 +757,10 @@ function renderConnectionScreen() {
     "main",
     { className: "connection-screen", role: "main" },
     h("div", { className: "connection-icon" }, eolinGlyphSvg(40, false)),
-    h("h1", { className: "connection-title", text: "Connecting to Mistle…" }),
+    h("h1", { className: "connection-title", text: tr("Connecting to Mistle…") }),
     h("p", {
       className: "connection-detail",
-      text: "Checking for Mistle on this PC.",
+      text: tr("Checking for Mistle on this PC."),
     }),
     h("div", { className: "spinner", "aria-hidden": "true" })
   );
@@ -891,11 +894,12 @@ onHostMessage((msg) => {
       const inner = msg.message;
       if (!inner || typeof inner !== "object") break;
       if (inner.type === "state") {
+        const languageChanged = speak(inner.language);
         const stateJson = JSON.stringify(inner);
         const wasStarting = store.startingAgent;
         store.startingAgent = false;
         // Each applied command acknowledges a request, even when no setting changed.
-        if (stateJson === lastStateJson && !wasStarting && !inner.applied) {
+        if (!languageChanged && stateJson === lastStateJson && !wasStarting && !inner.applied) {
           break;
         }
         const prevChanging = Boolean(store.state && store.state.wallpaper_changing);
@@ -915,6 +919,15 @@ onHostMessage((msg) => {
         store.uiState.lastTourPreviewing = activePreview;
         lastStateJson = stateJson;
         store.state = inner;
+        if (languageChanged) {
+          store.transientError = null;
+          if (store.uiState.recipeFeedback?.fromAgent) store.uiState.recipeFeedback = null;
+          if (postcard.messageIsError) postcard.message = null;
+          if (postcard.loadError) postcard.loadedKey = null;
+          const live = document.getElementById("live-region");
+          if (live) live.textContent = "";
+          getActiveDialog()?.refreshLanguage();
+        }
         if (inner.applied?.type === "reset_tree_positions") confirmTreeReset();
         // A submitted name stays in its field until the agent has it.
         const catName = store.uiState.catNameDraft;
@@ -936,16 +949,15 @@ onHostMessage((msg) => {
         hideTreeReset();
         if (
           Date.now() < (store.uiState.pendingRecipeTryUntil || 0) &&
-          store.activeTab === "objects" &&
-          /recipe|code|version/i.test(inner.message || "")
+          store.activeTab === "objects" && inner.message
         ) {
-          store.uiState.recipeFeedback = { text: inner.message, isError: true };
+          store.uiState.recipeFeedback = { text: inner.message, isError: true, fromAgent: true };
           store.uiState.pendingRecipeTryUntil = 0;
           announceStatus(inner.message);
           scheduleRender("recipe-input");
           break;
         }
-        const error = inner.message || "Mistle could not complete that action.";
+        const error = inner.message || tr("Mistle could not complete that action.");
         if (notifyModals(error)) break;
         store.transientError = error;
         announceStatus(error);

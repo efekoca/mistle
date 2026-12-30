@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use effects_core::ipc::Command;
+use effects_core::{tr, tr_with, word};
 use home_win::bridge::{
     MAX_CRASH_REPORT_BYTES, MAX_PNG_BYTES, decode_base64_bounded, sanitize_suggested_filename,
     validate_png_bytes,
@@ -17,6 +18,7 @@ use home_win::protocol::{
 };
 use home_win::video::{Destination, Mp4ExportParams, NAME_TAKEN};
 use home_win::webview::{NavigationAction, classify_navigation};
+use home_win::words::speak_as;
 use serde::Deserialize;
 
 use crate::agent::Heard;
@@ -140,6 +142,7 @@ impl<S: Shell> Host<S> {
             Event::Agent(Heard::Opened) => self.agent.on_pipe_opened(),
             Event::Agent(Heard::Line(line)) => {
                 let outcome = self.agent.on_agent_line(&line);
+                speak_as(&self.agent);
                 self.post(&outcome.messages);
                 if outcome.drop_connection {
                     self.shell.redial();
@@ -255,7 +258,7 @@ impl<S: Shell> Host<S> {
             UiToHost::SetPreviewMode { mode } => self.shell.preview(mode),
             UiToHost::OpenStartupSettings { request_id } => {
                 let opened = self.shell.open("systemsettings://kcm_autostart");
-                let missing = "Couldn’t open System Settings. Open Autostart there yourself.";
+                let missing = tr("Couldn’t open System Settings. Open Autostart there yourself.");
                 if let Some(id) = request_id {
                     self.result(id, opened.then_some(()).ok_or(missing.into()));
                 }
@@ -267,7 +270,7 @@ impl<S: Shell> Host<S> {
                 let report = self.report(report_ms);
                 let shown = report.is_file() && self.shell.reveal(&report);
                 if let Some(id) = request_id {
-                    self.result(id, shown.then_some(()).ok_or(GONE.into()));
+                    self.result(id, shown.then_some(()).ok_or(tr(GONE).into()));
                 }
             }
             UiToHost::CopyCrashReport {
@@ -291,7 +294,9 @@ impl<S: Shell> Host<S> {
             } => {
                 let copied = picture(&png_base64).and_then(|png| {
                     let copied = self.shell.copy_picture(&png);
-                    copied.then_some(()).ok_or("Couldn’t copy it.".to_owned())
+                    copied
+                        .then_some(())
+                        .ok_or(tr("Couldn’t copy it.").to_owned())
                 });
                 self.result(request_id, copied);
             }
@@ -301,14 +306,18 @@ impl<S: Shell> Host<S> {
                 png_base64,
             } => {
                 if self.asks() {
-                    return self.result(request_id, Err(ASKING.into()));
+                    return self.result(request_id, Err(tr(ASKING).into()));
                 }
                 match picture(&png_base64) {
                     Ok(png) => {
                         self.saving = Some((request_id, png));
                         let name =
                             sanitize_suggested_filename(&suggested_name, ".png", "Postcard.png");
-                        self.shell.pick("Save Postcard", "PNG Image (*.png)", &name);
+                        self.shell.pick(
+                            tr("Save Postcard"),
+                            &format!("{} (*.png)", tr("PNG Image")),
+                            &name,
+                        );
                     }
                     Err(e) => self.result(request_id, Err(e)),
                 }
@@ -317,12 +326,12 @@ impl<S: Shell> Host<S> {
                 let saved = self.saved.as_ref();
                 let opened = saved
                     .is_some_and(|file| file.is_file() && self.shell.open(&file.to_string_lossy()));
-                self.result(request_id, opened.then_some(()).ok_or(NO_CARD.into()));
+                self.result(request_id, opened.then_some(()).ok_or(tr(NO_CARD).into()));
             }
             UiToHost::ShowLastSavedPostcard { request_id } => {
                 let saved = self.saved.as_ref();
                 let shown = saved.is_some_and(|file| file.is_file() && self.shell.reveal(file));
-                self.result(request_id, shown.then_some(()).ok_or(NO_CARD.into()));
+                self.result(request_id, shown.then_some(()).ok_or(tr(NO_CARD).into()));
             }
             UiToHost::BeginMp4Export {
                 job_id,
@@ -334,8 +343,8 @@ impl<S: Shell> Host<S> {
             } => {
                 let params = Mp4ExportParams::validate(width, height, fps, total_frames);
                 let params = params.and_then(|params| match self.clip {
-                    _ if self.asks() => Err(ASKING.into()),
-                    Some(_) => Err("Another clip export is already in progress.".into()),
+                    _ if self.asks() => Err(tr(ASKING).into()),
+                    Some(_) => Err(tr("Another clip export is already in progress.").into()),
                     None => Ok(params),
                 });
                 match params {
@@ -343,8 +352,9 @@ impl<S: Shell> Host<S> {
                         self.clip = Some(Clip::Asked(job_id, params, false));
                         let name =
                             sanitize_suggested_filename(&suggested_name, ".mp4", "Postcard.mp4");
-                        let title = "Save Postcard Clip";
-                        self.shell.pick(title, "MP4 Video (*.mp4)", &name);
+                        let title = tr("Save Postcard Clip");
+                        self.shell
+                            .pick(title, &format!("{} (*.mp4)", tr("MP4 Video")), &name);
                     }
                     Err(e) => self.clip_done(job_id, Err(Some(e))),
                 }
@@ -433,10 +443,10 @@ impl<S: Shell> Host<S> {
 
     fn start_agent(&self) -> Result<(), String> {
         let program = self.program.as_ref();
-        let program = program.ok_or("Couldn’t find Mistle beside its settings.")?;
+        let program = program.ok_or(tr("Couldn’t find Mistle beside its settings."))?;
         let mut agent = std::process::Command::new(program)
             .spawn()
-            .map_err(|e| format!("Couldn’t start Mistle: {e}"))?;
+            .map_err(|e| tr_with("Couldn’t start Mistle: {0}", &[&e]))?;
         // Until somebody waits for it, one that quit stays in the list of processes.
         std::thread::spawn(move || agent.wait());
         Ok(())
@@ -472,9 +482,9 @@ impl Clip {
 
 /// Far more than one encoded picture takes.
 const MAX_PICTURE_BYTES: usize = 32 << 20;
-const ASKING: &str = "A save dialog is already open.";
-const GONE: &str = "The report is no longer available.";
-const NO_CARD: &str = "The saved postcard is no longer there.";
+const ASKING: &str = word("A save dialog is already open.");
+const GONE: &str = word("The report is no longer available.");
+const NO_CARD: &str = word("The saved postcard is no longer there.");
 
 fn tour_file(folder: &Path) -> PathBuf {
     folder.join("home-tour.json")
@@ -482,8 +492,8 @@ fn tour_file(folder: &Path) -> PathBuf {
 
 fn unsaved(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::AlreadyExists => NAME_TAKEN.into(),
-        _ => format!("Couldn’t save the clip: {e}"),
+        io::ErrorKind::AlreadyExists => tr(NAME_TAKEN).into(),
+        _ => tr_with("Couldn’t save the clip: {0}", &[&e]),
     }
 }
 
@@ -497,7 +507,7 @@ fn read_report(path: &Path) -> Result<String, String> {
     let plain = fs::symlink_metadata(path)
         .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_CRASH_REPORT_BYTES);
     let text = plain.then(|| fs::read_to_string(path).ok()).flatten();
-    text.ok_or(GONE.into())
+    text.ok_or(tr(GONE).into())
 }
 
 #[cfg(test)]

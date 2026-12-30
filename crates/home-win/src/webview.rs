@@ -61,6 +61,8 @@ mod win {
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
 
+    use effects_core::language::TURKISH;
+    use effects_core::tr;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_COLOR, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
         COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS,
@@ -71,6 +73,7 @@ mod win {
         ICoreWebView2Settings3, ICoreWebView2SharedBuffer,
     };
     use webview2_com::{
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler,
         CreateCoreWebView2ControllerCompletedHandler,
         CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
         NavigationStartingEventHandler, NewWindowRequestedEventHandler,
@@ -89,6 +92,7 @@ mod win {
     };
     use crate::bridge;
     use crate::protocol::{HostToUi, UiToHost, decode_webview_message, serialize_host_message};
+    use crate::words::script;
 
     struct CoTaskMem(*mut std::ffi::c_void);
     impl Drop for CoTaskMem {
@@ -128,11 +132,11 @@ mod win {
     /// Displays a friendly Win32 dialog explaining that WebView2 Runtime is missing and offers to
     /// open Microsoft's official Evergreen Runtime download link.
     pub fn prompt_missing_runtime(parent: Option<HWND>) {
-        let title = w!("Mistle");
-        let body = w!(
-            "Mistle Home requires Microsoft Edge WebView2 Runtime.\n\nOpen Microsoft’s official download page now?"
-        );
-        // SAFETY: Static NUL-terminated UTF-16 literals.
+        let body = to_wide_z(tr(
+            "Mistle Home requires Microsoft Edge WebView2 Runtime.\n\nOpen Microsoft’s official download page now?",
+        ));
+        let (body, title) = (PCWSTR(body.as_ptr()), w!("Mistle"));
+        // SAFETY: Both texts are NUL-terminated and outlive the call.
         let choice = unsafe { MessageBoxW(parent, body, title, MB_YESNO | MB_ICONINFORMATION) };
         if choice == IDYES {
             let _ = bridge::open_external_url(parent.unwrap_or_default(), WEBVIEW2_DOWNLOAD_URL);
@@ -593,10 +597,18 @@ mod win {
             }));
             let _ = webview.add_NavigationCompleted(&done_handler, &mut done_token);
 
-            let entry_w = to_wide_z(HOME_ENTRY_URL);
+            // The page may only load once its words are there.
+            let page = webview.clone();
+            let open = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                move |_, _| {
+                    let entry = to_wide_z(HOME_ENTRY_URL);
+                    page.Navigate(PCWSTR(entry.as_ptr()))
+                },
+            ));
+            let words = to_wide_z(&script(TURKISH));
             webview
-                .Navigate(PCWSTR(entry_w.as_ptr()))
-                .map_err(|e| format!("WebView2 Navigate failed: {e}"))?;
+                .AddScriptToExecuteOnDocumentCreated(PCWSTR(words.as_ptr()), &open)
+                .map_err(|e| format!("WebView2 AddScript failed: {e}"))?;
 
             Ok(host)
         }

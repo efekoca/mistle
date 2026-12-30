@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use effects_core::Language;
 use effects_core::panel::{Action, BreakLine, Panel, State, Status};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -39,7 +40,7 @@ use windows::core::{GUID, PCSTR, PCWSTR, PWSTR, w};
 
 use super::{
     Anchor, Check, Entry, MenuModel, TOOLTIP_MAX_UNITS, TRAY_ICON_GUID_U128,
-    add_with_guid_recovery, build_and_mask, encode_menu_label, encode_tooltip, format_tooltip,
+    add_with_guid_recovery, build_and_mask, encode_menu_labels, encode_tooltip, format_tooltip,
     is_dark_colorref, menu_theme_mode, plan_modify, readd_or_modify, render_icon, resolve_icon_dpi,
     supports_dark_menu_theme, unpack_anchor,
 };
@@ -174,6 +175,7 @@ impl Drop for OwnedMenu {
 }
 
 struct IconState {
+    language: Language,
     status: Status,
     break_line: Option<String>,
     sleeping: bool,
@@ -329,7 +331,10 @@ impl IconState {
         break_line: Option<String>,
     ) {
         let sleeping = status.state.sleeping(user_paused);
-        let tip_changed = self.status != status || self.break_line != break_line;
+        let language = Language::spoken();
+        let tip_changed = self.status != status
+            || self.break_line != break_line
+            || std::mem::replace(&mut self.language, language) != language;
         let icon_changed = self.sleeping != sleeping;
         self.status = status;
         self.break_line = break_line;
@@ -479,6 +484,7 @@ impl Tray {
             last_anchor: Cell::new(None),
             status_seq: Cell::new(0),
             icon: RefCell::new(IconState {
+                language: Language::spoken(),
                 status,
                 break_line,
                 sleeping,
@@ -770,8 +776,7 @@ fn build_menu(model: &MenuModel) -> io::Result<OwnedMenu> {
 
 fn build_menu_entries(entries: &[Entry], default_id: Option<u16>) -> io::Result<OwnedMenu> {
     let menu = OwnedMenu(unsafe { CreatePopupMenu() }.map_err(win32_to_io)?);
-    for (pos, entry) in entries.iter().enumerate() {
-        let mut wide;
+    for (pos, (entry, mut wide)) in entries.iter().zip(encode_menu_labels(entries)).enumerate() {
         let mut sub_menu = None;
         let mii = match entry {
             Entry::Separator => MENUITEMINFOW {
@@ -780,9 +785,8 @@ fn build_menu_entries(entries: &[Entry], default_id: Option<u16>) -> io::Result<
                 fType: MFT_SEPARATOR,
                 ..Default::default()
             },
-            Entry::Submenu { text, entries } => {
+            Entry::Submenu { entries, .. } => {
                 let sub = build_menu_entries(entries, None)?;
-                wide = encode_menu_label(text);
                 let handle = sub.0;
                 sub_menu = Some(sub);
                 MENUITEMINFOW {
@@ -793,8 +797,7 @@ fn build_menu_entries(entries: &[Entry], default_id: Option<u16>) -> io::Result<
                     ..Default::default()
                 }
             }
-            Entry::Item { text, check, id } => {
-                wide = encode_menu_label(text);
+            Entry::Item { check, id, .. } => {
                 let mut ftype = MFT_STRING;
                 if matches!(check, Check::Radio(_)) {
                     ftype |= MFT_RADIOCHECK;
@@ -856,7 +859,8 @@ mod tests {
             unsafe { GetMenuItemCount(Some(hmenu)) } as usize,
             entries.len()
         );
-        for (i, entry) in entries.iter().enumerate() {
+        let labels = encode_menu_labels(entries);
+        for (i, (entry, expected)) in entries.iter().zip(labels).enumerate() {
             let mut mii = MENUITEMINFOW {
                 cbSize: size_of::<MENUITEMINFOW>() as u32,
                 fMask: MIIM_ID | MIIM_STATE | MIIM_FTYPE | MIIM_SUBMENU,
@@ -865,17 +869,15 @@ mod tests {
             unsafe { GetMenuItemInfoW(hmenu, i as u32, true, &mut mii) }.expect("GetMenuItemInfoW");
             match entry {
                 Entry::Separator => assert!(mii.fType.contains(MFT_SEPARATOR)),
-                Entry::Submenu { text, entries } => {
+                Entry::Submenu { entries, .. } => {
                     assert!(!mii.hSubMenu.is_invalid());
-                    let expected = encode_menu_label(text);
                     assert_eq!(
                         read_menu_item_text(hmenu, i as u32),
                         String::from_utf16(&expected[..expected.len() - 1]).unwrap()
                     );
                     assert_hmenu_matches(mii.hSubMenu, entries, None);
                 }
-                Entry::Item { text, check, id } => {
-                    let expected = encode_menu_label(text);
+                Entry::Item { check, id, .. } => {
                     assert_eq!(
                         read_menu_item_text(hmenu, i as u32),
                         String::from_utf16(&expected[..expected.len() - 1]).unwrap()

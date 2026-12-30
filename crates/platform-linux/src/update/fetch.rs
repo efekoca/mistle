@@ -8,6 +8,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
+use effects_core::{tr, word};
+
 const AGENT: &str = concat!("Mistle/", env!("CARGO_PKG_VERSION"), " (Linux)");
 /// The time the new version gets to say its name.
 const TRIAL: Duration = Duration::from_secs(30);
@@ -101,7 +103,8 @@ pub fn text(url: &str, longest: u64) -> Result<String, String> {
 /// Has the program at `image` say its version, so that one this system can't run never takes the
 /// place of one it can.
 pub fn try_out(image: &Path, version: &str) -> Result<(), String> {
-    const WONT_RUN: &str = "The new version doesn’t run on this system, so Mistle kept this one.";
+    const WONT_RUN: &str =
+        word("The new version doesn’t run on this system, so Mistle kept this one.");
     allow_running(image).map_err(|e| super::replacing(image, &e))?;
     let mut trial = Command::new(image);
     trial.arg("--version").stdin(Stdio::null());
@@ -118,7 +121,7 @@ pub fn try_out(image: &Path, version: &str) -> Result<(), String> {
             {
                 thread::sleep(Duration::from_millis(50));
             }
-            child => break child.map_err(|_| WONT_RUN)?,
+            child => break child.map_err(|_| tr(WONT_RUN))?,
         }
     };
     while start.elapsed() < TRIAL {
@@ -127,14 +130,14 @@ pub fn try_out(image: &Path, version: &str) -> Result<(), String> {
             let said = String::from_utf8_lossy(&said.stdout).trim().to_owned();
             return match said == format!("Mistle {version}") {
                 true => Ok(()),
-                false => Err(WONT_RUN.into()),
+                false => Err(tr(WONT_RUN).into()),
             };
         }
         thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
     let _ = child.wait();
-    Err(WONT_RUN.into())
+    Err(tr(WONT_RUN).into())
 }
 
 fn allow_running(image: &Path) -> io::Result<()> {

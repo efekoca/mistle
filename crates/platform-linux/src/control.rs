@@ -14,7 +14,7 @@ use effects_core::preview::{self, Preview};
 use effects_core::recipe::Recipe;
 use effects_core::screens::DisplayKeys;
 use effects_core::weather::{Automatic, RestingWind, Weather};
-use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
+use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS, tr, tr_with, word};
 
 /// Beside the settings.
 const MEMORY: &str = "memory.json";
@@ -82,8 +82,9 @@ impl Control {
                 |path| Settings::recover_with_dock_default(path, true),
             )
             .map_err(|e| {
-                format!(
-                    "Couldn't read your settings. Check the file and restart Mistle to save changes. {e}"
+                tr_with(
+                    "Couldn't read your settings. Check the file and restart Mistle to save changes. {0}",
+                    &[&e],
                 )
             });
         let memories = path
@@ -97,7 +98,10 @@ impl Control {
             settings_error: saved.as_ref().err().cloned(),
             objects_error: None,
             memory_error: memories.as_ref().err().map(|e| {
-                format!("Couldn’t read your memory. Check {MEMORY} and restart Mistle. {e}")
+                tr_with(
+                    "Couldn’t read your memory. Check memory.json and restart Mistle. {0}",
+                    &[e],
+                )
             }),
             memories: memories.ok().flatten(),
             told: None,
@@ -144,7 +148,7 @@ impl Control {
         now: f64,
     ) -> Result<(), String> {
         if !supported(&command) {
-            return Err("Mistle can't do this on Linux yet.".into());
+            return Err(tr("Mistle can't do this on Linux yet.").into());
         }
         let command = match command {
             Command::HoldWind { share: None } => Command::HoldWind {
@@ -191,7 +195,7 @@ impl Control {
         &mut self,
         settle: impl FnOnce(&mut Memories) -> bool,
     ) -> Result<(), String> {
-        let told = self.told.clone().ok_or("There’s no memory to edit.")?;
+        let told = self.told.clone().ok_or(tr("There’s no memory to edit."))?;
         // A second click on an offer that is gone must not reach the card below it.
         self.edit_memory(|cards| cards.visible() == Some(&told) && settle(cards))
     }
@@ -204,14 +208,14 @@ impl Control {
     }
 
     pub fn edit_memory(&mut self, edit: impl FnOnce(&mut Memories) -> bool) -> Result<(), String> {
-        const NONE: &str = "Memories are unavailable.";
-        let path = self.path.as_ref().ok_or(NONE)?.with_file_name(MEMORY);
-        let mut next = self.memories.clone().ok_or(NONE)?;
+        const NONE: &str = word("Memories are unavailable.");
+        let path = self.path.as_ref().ok_or(tr(NONE))?.with_file_name(MEMORY);
+        let mut next = self.memories.clone().ok_or(tr(NONE))?;
         if !edit(&mut next) {
             return Ok(());
         }
         let saved = next.save(&path);
-        let saved = saved.map_err(|e| format!("Couldn’t save your memory. {e}"));
+        let saved = saved.map_err(|e| tr_with("Couldn’t save your memory. {0}", &[&e]));
         self.memory_error = saved.as_ref().err().cloned();
         if saved.is_ok() {
             self.memories = Some(next);
@@ -222,7 +226,7 @@ impl Control {
     /// Runs by what `next` says of the wallpaper once that is saved.
     pub fn keep_wallpaper(&mut self, next: &Settings) -> Result<(), String> {
         if self.path.is_none() {
-            return Err("Wallpaper settings are unavailable.".into());
+            return Err(tr("Wallpaper settings are unavailable.").into());
         }
         let copy = |to: &mut Settings| {
             to.wallpaper = next.wallpaper;
@@ -283,7 +287,10 @@ impl Control {
         let saved = self.saved.as_mut().map_err(|e| e.clone())?;
         edit(saved);
         let result = saved.save(path).map_err(|e| {
-            format!("Couldn't save your settings. Changes may be lost when Mistle quits. {e}")
+            tr_with(
+                "Couldn't save your settings. Changes may be lost when Mistle quits. {0}",
+                &[&e],
+            )
         });
         self.settings_error = result.as_ref().err().cloned();
         result
@@ -323,6 +330,7 @@ impl Control {
         let on = |key: &String| !s.screens_off.contains(key);
         ipc::State {
             version: ipc::VERSION,
+            language: Some(s.language),
             densities: ipc::names(&DENSITIES),
             winds: ipc::names(&WINDS),
             frame_rates: FRAME_RATES.to_vec(),
@@ -424,13 +432,13 @@ impl Control {
     fn paused_reason(&self, covered: bool) -> Option<&'static str> {
         let s = &self.settings;
         if s.paused {
-            Some("Effects are paused on every display.")
+            Some(tr("Effects are paused on every display."))
         } else if s.effects_break.is_some() {
-            Some("Paused for a break.")
+            Some(tr("Paused for a break."))
         } else if self.game {
-            Some("Paused while a game is active.")
+            Some(tr("Paused while a game is active."))
         } else {
-            covered.then_some("Paused while an app is in full screen.")
+            covered.then_some(tr("Paused while an app is in full screen."))
         }
     }
 
@@ -497,7 +505,8 @@ impl Control {
 fn supported(command: &Command) -> bool {
     matches!(
         command,
-        Command::SetDensity { .. }
+        Command::SetLanguage { .. }
+            | Command::SetDensity { .. }
             | Command::SetWind { .. }
             | Command::RestWind
             | Command::HoldWind { .. }

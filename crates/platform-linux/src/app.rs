@@ -27,7 +27,7 @@ use effects_core::star_path::Stage;
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::wallpaper::time::WallpaperTime;
 use effects_core::weather::Weather;
-use effects_core::{Rect, Settings};
+use effects_core::{Rect, Settings, tr, tr_with, word};
 use effects_render::cat::{Display, HourCache, display};
 use effects_render::piles::Ledger;
 use effects_render::{Snow, atlas::CozyBox, has_heap, object_windows, tree};
@@ -339,7 +339,7 @@ fn has_box(settings: &Settings) -> bool {
     settings.cat_enabled() && settings.cozy_box()
 }
 
-const NOT_NOW: &str = "Wait for snow to resume on a display, then try again.";
+const NOT_NOW: &str = word("Wait for snow to resume on a display, then try again.");
 
 /// How far snow has appeared `passed` seconds after it was at `seen`.
 fn faded(seen: f64, stays: bool, passed: f64) -> f64 {
@@ -410,6 +410,7 @@ struct App {
 }
 
 pub fn run(options: Options) -> Result<(), String> {
+    options.settings.language.speak();
     let ending = ending().map_err(|e| format!("signals: {e}"))?;
     // Another one may take over, which has to find the socket free.
     let runs = |path: &Path| ipc::is_heard(&path.with_file_name("agent.sock"));
@@ -450,8 +451,9 @@ pub fn run(options: Options) -> Result<(), String> {
         Err(e) => {
             let folder = options.path.as_deref().and_then(Path::parent);
             let folder = folder.unwrap_or(Path::new("")).display();
-            last_word(&format!(
-                "Mistle can’t use its settings folder, {folder}. Make sure it belongs to you, then start Mistle again."
+            last_word(&tr_with(
+                "Mistle can’t use its settings folder, {0}. Make sure it belongs to you, then start Mistle again.",
+                &[&folder],
             ));
             return Err(format!("couldn't open {folder}: {e}"));
         }
@@ -530,17 +532,17 @@ fn attend(
 ) -> Result<Option<PathBuf>, String> {
     let overlay = Overlay::connect().inspect_err(|_| {
         last_word(match std::env::var_os("WAYLAND_DISPLAY") {
-            None => "Mistle needs a Wayland session. Choose Plasma (Wayland) where you log in.",
-            Some(_) => "Mistle needs KDE Plasma or GNOME. This desktop can’t show it yet.",
+            None => tr("Mistle needs a Wayland session. Choose Plasma (Wayland) where you log in."),
+            Some(_) => tr("Mistle needs KDE Plasma or GNOME. This desktop can’t show it yet."),
         });
     })?;
     let straight = std::env::var_os(COPY).is_none();
     let connection = straight.then_some(overlay.connection());
     let painter = Painter::new(connection, overlay.card()).inspect_err(|e| {
         if !e.starts_with(SHORT) {
-            last_word(
+            last_word(tr(
                 "Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.",
-            );
+            ));
         }
     })?;
     let way = match painter.gpu.presenter {
@@ -869,7 +871,7 @@ impl App {
             update::Next::OpenPage => {
                 if let Err(e) = update::open_page() {
                     eprintln!("open the download page: {e}");
-                    self.tell(&format!("Get the new version from {}", update::PAGE));
+                    self.tell(&tr_with("Get the new version from {0}", &[&update::PAGE]));
                 }
             }
         }
@@ -888,7 +890,7 @@ impl App {
         let token = self.tray.as_ref().and_then(Tray::token);
         let failed = move |why| mailbox.post(Event::Homeless(why));
         if let Err(e) = home::open(tour, token, failed) {
-            self.tell(&format!("Settings couldn’t open: {e}"));
+            self.tell(&tr_with("Settings couldn’t open: {0}", &[&e]));
         }
     }
 
@@ -937,7 +939,7 @@ impl App {
         let (key, x) = self.target(screen)?;
         let output = self.outputs.iter().find(|(_, name)| *name == key);
         let fall = output.and_then(|(id, _)| self.falls.get(id));
-        let fall = fall.ok_or("Try again on a connected display.")?;
+        let fall = fall.ok_or(tr("Try again on a connected display."))?;
         let layer = self.control.settings().object_layer();
         let windows = object_windows(layer, &fall.local.windows);
         let still = self.around.session.reduce_motion;
@@ -968,7 +970,7 @@ impl App {
                 screen,
                 confirmed,
             } => match screen {
-                Some(_) => Err("Choose one display or all displays.".into()),
+                Some(_) => Err(tr("Choose one display or all displays.").into()),
                 None => (self.desktop).remove_snowballs(SnowballScope::All, confirmed),
             },
             Command::RemoveSnowballs {
@@ -1016,14 +1018,14 @@ impl App {
         let now = self.seconds(Instant::now());
         let mut lively = self.falls.values_mut().filter(|f| f.ready(now)).peekable();
         if lively.peek().is_none() {
-            return Err(NOT_NOW.into());
+            return Err(tr(NOT_NOW).into());
         }
         let started = lively.fold(false, |started, fall| {
             fall.plow.start(fall.room.size, fall.snow.dock());
             started | fall.plow.running()
         });
         if !started {
-            return Err("The snowplow needs a wider stretch of snow.".into());
+            return Err(tr("The snowplow needs a wider stretch of snow.").into());
         }
         Ok(())
     }
@@ -1066,12 +1068,12 @@ impl App {
         }
         let Some((id, plan)) = best else {
             return Err(match lively {
-                false => NOT_NOW,
+                false => tr(NOT_NOW),
                 true if gnome::here() => {
-                    "Hesper needs a little more space along the bottom of the screen."
+                    tr("Hesper needs a little more space along the bottom of the screen.")
                 }
                 true => {
-                    "Hesper needs a little more space on the panel or along the bottom of the screen."
+                    tr("Hesper needs a little more space on the panel or along the bottom of the screen.")
                 }
             }
             .into());
@@ -1124,14 +1126,14 @@ impl App {
             Command::DismissCrashReport { report_ms } => {
                 if let Some(reports) = &mut self.reports {
                     let dismissed = reports.dismiss(*report_ms);
-                    dismissed.map_err(|e| format!("Couldn’t dismiss the report. {e}"))?;
+                    dismissed.map_err(|e| tr_with("Couldn’t dismiss the report. {0}", &[&e]))?;
                 }
                 self.changed = true;
                 return Ok(());
             }
             Command::CheckForUpdates | Command::SetAutomaticChecks { .. } => {
                 let updates = self.updates.as_mut();
-                let updates = updates.ok_or("Updates are unavailable in this build.")?;
+                let updates = updates.ok_or(tr("Updates are unavailable in this build."))?;
                 self.changed = true;
                 if let Command::SetAutomaticChecks { on } = command {
                     return updates.set_automatic(on);
@@ -1155,6 +1157,7 @@ impl App {
         let settings = self.control.settings().clone();
         let forget = command.invalidates_snowball_undo();
         let result = self.control.apply(command, from, clock(), now);
+        self.control.settings().language.speak();
         if forget && (result.is_ok() || *self.control.settings() != settings) {
             self.desktop.forget_removal();
         }
@@ -1263,7 +1266,11 @@ impl App {
             .control
             .panel(&self.screens(), &balls, here, away, minute);
         let panel = panel.with_update(offer != Offer::None);
-        let shelf = if gnome::here() { "Dock" } else { "Panel" };
+        let shelf = if gnome::here() {
+            word("Dock Support")
+        } else {
+            word("Panel Support")
+        };
         let settings = self.control.settings();
         Shown::new(&panel, settings, self.control.cats, offer, shelf)
     }

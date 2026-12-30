@@ -2,12 +2,14 @@
 
 use std::time::{Duration, Instant};
 
+use effects_core::{tr, word};
+
 use super::App;
 
 /// The windows leave one after the other, and one of them may still be in front meanwhile.
 const SETTLE: Duration = Duration::from_secs(2);
 
-const HIDDEN: &str = "Everything else is hidden";
+const HIDDEN: &str = word("Everything else is hidden");
 
 pub struct Away {
     since: Instant,
@@ -37,11 +39,11 @@ impl App {
         self.changed = true;
         // GNOME's extension takes the key for itself.
         let how = if crate::gnome::here() || self.overlay.has_keyboard() {
-            "Press Esc to show it again."
+            tr("Press Esc to show it again.")
         } else {
-            "Choose Show Everything from the Mistle icon to bring it back."
+            tr("Choose Show Everything from the Mistle icon to bring it back.")
         };
-        self.tell(&format!("{HIDDEN}. {how}"));
+        self.tell(&format!("{}. {how}", tr(HIDDEN)));
     }
 
     pub fn show_else(&mut self) {
@@ -54,7 +56,7 @@ impl App {
             curtain.open(front);
         }
         if let Some(tray) = &self.tray {
-            tray.take_back(HIDDEN);
+            tray.take_back(tr(HIDDEN));
         }
         self.changed = true;
     }

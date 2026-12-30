@@ -183,6 +183,11 @@ body {
 }
 
 /* App Shell */
+.app-shell,
+.modal-root {
+  overflow-wrap: anywhere;
+}
+
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -382,7 +387,6 @@ body {
   background: var(--well);
   color: var(--soft);
   border: 1px solid var(--hair);
-  white-space: nowrap;
 }
 
 .top-rule {
@@ -424,6 +428,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.row > .btn {
+  flex-shrink: 0;
 }
 
 .row-wrap {
@@ -521,6 +529,15 @@ body {
 }
 
 /* Buttons */
+.btn,
+.seg-btn,
+.switch-row,
+.tree-gift-style-btn,
+.wp-tile {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -796,6 +813,7 @@ body {
 
 .seg-btn {
   position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -895,7 +913,8 @@ body {
 }
 
 .choice-row-label {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%;
   font-size: 13px;
   color: var(--ink);
 }
@@ -904,6 +923,10 @@ body {
   flex: 1 1 248px;
   min-width: 180px;
   max-width: 100%;
+}
+
+.tree-light-mode .choice-row-picker {
+  flex-basis: max-content;
 }
 
 /* Connection Screens */
@@ -1055,12 +1078,16 @@ body {
   min-width: 0;
   padding-left: 6px;
   padding-right: 6px;
-  white-space: nowrap;
 }
 
 .break-time-accent {
   color: var(--resume-time);
   font-weight: 700;
+}
+
+.break-custom-panel .text-input {
+  min-width: 92px;
+  width: auto;
 }
 
 .break-custom-panel {
@@ -1230,6 +1257,7 @@ body {
 
 .tour-progress {
   display: flex;
+  max-width: 55%;
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
@@ -1292,9 +1320,9 @@ body {
 }
 
 .tour-step {
+  min-width: 0;
   font-size: 12px;
   color: var(--soft);
-  white-space: nowrap;
 }
 
 .tour-visual {
@@ -1396,7 +1424,6 @@ body {
   color: var(--soft);
   background: var(--card);
   border: 1px solid var(--hair);
-  white-space: nowrap;
 }
 
 .tour-try-row {
@@ -1530,7 +1557,6 @@ body {
 .tree-gifts-summary {
   font-size: 12px;
   color: var(--soft);
-  white-space: nowrap;
 }
 
 .tree-footer-row {
@@ -1592,6 +1618,7 @@ body {
 
 .postcard-motion-badge {
   position: absolute;
+  max-width: calc(100% - 16px);
   bottom: 8px;
   left: 8px;
   padding: 3px 8px;
@@ -1682,7 +1709,8 @@ body {
 }
 
 .recipe-row-label {
-  flex: 0 0 82px;
+  min-width: 82px;
+  flex: 0 1 auto;
   font-size: 13px;
   color: var(--ink);
 }
@@ -1693,9 +1721,6 @@ body {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .recipe-copy-btn {
@@ -1718,13 +1743,14 @@ body {
 
 .recipe-try-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: 100%;
 }
 
 .recipe-code-input {
-  flex: 1 1 auto;
+  flex: 1 1 25ch;
   min-width: 0;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 13px;
@@ -2529,13 +2555,16 @@ body {
 }
 
 .tree-gift-styles {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .tree-gift-style-btn {
   display: flex;
+  flex: 1 1 0;
+  min-width: min-content;
+  overflow-wrap: break-word;
   flex-direction: column;
   align-items: center;
   gap: 3px;
@@ -2670,7 +2699,9 @@ body {
 }
 
 .wp-motion-pill .segments {
-  width: 184px;
+  width: max-content;
+  min-width: min(184px, 100%);
+  max-width: 100%;
   background: rgba(48, 66, 87, 0.85);
 }
 
@@ -2772,7 +2803,6 @@ body {
   font-weight: 600;
   font-size: 13px;
   margin-left: 6px;
-  white-space: nowrap;
 }
 
 .wp-selected-badge {
@@ -2781,7 +2811,6 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  white-space: nowrap;
 }
 
 .modal-dialog.preview-wide.is-fullscreen {

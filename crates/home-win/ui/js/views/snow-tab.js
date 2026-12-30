@@ -2,6 +2,7 @@
  * Tab 1 — Snow (Effects status + Break row, Snowfall controls, Displays, Windows & Taskbar).
  */
 
+import { tr, word } from "../words.js";
 import {
   FLAKE_MODES,
   FLAKE_SIZES,
@@ -25,22 +26,22 @@ import {
 } from "../dom.js";
 
 const RESTING_WIND_NOTE =
-  "Rises and settles through the day; stays steady on battery, in Power Saver, or with reduced motion.";
-const STEADY_WIND_NOTE = "Your wind stays the same all day.";
+  word("Rises and settles through the day; stays steady on battery, in Power Saver, or with reduced motion.");
+const STEADY_WIND_NOTE = word("Your wind stays the same all day.");
 const AUTOMATIC_NOTE =
-  "Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off.";
+  word("Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off.");
 const FLAKE_STYLE_HINT =
-  "Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out.";
+  word("Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out.");
 
 function getCustomBreakError(raw, limit) {
   const trimmed = String(raw || "").trim();
   if (!trimmed) return null;
   if (!/^\d+$/.test(trimmed)) {
-    return "Enter a whole number of minutes.";
+    return tr("Enter a whole number of minutes.");
   }
   const n = Number.parseInt(trimmed, 10);
   if (!Number.isSafeInteger(n) || n < 1 || n > limit) {
-    return `Enter a number from 1 to ${limit}.`;
+    return tr("Enter a number from 1 to {0}.", limit);
   }
   return null;
 }
@@ -68,7 +69,7 @@ function renderEffectsCard({ state, isDark, uiState, send, requestRender }) {
     uiState.customBreakOpen = false;
   }
 
-  const statusHeadline = stripStatusSaveSuffix(state.status) || "Snowing";
+  const statusHeadline = tr(stripStatusSaveSuffix(state.status) || word("Snowing"));
 
   const header = h(
     "div",
@@ -77,24 +78,24 @@ function renderEffectsCard({ state, isDark, uiState, send, requestRender }) {
     h(
       "div",
       { className: "effects-status-group" },
-      createNote("Status"),
+      createNote(tr("Status")),
       h("div", { className: "effects-status-text", text: statusHeadline })
     ),
     h(
       "div",
       { className: "effects-toggle-col" },
-      h("span", { className: "effects-toggle-label", text: "Effects", "aria-hidden": "true" }),
+      h("span", { className: "effects-toggle-label", text: tr("Effects"), "aria-hidden": "true" }),
       createSwitch({
         label: null,
         checked: !state.paused,
         inline: true,
         compact: true,
-        ariaLabel: "Enable Effects",
+        ariaLabel: tr("Enable Effects"),
         focusId: "snow-enable-effects",
         title:
           state.break_until_ms == null
-            ? "Pauses or resumes effects on every display without changing your wallpaper."
-            : "Turning effects on ends this break and clears any manual pause.",
+            ? tr("Pauses or resumes effects on every display without changing your wallpaper.")
+            : tr("Turning effects on ends this break and clears any manual pause."),
         onChange: (enabled) => send({ type: "set_paused", paused: !enabled }),
       })
     )
@@ -111,11 +112,11 @@ function renderEffectsCard({ state, isDark, uiState, send, requestRender }) {
   }
   if (state.paused_manually === true) {
     bodyItems.push(
-      createNote("Effects stay paused after the break. Turn Effects back on to resume now.")
+      createNote(tr("Effects stay paused after the break. Turn Effects back on to resume now."))
     );
   } else if (state.paused) {
     bodyItems.push(
-      createNote("Effects are hidden on every display. Your wallpaper stays as set.")
+      createNote(tr("Effects are hidden on every display. Your wallpaper stays as set."))
     );
   }
 
@@ -124,33 +125,37 @@ function renderEffectsCard({ state, isDark, uiState, send, requestRender }) {
 
 function renderBreakRow({ breakControls, uiState, send, requestRender }) {
   if (breakControls.endTime) {
+    const { endTime, pausedManually } = breakControls;
+    const status = pausedManually ? tr("Break ends at {0}", endTime) : tr("Effects resume at {0}", endTime);
+    const [before, after] = status.split(endTime);
     return h(
       "div",
       { className: "row-wrap" },
       h(
         "span",
         { className: "tabular", style: { fontSize: "12px", fontWeight: "500" } },
-        `${breakControls.statusLabel} `,
-        h("span", { className: "break-time-accent", text: breakControls.endTime })
+        before,
+        h("span", { className: "break-time-accent", text: endTime }),
+        after || null
       ),
-      createButton("End Break", {
+      createButton(tr("End Break"), {
         primary: true,
         compact: true,
         focusId: "break-end",
         icon: iconMask("timer", 15, 15),
         title: breakControls.pausedManually
-          ? "Ends the break; effects stay paused."
-          : "Resumes effects now.",
+          ? tr("Ends the break; effects stay paused.")
+          : tr("Resumes effects now."),
         onClick: () => send({ type: "end_break" }),
       })
     );
   }
 
   const presetButtons = breakControls.presets.map((minutes) =>
-    createButton(minutes === 60 ? "1 hour" : `${minutes} min`, {
+    createButton(minutes === 60 ? tr("1 hour") : tr("{0} min", minutes), {
       compact: true,
       focusId: `break-preset-${minutes}`,
-      ariaLabel: `Take a break for ${minutes} minutes`,
+      ariaLabel: tr("Take a break for {0} minutes", minutes),
       onClick: () => {
         uiState.customBreakOpen = false;
         send({ type: "start_break", minutes });
@@ -159,11 +164,11 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
   );
 
   presetButtons.push(
-    createButton("Custom…", {
+    createButton(tr("Custom…"), {
       compact: true,
       focusId: "break-custom-toggle",
       className: uiState.customBreakOpen ? "active" : "",
-      ariaLabel: "Choose a custom break duration",
+      ariaLabel: tr("Choose a custom break duration"),
       ariaExpanded: String(Boolean(uiState.customBreakOpen)),
       onClick: () => {
         uiState.customBreakOpen = !uiState.customBreakOpen;
@@ -180,7 +185,7 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
   const row = h(
     "div",
     { className: "col", style: { gap: "6px" } },
-    h("span", { className: "break-row-label", text: "Take a Break" }),
+    h("span", { className: "break-row-label", text: tr("Take a Break") }),
     h("div", { className: "break-preset-row" }, ...presetButtons)
   );
 
@@ -196,7 +201,7 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
       requestRender("break-custom-toggle");
     };
 
-    const startBtn = createButton("Start Break", {
+    const startBtn = createButton(tr("Start Break"), {
       primary: true,
       compact: true,
       disabled: parsedMinutes === null,
@@ -212,16 +217,17 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
       hidden: !initialError,
     });
 
+    const placeholder = tr("Minutes");
     const inputEl = h("input", {
       type: "text",
       inputMode: "numeric",
       className: "text-input tabular",
-      placeholder: "Minutes",
+      placeholder,
       value: uiState.customBreakInput,
-      "aria-label": `Break duration in minutes (1 to ${breakControls.limit})`,
+      "aria-label": tr("Break duration in minutes (1 to {0})", breakControls.limit),
       "aria-invalid": initialError ? "true" : null,
       "aria-describedby": "break-custom-error",
-      style: { width: "92px" },
+      size: placeholder.length,
       dataset: { focusId: "break-custom-input" },
       onInput: (e) => {
         uiState.customBreakInput = e.target.value;
@@ -253,14 +259,14 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
     row.appendChild(
       h(
         "div",
-        { className: "break-custom-panel", role: "group", "aria-label": "Custom break duration" },
-        createNote(`Enter 1 to ${breakControls.limit} minutes.`),
+        { className: "break-custom-panel", role: "group", "aria-label": tr("Custom break duration") },
+        createNote(tr("Enter 1 to {0} minutes.", breakControls.limit)),
         h(
           "div",
           { className: "row-actions" },
           inputEl,
           startBtn,
-          createButton("Cancel", {
+          createButton(tr("Cancel"), {
             ghost: true,
             compact: true,
             focusId: "break-custom-cancel",
@@ -279,7 +285,7 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
 }
 
 function renderSnowfallCard({ state, reduceMotion = false, send }) {
-  const items = [createHeading("Snow")];
+  const items = [createHeading(tr("Snow"))];
   const automatic = state.automatic_weather === true;
 
   if (state.snowfall != null) {
@@ -292,11 +298,11 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
             "span",
             { className: "row-start" },
             iconMask("fall", 18, 18),
-            h("span", { text: "Snowfall" })
+            h("span", { text: tr("Snowfall") })
           ),
           checked: state.snowfall,
           focusId: "snow-snowfall",
-          title: "Stops the falling snow and keeps everything else on the desktop.",
+          title: tr("Stops the falling snow and keeps everything else on the desktop."),
           onChange: (on) => send({ type: "set_snowfall", on }),
         }),
         createSwitch({
@@ -304,14 +310,14 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
             "span",
             { className: "row-start" },
             iconMask("weather", 18, 18),
-            h("span", { text: "Automatic" })
+            h("span", { text: tr("Automatic") })
           ),
           checked: automatic,
           ariaDescribedBy: "snow-automatic-note",
           focusId: "snow-automatic",
           onChange: (on) => send({ type: "set_automatic_weather", on }),
         }),
-        h("p", { id: "snow-automatic-note", className: "note", text: AUTOMATIC_NOTE })
+        h("p", { id: "snow-automatic-note", className: "note", text: tr(AUTOMATIC_NOTE) })
       )
     );
   }
@@ -321,9 +327,9 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     h(
       "div",
       { className: "col", style: { gap: "8px" } },
-      h("span", { className: "field-label", text: "Density", "aria-hidden": "true" }),
+      h("span", { className: "field-label", text: tr("Density"), "aria-hidden": "true" }),
       createSegments({
-        label: "Density",
+        label: tr("Density"),
         choices: state.densities || [],
         value: automatic ? null : state.density,
         allowReselect: state.snowfall === false || state.previewing,
@@ -339,11 +345,11 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     const mode = state.flake_mode;
     const flakeItems = [
       createChoiceRow({
-        label: "Snowflake Style",
+        label: tr("Snowflake Style"),
         choices: FLAKE_MODES,
         value: mode,
         focusPrefix: "snow-flake-mode",
-        title: FLAKE_STYLE_HINT,
+        title: tr(FLAKE_STYLE_HINT),
         onChange: (next) => {
           if (next !== mode) send({ type: "set_flake_mode", mode: next });
         },
@@ -353,11 +359,11 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     if (state.flake_size != null) {
       const natural = mode === "natural";
       const sizeHint = natural
-        ? "Choose Subtle or Rich to adjust crystal size."
-        : "Changes the size of crystals only.";
+        ? tr("Choose Subtle or Rich to adjust crystal size.")
+        : tr("Changes the size of crystals only.");
       flakeItems.push(
         createChoiceRow({
-          label: "Crystal Size",
+          label: tr("Crystal Size"),
           choices: FLAKE_SIZES,
           value: state.flake_size,
           disabled: natural,
@@ -375,8 +381,8 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     flakeItems.push(
       createNote(
         mode === "natural" && state.flake_size != null
-          ? "Natural uses only soft flakes. Choose Subtle or Rich to adjust crystal size."
-          : FLAKE_STYLE_HINT
+          ? tr("Natural uses only soft flakes. Choose Subtle or Rich to adjust crystal size.")
+          : tr(FLAKE_STYLE_HINT)
       )
     );
     items.push(h("div", { className: "col top-rule", style: { gap: "8px" } }, ...flakeItems));
@@ -387,10 +393,10 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   const resting = automatic ? null : state.wind_resting;
   if (resting === true) {
     windHeaderRight.push(
-      createButton("Keep Steady", {
+      createButton(tr("Keep Steady"), {
         compact: true,
         focusId: "snow-wind-mode",
-        title: "Keeps the breeze as it is now, all day.",
+        title: tr("Keeps the breeze as it is now, all day."),
         onClick: () => {
           if (state.wind_held == null) {
             send({ type: "set_wind", name: state.wind });
@@ -402,10 +408,10 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     );
   } else if (resting === false && !state.previewing) {
     windHeaderRight.push(
-      createButton("Let It Rest", {
+      createButton(tr("Let It Rest"), {
         compact: true,
         focusId: "snow-wind-mode",
-        title: "Returns to a breeze that rises and settles through the day.",
+        title: tr("Returns to a breeze that rises and settles through the day."),
         onClick: () => send({ type: "rest_wind" }),
       })
     );
@@ -415,10 +421,10 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   const windBadgeText =
     resting === true
       ? windHeldBySystem
-        ? "Held"
-        : "Varying"
+        ? tr("Held")
+        : tr("Varying")
       : resting === false
-        ? "Steady"
+        ? tr("Steady")
         : null;
 
   const windBadge = windBadgeText
@@ -428,7 +434,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
         text: windBadgeText,
         title:
           resting === true && windHeldBySystem
-            ? "Wind stays steady while Power Saver or reduced motion is active."
+            ? tr("Wind stays steady while Power Saver or reduced motion is active.")
             : null,
       })
     : null;
@@ -440,13 +446,13 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
       h(
         "div",
         { className: "row-start", style: { gap: "6px" } },
-        h("span", { className: "field-label", text: "Wind", "aria-hidden": "true" }),
+        h("span", { className: "field-label", text: tr("Wind"), "aria-hidden": "true" }),
         windBadge
       ),
       ...windHeaderRight
     ),
     createSegments({
-      label: "Wind",
+      label: tr("Wind"),
       choices: state.winds || [],
       value: automatic ? null : state.wind,
       allowReselect: resting || state.wind_held || state.previewing,
@@ -458,20 +464,20 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   ];
 
   if (resting === true) {
-    windNodes.push(createNote(RESTING_WIND_NOTE));
+    windNodes.push(createNote(tr(RESTING_WIND_NOTE)));
   } else if (resting === false && !state.previewing) {
-    windNodes.push(createNote(STEADY_WIND_NOTE));
+    windNodes.push(createNote(tr(STEADY_WIND_NOTE)));
   }
   items.push(h("div", { className: "col top-rule", style: { gap: "8px" } }, ...windNodes));
 
   // Frame Rate
   const fpsNotes = [];
   if (state.fps === 60) {
-    fpsNotes.push("60 fps uses more battery.");
+    fpsNotes.push(tr("60 fps uses more battery."));
   }
   if (state.power_saving) {
     fpsNotes.push(
-      "Snowfall is lighter to save power while your PC is on battery or in Power Saver."
+      tr("Snowfall is lighter to save power while your PC is on battery or in Power Saver.")
     );
   }
 
@@ -480,13 +486,13 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
       "div",
       { className: "col top-rule", style: { gap: "6px" } },
       createChoiceRow({
-        label: "Frame Rate",
+        label: tr("Frame Rate"),
         choices: state.frame_rates || [15, 20, 30, 60],
         value: state.fps,
         focusPrefix: "snow-fps",
-        title: "Sets how often snow updates each second.",
+        title: tr("Sets how often snow updates each second."),
         getValue: (v) => v,
-        getTitle: (v) => `${v} fps`,
+        getTitle: (v) => tr("{0} fps", v),
         onChange: (fps) => send({ type: "set_fps", fps }),
       }),
       fpsNotes.length > 0 ? createNote(fpsNotes.join(" ")) : null
@@ -521,7 +527,7 @@ function renderDisplaysCard({ state, send }) {
       createSwitch({
         label: labelContent,
         checked: Boolean(screen.on),
-        ariaLabel: `Show snow on ${displayName}`,
+        ariaLabel: tr("Show snow on {0}", displayName),
         ariaDescribedBy: pausedNoteId,
         focusId: `snow-screen:${screen.key}`,
         onChange: (on) => send({ type: "set_screen", key: screen.key, on }),
@@ -538,25 +544,25 @@ function renderDisplaysCard({ state, send }) {
 
   return createCard(
     "gap-4",
-    createHeading("Displays"),
+    createHeading(tr("Displays")),
     ...rows,
-    createNote("Each display keeps its snow while it’s off.")
+    createNote(tr("Each display keeps its snow while it’s off."))
   );
 }
 
 function windowSnowNote(percent) {
   if (percent === 0) {
-    return "Snow disappears in front of your windows and stays full on the desktop.";
+    return tr("Snow disappears in front of your windows and stays full on the desktop.");
   }
   if (percent === 100) {
-    return "Snow is as bright in front of your windows as on the desktop.";
+    return tr("Snow is as bright in front of your windows as on the desktop.");
   }
-  return "Snow fades in front of your windows and stays full on the desktop.";
+  return tr("Snow fades in front of your windows and stays full on the desktop.");
 }
 
 function renderReadingComfort({ state, uiState, send, getLatestState, requestRender }) {
   let percent = uiState.windowSnowDraft ?? state.window_snow;
-  const value = h("span", { className: "tabular", text: `${percent}%` });
+  const value = h("span", { className: "tabular", text: tr("{0}%", percent) });
   const note = h("p", {
     className: "note",
     style: { marginTop: "4px" },
@@ -585,17 +591,17 @@ function renderReadingComfort({ state, uiState, send, getLatestState, requestRen
     max: 100,
     step: 5,
     value: percent,
-    "aria-label": "Reading Comfort",
-    "aria-valuetext": `${percent} percent`,
-    title: "Sets how much snow shows in front of windows on every display.",
+    "aria-label": tr("Reading Comfort"),
+    "aria-valuetext": tr("{0} percent", percent),
+    title: tr("Sets how much snow shows in front of windows on every display."),
     dataset: { focusId: "snow-window-snow" },
     onInput: (e) => {
       const next = Number.parseInt(e.target.value, 10);
       if (next === percent) return;
       percent = next;
-      value.textContent = `${next}%`;
+      value.textContent = tr("{0}%", next);
       note.textContent = windowSnowNote(next);
-      e.target.setAttribute("aria-valuetext", `${next} percent`);
+      e.target.setAttribute("aria-valuetext", tr("{0} percent", next));
       uiState.windowSnowDraft = next;
       keepDraftUntilAnswersStop();
       send({ type: "set_window_snow", percent: next });
@@ -608,15 +614,15 @@ function renderReadingComfort({ state, uiState, send, getLatestState, requestRen
     h(
       "div",
       { className: "row field-label", "aria-hidden": "true" },
-      h("span", { text: "Reading Comfort" }),
+      h("span", { text: tr("Reading Comfort") }),
       value
     ),
     slider,
     h(
       "div",
       { className: "row note", "aria-hidden": "true" },
-      h("span", { text: "No Snow" }),
-      h("span", { text: "Full Snow" })
+      h("span", { text: tr("No Snow") }),
+      h("span", { text: tr("Full Snow") })
     ),
     note
   );
@@ -632,11 +638,11 @@ function renderWindowsTaskbarCard({ state, uiState, send, getLatestState, reques
       "span",
       { className: "row-start" },
       iconMask("window", 18, 18),
-      h("span", { text: "Keep Windows Clean" })
+      h("span", { text: tr("Keep Windows Clean") })
     ),
     checked: Boolean(state.keep_windows_clean),
     focusId: "snow-keep-windows-clean",
-    title: "Snow stops settling on windows.",
+    title: tr("Snow stops settling on windows."),
     onChange: (on) => send({ type: "set_keep_windows_clean", on }),
   });
 
@@ -646,24 +652,24 @@ function renderWindowsTaskbarCard({ state, uiState, send, getLatestState, reques
       "span",
       { className: "row-start" },
       iconMask("dock", 18, 18),
-      h("span", { text: "Taskbar Support" })
+      h("span", { text: tr("Taskbar Support") })
     ),
     checked: taskbarOn,
     focusId: "snow-taskbar-support",
-    title: "Snow settles along the top edge of the Windows taskbar.",
+    title: tr("Snow settles along the top edge of the Windows taskbar."),
     onChange: (on) => send({ type: "set_dock_support", on }),
   });
 
   return createCard(
     "gap-12",
-    createHeading("Windows & Taskbar"),
+    createHeading(tr("Windows & Taskbar")),
     reading,
     h(
       "div",
       { className: reading ? "col top-rule" : "col", style: { gap: "4px" } },
       keepClean,
       createNote(
-        "Snow falls off your windows. New snow settles on the taskbar and the bottom of the screen instead.",
+        tr("Snow falls off your windows. New snow settles on the taskbar and the bottom of the screen instead."),
         "note-indented"
       )
     ),
@@ -672,7 +678,7 @@ function renderWindowsTaskbarCard({ state, uiState, send, getLatestState, reques
       { className: "col top-rule", style: { gap: "4px" } },
       taskbar,
       createNote(
-        "Snow settles along the top edge of the Windows taskbar and adjusts automatically when the taskbar auto-hides or moves.",
+        tr("Snow settles along the top edge of the Windows taskbar and adjusts automatically when the taskbar auto-hides or moves."),
         "note-indented"
       )
     )

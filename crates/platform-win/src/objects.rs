@@ -30,7 +30,7 @@ use effects_core::ipc::{self, Snowballs};
 use effects_core::memory::Memories;
 use effects_core::objects::{Desk, Desks, Objects, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
-use effects_core::{ObjectLayer, Rect, SnowmanStyle};
+use effects_core::{ObjectLayer, Rect, SnowmanStyle, tr, tr_with};
 #[cfg(test)]
 use effects_render::{faded_at, object_windows};
 
@@ -85,13 +85,13 @@ pub fn snowball_screen_for_monitors(
 ) -> Result<(String, f64), &'static str> {
     let Some(req_key) = requested else {
         let Some((cx, cy)) = cursor_px else {
-            return Err("Try again on a connected display.");
+            return Err(tr("Try again on a connected display."));
         };
         let Some(m) = monitors
             .iter()
             .find(|m| m.monitor.frame.contains_point(cx, cy))
         else {
-            return Err("Try again on a connected display.");
+            return Err(tr("Try again on a connected display."));
         };
         if !off.iter().any(|k| k == &m.key) {
             return Ok((m.key.clone(), m.monitor.pixel_point_to_local(cx, cy)[0]));
@@ -100,7 +100,7 @@ pub fn snowball_screen_for_monitors(
             .iter()
             .find(|other| !off.iter().any(|k| k == &other.key))
         else {
-            return Err("Turn on a display in Snow first.");
+            return Err(tr("Turn on a display in Snow first."));
         };
         return Ok((
             fallback.key.clone(),
@@ -108,10 +108,10 @@ pub fn snowball_screen_for_monitors(
         ));
     };
     let Some(m) = monitors.iter().find(|m| m.key == req_key) else {
-        return Err("The selected display is no longer connected.");
+        return Err(tr("The selected display is no longer connected."));
     };
     if off.iter().any(|k| k == &m.key) {
-        return Err("Turn on the selected display in Snow first.");
+        return Err(tr("Turn on the selected display in Snow first."));
     }
     let x = match cursor_px {
         Some((cx, cy)) if m.monitor.frame.contains_point(cx, cy) => {
@@ -152,34 +152,17 @@ pub fn local_calendar_from_ymd(year: u16, month: u16, day: u16, unix_seconds: u6
     }
 }
 
-/// Formats the English confirmation prompt for removing snowballs and snowmen from a display.
-pub fn format_remove_prompt(counts: Snowballs) -> String {
-    let balls = if counts.loose == 1 {
-        "1 snowball".to_owned()
-    } else {
-        format!("{} snowballs", counts.loose)
-    };
-    let stacks = if counts.snowmen == 1 {
-        "1 snowman".to_owned()
-    } else {
-        format!("{} snowmen", counts.snowmen)
-    };
-    match (counts.loose, counts.snowmen) {
-        (0, 0) => "Remove snowballs and snowmen from this display?".to_owned(),
-        (_, 0) => format!("Remove {balls} from this display?"),
-        (0, _) => format!("Remove {stacks} from this display?"),
-        _ => format!("Remove {balls} and {stacks} from this display?"),
-    }
-}
-
 fn read_error(error: &std::io::Error) -> String {
-    format!("Couldn’t read desktop positions. Check objects.json and restart Mistle. {error}")
+    tr_with(
+        "Couldn’t read desktop positions. Check objects.json and restart Mistle. {0}",
+        &[error],
+    )
 }
 
 fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
     objects
         .save(&path)
-        .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
+        .map_err(|e| tr_with("Couldn’t save desktop positions. {0}", &[&e]))
 }
 
 enum OwnedScope {
@@ -331,8 +314,9 @@ impl DesktopStore {
                         path: Some(path),
                         profile: None,
                         visible: None,
-                        error: Some(format!(
-                            "Couldn’t read your memory. Check memory.json and restart Mistle. {e}"
+                        error: Some(tr_with(
+                            "Couldn’t read your memory. Check memory.json and restart Mistle. {0}",
+                            &[&e],
                         )),
                     },
                 }
@@ -462,7 +446,7 @@ impl DesktopStore {
             };
             (result, error_changed, resync_disk)
         }) else {
-            return Err("Desktop positions can’t be saved right now.".into());
+            return Err(tr("Desktop positions can’t be saved right now.").into());
         };
         if resync_disk {
             self.save_async();
@@ -623,7 +607,7 @@ impl DesktopStore {
             |desks| {
                 let (path, mut objects) = desks
                     .to_save()
-                    .ok_or("Desktop positions can’t be saved right now.")?;
+                    .ok_or(tr("Desktop positions can’t be saved right now."))?;
                 objects.reset_tree_positions();
                 Ok(((path, objects), ()))
             },
@@ -648,7 +632,7 @@ impl DesktopStore {
             },
             |desks, (scope, expected)| {
                 if scope.as_scope().counts(desks) != expected {
-                    return Err("The snowballs changed. Please try again.".into());
+                    return Err(tr("The snowballs changed. Please try again.").into());
                 }
                 desks.clear(scope.as_scope());
                 Ok(())
@@ -697,7 +681,7 @@ impl DesktopStore {
                         state.error = None;
                     }
                     Err(e) => {
-                        state.error = Some(format!("Couldn’t save your memory. {e}"));
+                        state.error = Some(tr_with("Couldn’t save your memory. {0}", &[&e]));
                     }
                 }
             }
@@ -721,9 +705,12 @@ impl DesktopStore {
     pub fn edit_memory(&self, keep: bool) -> Result<(), String> {
         let shown = {
             let state = self.inner.memory.lock().unwrap();
-            let shown = state.visible.clone().ok_or("There’s no memory to edit.")?;
+            let shown = state
+                .visible
+                .clone()
+                .ok_or(tr("There’s no memory to edit."))?;
             if state.path.is_none() || state.profile.is_none() {
-                return Err("Memories are unavailable.".into());
+                return Err(tr("Memories are unavailable.").into());
             }
             shown
         };
@@ -734,7 +721,7 @@ impl DesktopStore {
             }
             if keep { cards.keep() } else { cards.forget() }
         }) {
-            return Err("Memories are unavailable.".into());
+            return Err(tr("Memories are unavailable.").into());
         }
         Ok(())
     }
@@ -1082,63 +1069,6 @@ mod tests {
         let feb28_common = local_calendar_from_ymd(2025, 2, 28, 0);
         let mar01_common = local_calendar_from_ymd(2025, 3, 1, 0);
         assert_eq!(mar01_common.day, feb28_common.day + 1);
-
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 0,
-                snowmen: 0
-            }),
-            "Remove snowballs and snowmen from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 1,
-                snowmen: 0
-            }),
-            "Remove 1 snowball from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 3,
-                snowmen: 0
-            }),
-            "Remove 3 snowballs from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 0,
-                snowmen: 1
-            }),
-            "Remove 1 snowman from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 0,
-                snowmen: 2
-            }),
-            "Remove 2 snowmen from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 1,
-                snowmen: 1
-            }),
-            "Remove 1 snowball and 1 snowman from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 2,
-                snowmen: 1
-            }),
-            "Remove 2 snowballs and 1 snowman from this display?"
-        );
-        assert_eq!(
-            format_remove_prompt(Snowballs {
-                loose: 1,
-                snowmen: 4
-            }),
-            "Remove 1 snowball and 4 snowmen from this display?"
-        );
     }
 
     #[test]

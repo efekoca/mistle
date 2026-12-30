@@ -3,6 +3,7 @@
  * Matches WallpaperSection.swift, WallpaperPreview.swift, and AuroraPreview.swift.
  */
 
+import { tr, word } from "../words.js";
 import { wallpaperPreviewEntry, wallpaperPreviewUrl } from "../assets.js";
 import { AuroraWebGLPreview, isWebGL2Available } from "../aurora-gl.js";
 import { sendSetPreviewMode, sendSetWallpaperTime } from "../bridge.js";
@@ -44,12 +45,16 @@ import {
 } from "../dom.js";
 
 const PREVIEW_TIMES = [
-  { id: "day", title: "Day" },
-  { id: "night", title: "Night" },
+  { id: "day", title: word("Day") },
+  { id: "night", title: word("Night") },
 ];
 
 const BACK_AS_STILL =
-  "Turning it off brings a slideshow or Windows Spotlight back as a still picture.";
+  word("Turning it off brings a slideshow or Windows Spotlight back as a still picture.");
+
+function previewLabel(title, time) {
+  return time === "day" ? tr("{0}, day preview", title) : tr("{0}, night preview", title);
+}
 
 export function renderWallpaperTab({
   state,
@@ -70,41 +75,42 @@ export function renderWallpaperTab({
   if (state.wallpaper) {
     if (wallpaperTimeMode === "day") {
       wpNote =
-        "Always shows the daytime scene. Turn Winter Wallpaper off to restore your previous pictures.";
+        tr("Always shows the daytime scene. Turn Winter Wallpaper off to restore your previous pictures.");
     } else if (wallpaperTimeMode === "night") {
       wpNote =
-        "Always shows the night scene at any hour. Turn Winter Wallpaper off to restore your previous pictures.";
+        tr("Always shows the night scene at any hour. Turn Winter Wallpaper off to restore your previous pictures.");
     } else {
       wpNote =
-        "The wallpaper changes with the time of day. Turn it off to restore your previous pictures.";
+        tr("The wallpaper changes with the time of day. Turn it off to restore your previous pictures.");
     }
   } else if (scenes.length > 0 && !caps.canApply) {
-    wpNote = "You can still preview and save a scene without changing your desktop.";
+    wpNote = tr("You can still preview and save a scene without changing your desktop.");
   } else if (scenes.length > 0) {
     if (wallpaperTimeMode === "day") {
-      wpNote = `Always Day is saved. Turn on Winter Wallpaper to keep the daytime scene on every display. ${BACK_AS_STILL}`;
+      wpNote = tr("Always Day is saved. Turn on Winter Wallpaper to keep the daytime scene on every display.");
     } else if (wallpaperTimeMode === "night") {
-      wpNote = `Always Night is saved. Turn on Winter Wallpaper to keep the night scene on every display. ${BACK_AS_STILL}`;
+      wpNote = tr("Always Night is saved. Turn on Winter Wallpaper to keep the night scene on every display.");
     } else {
-      wpNote = `Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display. ${BACK_AS_STILL}`;
+      wpNote = tr("Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display.");
     }
+    wpNote += " " + tr(BACK_AS_STILL);
   } else if (state.wallpaper_available) {
     wpNote =
-      "Changes with the time of day. Turning it off restores your previous desktop pictures.";
+      tr("Changes with the time of day. Turning it off restores your previous desktop pictures.");
   } else if (!state.wallpaper_blocker) {
-    wpNote = "This build has no wallpapers bundled yet.";
+    wpNote = tr("This build has no wallpapers bundled yet.");
   }
 
   nodes.push(
     createCard(
       "gap-4",
-      createHeading("Wallpaper"),
+      createHeading(tr("Wallpaper")),
       createSwitch({
-        label: "Winter Wallpaper",
+        label: tr("Winter Wallpaper"),
         checked: Boolean(state.wallpaper),
         disabled: !caps.canToggle,
         focusId: "wp-toggle",
-        title: "Puts the winter wallpaper on every display.",
+        title: tr("Puts the winter wallpaper on every display."),
         onChange: (on) => send({ type: "set_wallpaper", on }),
       }),
       scenes.length > 0 || state.wallpaper_available
@@ -112,13 +118,13 @@ export function renderWallpaperTab({
             "div",
             { className: "top-rule" },
             createChoiceRow({
-              label: "Time of Day",
+              label: tr("Time of Day"),
               choices: WALLPAPER_TIMES,
               value: wallpaperTimeMode,
               disabled: caps.changing,
               focusPrefix: "wp-time-mode",
               title:
-                "Follow the clock automatically, or keep the wallpaper locked to daytime or night.",
+                tr("Follow the clock automatically, or keep the wallpaper locked to daytime or night."),
               onChange: (next) => {
                 if (!caps.changing && next !== wallpaperTimeMode) {
                   if (next === "day" || next === "night") {
@@ -188,8 +194,8 @@ export function renderWallpaperTab({
     const heroImg = h("img", {
       className: "wp-hero-img",
       src: heroUrl,
-      alt: `${currentScene.title}, ${previewTime} preview`,
-      title: `Enlarge ${currentScene.title}`,
+      alt: previewLabel(tr(currentScene.title), previewTime),
+      title: tr("Enlarge {0}", tr(currentScene.title)),
       crossOrigin: "anonymous",
       draggable: "false",
       style: { cursor: "pointer" },
@@ -205,8 +211,8 @@ export function renderWallpaperTab({
         {
           type: "button",
           className: "wp-expand-btn",
-          "aria-label": `Enlarge ${currentScene.title}`,
-          title: `Enlarge ${currentScene.title}`,
+          "aria-label": tr("Enlarge {0}", tr(currentScene.title)),
+          title: tr("Enlarge {0}", tr(currentScene.title)),
           dataset: { focusId: "wp-enlarge-hero" },
           onClick: (e) => {
             e.stopPropagation();
@@ -240,7 +246,7 @@ export function renderWallpaperTab({
       {
         className: caps.canSelectScene ? "wp-gallery" : "wp-gallery disabled",
         role: "radiogroup",
-        "aria-label": "Winter scene",
+        "aria-label": tr("Winter scene"),
       },
       ...scenes.map((scene, idx) => {
         const active = scene.id === selectedId;
@@ -311,7 +317,7 @@ export function renderWallpaperTab({
               draggable: "false",
             })
           ),
-          h("span", { className: "wp-tile-title", text: scene.title })
+          h("span", { className: "wp-tile-title", text: tr(scene.title) })
         );
         tileButtons.push(tileBtn);
         return h(
@@ -323,8 +329,8 @@ export function renderWallpaperTab({
             {
               type: "button",
               className: "wp-expand-btn small wp-tile-expand-hover",
-              "aria-label": `Enlarge ${scene.title}`,
-              title: `Enlarge ${scene.title}`,
+              "aria-label": tr("Enlarge {0}", tr(scene.title)),
+              title: tr("Enlarge {0}", tr(scene.title)),
               dataset: { focusId: `wp-enlarge:${scene.id}` },
               onClick: (e) => {
                 e.stopPropagation();
@@ -364,16 +370,16 @@ export function renderWallpaperTab({
           h(
             "div",
             { className: "row card-header-row" },
-            createHeading("Preview Lighting"),
+            createHeading(tr("Preview Lighting")),
             h(
               "div",
               { style: { width: "148px" } },
               createSegments({
-                label: "Preview Lighting",
+                label: tr("Preview Lighting"),
                 choices: PREVIEW_TIMES,
                 value: previewTime,
                 focusPrefix: "wp-time",
-                title: "Only previews day or night thumbnails here without changing your desktop.",
+                title: tr("Only previews day or night thumbnails here without changing your desktop."),
                 onChange: (next) => {
                   uiState.wallpaperTime = next;
                   uiState.wallpaperTimeUserSet = true;
@@ -383,7 +389,7 @@ export function renderWallpaperTab({
             )
           ),
           createNote(
-            "Changes these previews only, not your desktop.",
+            tr("Changes these previews only, not your desktop."),
             "wp-preview-caption"
           )
         ),
@@ -396,13 +402,13 @@ export function renderWallpaperTab({
   // 3. Scene Motion card
   if (caps.selected && caps.motion !== null) {
     const sceneMeta = SCENE_BY_ID[caps.selected];
-    let motionNote;
+    let motionNote = tr(sceneMeta.motionDescription) + " ";
     if (wallpaperTimeMode === "day") {
-      motionNote = `${sceneMeta.motionDescription} The lights stay out while Time of Day is set to Day. Reduced motion keeps the scene still.`;
+      motionNote += tr("The lights stay out while Time of Day is set to Day. Reduced motion keeps the scene still.");
     } else if (wallpaperTimeMode === "night") {
-      motionNote = `${sceneMeta.motionDescription} The lights stay on at any hour while Time of Day is set to Night. Reduced motion keeps the scene still.`;
+      motionNote += tr("The lights stay on at any hour while Time of Day is set to Night. Reduced motion keeps the scene still.");
     } else {
-      motionNote = `${sceneMeta.motionDescription} Reduced motion keeps the scene still.`;
+      motionNote += tr("Reduced motion keeps the scene still.");
     }
     const motionItems = [
       h(
@@ -411,7 +417,7 @@ export function renderWallpaperTab({
         h(
           "div",
           { className: "row-start" },
-          createHeading("Scene Motion")
+          createHeading(tr("Scene Motion"))
         ),
         createSwitch({
           label: null,
@@ -419,9 +425,9 @@ export function renderWallpaperTab({
           compact: true,
           checked: Boolean(caps.motion),
           disabled: caps.changing,
-          ariaLabel: `Scene Motion, ${sceneMeta.title}`,
+          ariaLabel: tr("Scene Motion, {0}", tr(sceneMeta.title)),
           focusId: "wp-motion-switch",
-          title: `Turns motion on or off for all supported scenes. ${motionNote}`,
+          title: tr("Turns motion on or off for all supported scenes.") + " " + motionNote,
           onChange: (on) => send({ type: "set_wallpaper_motion", on }),
         })
       ),
@@ -434,19 +440,19 @@ export function renderWallpaperTab({
           "div",
           { className: "col top-rule", style: { gap: "6px" } },
           createChoiceRow({
-            label: "Motion Level",
+            label: tr("Motion Level"),
             choices: MOTION_LEVELS,
             value: state.wallpaper_motion_level,
             disabled: !caps.canSelectMotionLevel,
             focusPrefix: "wp-motion-level",
-            title: "Saves the motion level for all supported scenes.",
+            title: tr("Saves the motion level for all supported scenes."),
             onChange: (level) => {
               if (caps.canSelectMotionLevel && level !== state.wallpaper_motion_level) {
                 send({ type: "set_wallpaper_motion_level", level });
               }
             },
           }),
-          createNote("All supported scenes share these settings. Try them in the enlarged preview.")
+          createNote(tr("All supported scenes share these settings. Try them in the enlarged preview."))
         )
       );
     }
@@ -457,19 +463,19 @@ export function renderWallpaperTab({
           "div",
           { className: "col top-rule", style: { gap: "4px" } },
           createSwitch({
-            label: "Extra Details",
+            label: tr("Extra Details"),
             checked: Boolean(state.wallpaper_motion_details),
             disabled: !caps.canSelectMotionDetails,
-            ariaLabel: `Extra Details, ${sceneMeta.title}`,
+            ariaLabel: tr("Extra Details, {0}", tr(sceneMeta.title)),
             focusId: "wp-motion-details",
-            title: `Applies to all supported scenes. ${sceneMeta.detailsDescription}`,
+            title: tr("Applies to all supported scenes.") + " " + tr(sceneMeta.detailsDescription),
             onChange: (on) => {
               if (caps.canSelectMotionDetails && on !== state.wallpaper_motion_details) {
                 send({ type: "set_wallpaper_motion_details", on });
               }
             },
           }),
-          createNote(sceneMeta.detailsDescription)
+          createNote(tr(sceneMeta.detailsDescription))
         )
       );
     }
@@ -609,7 +615,6 @@ export function openWallpaperPreviewModal({
   });
 
   openDialog({
-    ariaLabel: "Wallpaper preview",
     className: "dark-surface preview-wide",
     backdropClassName: "preview-backdrop",
     focusContainerOnPointer: true,
@@ -802,7 +807,6 @@ export function openWallpaperPreviewModal({
       const overlaySlot = h("div");
       const fallbackNote = h("div", {
         className: "wp-placeholder",
-        text: "Preview unavailable",
         hidden: true,
       });
 
@@ -810,7 +814,6 @@ export function openWallpaperPreviewModal({
         "div",
         {
           className: "wp-preview-viewport",
-          title: "Scroll or double-click to zoom. Drag to pan.",
         },
         layerEl,
         fallbackNote,
@@ -853,7 +856,7 @@ export function openWallpaperPreviewModal({
         if (zoomOutBtn) zoomOutBtn.disabled = zoomFactor <= 1;
         if (zoomInBtn) zoomInBtn.disabled = zoomFactor >= 3;
         if (zoomFitBtn) {
-          const labelText = zoomFactor === 1 ? "Fit" : `${Math.round(zoomFactor * 100)}%`;
+          const labelText = zoomFactor === 1 ? tr("Fit") : tr("{0}%", Math.round(zoomFactor * 100));
           const span = zoomFitBtn.querySelector("span");
           if (span) {
             span.textContent = labelText;
@@ -1018,7 +1021,6 @@ export function openWallpaperPreviewModal({
         syncLayerSizeFn();
 
         const url = wallpaperPreviewUrl(snap.hostInfo, sceneId, time);
-        imgEl.alt = `${SCENE_BY_ID[sceneId]?.title || sceneId}, ${time} preview`;
         imgEl.onload = () => {
           if (disposed) return;
           imageLoaded = true;
@@ -1087,6 +1089,10 @@ export function openWallpaperPreviewModal({
             const caps = state ? wallpaperCapabilities(state) : null;
             const sceneMeta = SCENE_BY_ID[sceneId] || { id: sceneId, title: sceneId, detailsDescription: "" };
 
+            dialog.setAttribute("aria-label", tr("Wallpaper preview"));
+            fallbackNote.textContent = tr("Preview unavailable");
+            viewportEl.title = tr("Scroll or double-click to zoom. Drag to pan.");
+            imgEl.alt = previewLabel(tr(sceneMeta.title), time);
             const sceneMotion = state ? sceneMotionFor(state, sceneId) : null;
             const canEditSceneMotion = Boolean(state && caps && sceneMotion === true && !caps.changing);
             const canSaveMotionLevel = canEditSceneMotion && state.wallpaper_motion_level != null;
@@ -1115,11 +1121,11 @@ export function openWallpaperPreviewModal({
               const pillChildren = [];
               if (canSaveMotion) {
                 pillChildren.push(
-                  createButton("Save Motion", {
+                  createButton(tr("Save Motion"), {
                     primary: true,
                     compact: true,
                     focusId: "wp-modal-save-level",
-                    title: "Save these motion settings for all supported scenes.",
+                    title: tr("Save these motion settings for all supported scenes."),
                     onClick: (e) => {
                       if (
                         trialLevel !== null &&
@@ -1151,11 +1157,11 @@ export function openWallpaperPreviewModal({
               if (state.wallpaper_motion_level != null) {
                 pillChildren.push(
                   createSegments({
-                    label: `${sceneMeta.title} preview motion level`,
+                    label: tr("{0} preview motion level", tr(sceneMeta.title)),
                     choices: MOTION_LEVELS,
                     value: effectiveLevel,
                     focusPrefix: "wp-modal-motion-level",
-                    title: "Try a motion level without changing your desktop.",
+                    title: tr("Try a motion level without changing your desktop."),
                     onChange: (next, e) => {
                       trialLevel = next;
                       motionOverride = true;
@@ -1168,8 +1174,8 @@ export function openWallpaperPreviewModal({
 
               if (hasDetails) {
                 const dTitle = effectiveDetails
-                  ? "Hide Extra Details in Preview"
-                  : "Show Extra Details in Preview";
+                  ? tr("Hide Extra Details in Preview")
+                  : tr("Show Extra Details in Preview");
                 pillChildren.push(
                   h(
                     "button",
@@ -1178,7 +1184,7 @@ export function openWallpaperPreviewModal({
                       className: effectiveDetails ? "wp-pill-icon-btn active" : "wp-pill-icon-btn",
                       "aria-label": dTitle,
                       "aria-pressed": String(effectiveDetails),
-                      title: `${dTitle}. ${sceneMeta.detailsDescription}`,
+                      title: tr("{0}. {1}", dTitle, tr(sceneMeta.detailsDescription)),
                       dataset: { focusId: "wp-modal-details" },
                       onClick: (e) => {
                         trialDetails = !effectiveDetails;
@@ -1193,8 +1199,8 @@ export function openWallpaperPreviewModal({
               }
 
               const playTitle = playing
-                ? `Stop ${sceneMeta.title} Preview`
-                : `Play ${sceneMeta.title} Preview`;
+                ? tr("Stop {0} Preview", tr(sceneMeta.title))
+                : tr("Play {0} Preview", tr(sceneMeta.title));
               pillChildren.push(
                 h(
                   "button",
@@ -1202,7 +1208,7 @@ export function openWallpaperPreviewModal({
                     type: "button",
                     className: "wp-pill-icon-btn",
                     "aria-label": playTitle,
-                    title: `${playTitle} (Space or Ctrl+Shift+P)`,
+                    title: tr("{0} (Space or Ctrl+Shift+P)", playTitle),
                     dataset: { focusId: "wp-modal-play" },
                     onClick: (e) => {
                       motionOverride = !playing;
@@ -1228,8 +1234,8 @@ export function openWallpaperPreviewModal({
                 className: "icon-only",
                 icon: chevronLeftSvg(14),
                 disabled: scenes.length < 2,
-                ariaLabel: "Previous Scene",
-                title: "Previous scene (←, PageUp, or [)",
+                ariaLabel: tr("Previous Scene"),
+                title: tr("Previous scene (←, PageUp, or [)"),
                 focusId: "wp-modal-prev",
                 onClick: () => moveScene(-1),
               }),
@@ -1238,22 +1244,22 @@ export function openWallpaperPreviewModal({
                 className: "icon-only",
                 icon: chevronRightSvg(14),
                 disabled: scenes.length < 2,
-                ariaLabel: "Next Scene",
-                title: "Next scene (→, PageDown, or ])",
+                ariaLabel: tr("Next Scene"),
+                title: tr("Next scene (→, PageDown, or ])"),
                 focusId: "wp-modal-next",
                 onClick: () => moveScene(1),
               }),
               h("span", {
                 className: "wp-scene-title",
-                text: sceneMeta.title,
+                text: tr(sceneMeta.title),
               })
             );
 
             const actionGroup = [
               state && sceneId === state.wallpaper_scene
-                ? h("span", { className: "wp-selected-badge" }, checkSvg(13), h("span", { text: "Selected" }))
+                ? h("span", { className: "wp-selected-badge" }, checkSvg(13), h("span", { text: tr("Selected") }))
                 : state && caps && caps.canSelectScene
-                  ? createButton(state.wallpaper ? "Apply Scene" : "Select Scene", {
+                  ? createButton(state.wallpaper ? tr("Apply Scene") : tr("Select Scene"), {
                       compact: true,
                       focusId: "wp-modal-select",
                       onClick: () => {
@@ -1278,7 +1284,7 @@ export function openWallpaperPreviewModal({
                       },
                     })
                   : null,
-              createButton("Done", {
+              createButton(tr("Done"), {
                 primary: true,
                 compact: true,
                 focusId: "wp-modal-done",
@@ -1290,7 +1296,7 @@ export function openWallpaperPreviewModal({
               "div",
               { style: { width: "136px" } },
               createSegments({
-                label: "Preview lighting",
+                label: tr("Preview lighting"),
                 choices: PREVIEW_TIMES,
                 value: time,
                 focusPrefix: "wp-modal-time",
@@ -1308,8 +1314,8 @@ export function openWallpaperPreviewModal({
               className: "icon-only",
               icon: minusSvg(12),
               disabled: zoomFactor <= 1,
-              ariaLabel: "Zoom Out",
-              title: "Zoom out (-)",
+              ariaLabel: tr("Zoom Out"),
+              title: tr("Zoom out (-)"),
               focusId: "wp-modal-zoom-out",
               onClick: (e) => {
                 const r = viewportEl.getBoundingClientRect();
@@ -1326,11 +1332,11 @@ export function openWallpaperPreviewModal({
             });
 
             zoomFitBtn = createButton(
-              zoomFactor === 1 ? "Fit" : `${Math.round(zoomFactor * 100)}%`,
+              zoomFactor === 1 ? tr("Fit") : tr("{0}%", Math.round(zoomFactor * 100)),
               {
                 compact: true,
-                ariaLabel: "Fit to Window",
-                title: "Fit to window (0)",
+                ariaLabel: tr("Fit to Window"),
+                title: tr("Fit to window (0)"),
                 className: "tabular wp-zoom-fit-btn",
                 focusId: "wp-modal-zoom-fit",
                 onClick: (e) => {
@@ -1346,8 +1352,8 @@ export function openWallpaperPreviewModal({
               className: "icon-only",
               icon: plusSvg(12),
               disabled: zoomFactor >= 3,
-              ariaLabel: "Zoom In",
-              title: "Zoom in (+)",
+              ariaLabel: tr("Zoom In"),
+              title: tr("Zoom in (+)"),
               focusId: "wp-modal-zoom-in",
               onClick: (e) => {
                 const r = viewportEl.getBoundingClientRect();
@@ -1374,10 +1380,10 @@ export function openWallpaperPreviewModal({
             const fullscreenBtn = createButton(null, {
               compact: true,
               className: "icon-only",
-              ariaLabel: isFullscreen ? "Exit Full Screen" : "Full Screen",
+              ariaLabel: isFullscreen ? tr("Exit Full Screen") : tr("Full Screen"),
               title: isFullscreen
-                ? "Exit full screen (F, F11, or Esc)"
-                : "Full screen (F or F11)",
+                ? tr("Exit full screen (F, F11, or Esc)")
+                : tr("Full screen (F or F11)"),
               focusId: "wp-modal-fullscreen",
               icon: fullscreenSvg(15, isFullscreen),
               onClick: (e) => setFullscreen(!isFullscreen, isKeyboardEvent(e)),

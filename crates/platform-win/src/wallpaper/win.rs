@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use effects_core::tr;
 use effects_core::wallpaper::schedule::TimeOfDay;
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
@@ -374,7 +375,7 @@ impl Backend for DesktopWallpaperBackend {
         // Until then Windows goes on naming the pictures.
         while self.shows_pictures()? {
             if asked.elapsed() >= SETTLE {
-                return Err("Windows kept its pictures.".into());
+                return Err(tr("Windows kept its pictures.").into());
             }
             thread::sleep(Duration::from_millis(20));
         }

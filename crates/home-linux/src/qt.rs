@@ -8,10 +8,11 @@ use std::{env, slice};
 use effects_core::profile;
 use home_win::paths::discover_wallpaper_previews;
 use home_win::protocol::{HostToUi, PreviewMode, serialize_host_message};
+use home_win::words::speak_saved;
 
 use crate::agent::Agent;
 use crate::host::{Event, Host, Shell, Start};
-use crate::page::{Folders, SHIM, URL};
+use crate::page::{Folders, URL, shim};
 use crate::single::{self, Wish};
 
 /// Bytes that only last for the call they are passed to.
@@ -236,6 +237,7 @@ pub fn run(tour: bool) -> i32 {
         Ok(false) => return 0,
         Err(e) => eprintln!("another window may open beside this one: {e}"),
     }
+    speak_saved(&folder);
     let folders = Folders::here();
     let to = events.clone();
     let agent = Agent::call(folder.join("agent.sock"), move |heard| {
@@ -268,9 +270,10 @@ pub fn run(tour: bool) -> i32 {
         looks,
         woken,
     };
+    let shim = shim();
     let opening = Opening {
         url: Text::of(URL),
-        shim: Text::of(SHIM),
+        shim: Text::of(&shim),
     };
     // SAFETY: both outlive the call, and `room` is never freed: the other threads may still wake
     // the window while the process ends.

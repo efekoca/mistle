@@ -1,8 +1,8 @@
 //! The icon in the system tray and its menu, both offered over D-Bus: the desktop draws them.
 
-use effects_core::Settings;
 use effects_core::ipc::Command;
 use effects_core::panel::{Action, Availability, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
+use effects_core::{Settings, tr, tr_with};
 
 use crate::update::Offer;
 
@@ -96,7 +96,8 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// `cats` when there is one to let in. The desktop calls what lies along its bottom a `shelf`.
+    /// `cats` when there is one to let in. `shelf` names the support for what
+    /// lies along the bottom of this desktop.
     pub fn new(
         panel: &Panel,
         settings: &Settings,
@@ -112,8 +113,8 @@ impl Shown {
         };
         let item = |b: Button, mark| Entry::Item {
             text: match b.action {
-                Action::Dock => format!("{shelf} Support"),
-                Action::Remove => "Remove Snowballs".into(),
+                Action::Dock => tr(shelf).into(),
+                Action::Remove => tr("Remove Snowballs").into(),
                 _ => b.label.into(),
             },
             mark,
@@ -123,17 +124,17 @@ impl Shown {
         let gauge = |title, buttons: &[Button]| Entry::Submenu {
             name: title,
             text: match buttons.iter().find(|b| b.checked) {
-                Some(active) => format!("{title} — {}", active.label),
-                None => title.into(),
+                Some(active) => tr_with("{0} — {1}", &[&tr(title), &active.label]),
+                None => tr(title).into(),
             },
             entries: buttons
                 .iter()
                 .map(|&b| item(b, Mark::Radio(b.checked)))
                 .collect(),
         };
-        let line = panel.status.line();
+        let line = panel.status.text();
         let rest = panel.break_line.as_ref().map(|b| b.text());
-        let tip = format!("Mistle — {}", rest.as_ref().unwrap_or(&line));
+        let tip = tr_with("Mistle — {0}", &[rest.as_ref().unwrap_or(&line)]);
 
         let mut menu = vec![say(line)];
         menu.extend(rest.map(say));
@@ -142,7 +143,7 @@ impl Shown {
         menu.extend(panel.end_break.map(|b| item(b, Mark::None)));
         menu.extend(panel.durations().map(|breaks| Entry::Submenu {
             name: BREAK_TITLE,
-            text: BREAK_TITLE.into(),
+            text: tr(BREAK_TITLE).into(),
             entries: breaks.map(|b| item(b, Mark::None)).into(),
         }));
         menu.push(Entry::Separator);
@@ -164,10 +165,10 @@ impl Shown {
         menu.push(Entry::Separator);
         menu.extend([plow, hesper].map(|b| item(b, Mark::None)));
         let surprises = settings.hesper_auto();
-        menu.push(switch("Surprise Visits", surprises, Choice::Surprises));
+        menu.push(switch(tr("Surprise Visits"), surprises, Choice::Surprises));
         menu.push(Entry::Separator);
         menu.extend(panel.update.map(|b| match offer {
-            Offer::Installing => say("Installing Update…".into()),
+            Offer::Installing => say(tr("Installing Update…").into()),
             _ => item(b, Mark::None),
         }));
         menu.push(item(panel.hide_else, Mark::None));
@@ -200,7 +201,7 @@ mod tests {
             else_hidden: state == State::Paused,
         };
         let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
-        Shown::new(&panel, settings, true, Offer::None, "Panel")
+        Shown::new(&panel, settings, true, Offer::None, "Panel Support")
     }
 
     fn texts(entries: &[Entry]) -> Vec<&str> {

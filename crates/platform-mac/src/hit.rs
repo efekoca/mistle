@@ -13,7 +13,7 @@ use effects_core::ipc::Snowballs;
 pub(crate) use effects_core::objects::HitKind;
 use effects_core::objects::{Desk, Desks, Objects, SnowballScope, SnowballState};
 use effects_core::tree::{Tree, TreeGifts};
-use effects_core::{ObjectLayer, Rect, SnowmanStyle};
+use effects_core::{ObjectLayer, Rect, SnowmanStyle, tr, tr_with};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -80,7 +80,10 @@ pub(crate) fn load(path: Option<PathBuf>) {
 }
 
 fn read_error(error: &std::io::Error) -> String {
-    format!("Couldn’t read desktop positions. Check objects.json and restart Mistle. {error}")
+    tr_with(
+        "Couldn’t read desktop positions. Check objects.json and restart Mistle. {0}",
+        &[&error],
+    )
 }
 
 pub(crate) fn holding() -> bool {
@@ -232,7 +235,7 @@ where
 fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
     objects
         .save(&path)
-        .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
+        .map_err(|e| tr_with("Couldn’t save desktop positions. {0}", &[&e]))
 }
 
 pub(crate) fn reset_tree_positions() -> Result<(), String> {
@@ -240,7 +243,7 @@ pub(crate) fn reset_tree_positions() -> Result<(), String> {
         |desks| {
             let (path, mut objects) = desks
                 .to_save()
-                .ok_or("Desktop positions can’t be saved right now.")?;
+                .ok_or(tr("Desktop positions can’t be saved right now."))?;
             objects.reset_tree_positions();
             Ok(((path, objects), ()))
         },
@@ -294,7 +297,7 @@ pub(crate) fn clear(scope: SnowballScope<'_>, confirmed: Option<Snowballs>) -> R
         },
         |desks, expected| {
             if scope.counts(desks) != expected {
-                return Err("The snowballs changed. Please try again.".into());
+                return Err(tr("The snowballs changed. Please try again.").into());
             }
             desks.clear(scope);
             Ok(())

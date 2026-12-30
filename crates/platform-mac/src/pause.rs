@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
-use effects_core::Settings;
 use effects_core::panel::State;
 use effects_core::screens::{Signals, Slot};
+use effects_core::{Settings, tr};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::{
@@ -1045,19 +1045,19 @@ fn screen_reason(reasons: u16) -> Option<&'static str> {
         return None;
     }
     if reasons & USER != 0 {
-        Some("Effects are paused on every display.")
+        Some(tr("Effects are paused on every display."))
     } else if reasons & BREAK != 0 {
-        Some("Paused for a break.")
+        Some(tr("Paused for a break."))
     } else if reasons & GAME != 0 {
-        Some("Paused while a game is active.")
+        Some(tr("Paused while a game is active."))
     } else if reasons & THERMAL != 0 {
-        Some("Paused while this Mac cools down.")
+        Some(tr("Paused while this Mac cools down."))
     } else if reasons & FULL_SCREEN != 0 {
-        Some("Paused while an app is in full screen.")
+        Some(tr("Paused while an app is in full screen."))
     } else if reasons & OVERVIEW != 0 {
-        Some("Paused during Mission Control.")
+        Some(tr("Paused during Mission Control."))
     } else if reasons & (SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | LOCKED) != 0 {
-        Some("Paused.")
+        Some(tr("Paused."))
     } else {
         None
     }

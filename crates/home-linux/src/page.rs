@@ -4,13 +4,21 @@ use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::{env, fs};
 
+use effects_core::language::TURKISH;
+use home_win::words::script;
+
 use crate::words;
 
 include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 
 /// The page and its pictures share one origin, so nothing has to cross between two.
 pub const URL: &str = "mistle://home/index.html";
-pub const SHIM: &str = concat!(include_str!("clips.js"), include_str!("shim.js"));
+const SHIM: &str = concat!(include_str!("clips.js"), include_str!("shim.js"));
+
+/// What the page runs first.
+pub fn shim() -> String {
+    script(&format!("{{ ...{TURKISH}, ...{} }}", words::TURKISH)) + SHIM
+}
 
 /// Where the page expects its pictures, and where they are here.
 const PLACES: [(&str, &str); 2] = [

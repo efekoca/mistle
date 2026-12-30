@@ -3,9 +3,12 @@
 #[cfg(windows)]
 mod sys;
 
+use std::collections::BTreeSet;
+
 use effects_core::panel::{
     Action, BREAK_TITLE, BreakLine, Button, GAUGE_TITLES, Panel, State, Status,
 };
+use effects_core::{tr, tr_with};
 
 #[cfg(windows)]
 pub use sys::Tray;
@@ -100,15 +103,11 @@ impl MenuModel {
                 actions.len() as u16
             });
             let text = match b.action {
-                Action::Dock => "Taskbar Support",
-                Action::ShowElse if esc => "Show Everything\tEsc",
-                _ => b.label,
+                Action::Dock => tr("Taskbar Support").into(),
+                Action::ShowElse if esc => format!("{}\tEsc", b.label),
+                _ => b.label.into(),
             };
-            Entry::Item {
-                text: text.into(),
-                check,
-                id,
-            }
+            Entry::Item { text, check, id }
         };
         let info = |text: String| Entry::Item {
             text,
@@ -129,7 +128,7 @@ impl MenuModel {
         }
         if let Some(durations) = panel.durations() {
             entries.push(Entry::Submenu {
-                text: BREAK_TITLE.into(),
+                text: tr(BREAK_TITLE).into(),
                 entries: durations
                     .into_iter()
                     .map(|b| item(b, Check::None))
@@ -142,8 +141,9 @@ impl MenuModel {
             (GAUGE_TITLES[0], panel.density.as_slice()),
             (GAUGE_TITLES[1], panel.wind.as_slice()),
         ] {
+            let title = tr(title);
             let text = match buttons.iter().find(|b| b.checked) {
-                Some(active) => format!("{title} — {}", active.label),
+                Some(active) => tr_with("{0} — {1}", &[&title, &active.label]),
                 None => title.into(),
             };
             entries.push(Entry::Submenu {
@@ -202,13 +202,12 @@ impl MenuModel {
 /// Formats `status` for Windows tray headers and tooltips, normalizing macOS's
 /// `"Paused for Mission Control"` (`State::Overview`) into `"Paused for Task View"`.
 pub fn format_status_line(status: Status) -> String {
-    let title = match status.state {
-        State::Overview => "Paused for Task View",
-        _ => status.title(),
-    };
-    match status.warning {
-        Some(warning) => format!("{title}. {warning}"),
-        None => title.into(),
+    match (status.state, status.warning) {
+        (State::Overview, None) => tr("Paused for Task View").into(),
+        (State::Overview, Some(warning)) => {
+            format!("{}. {}", tr("Paused for Task View"), tr(warning))
+        }
+        _ => status.text(),
     }
 }
 
@@ -217,12 +216,12 @@ pub fn format_status_line(status: Status) -> String {
 pub fn format_tooltip(status: Status, break_line: Option<&str>) -> String {
     let body = match break_line.filter(|line| !line.is_empty()) {
         Some(line) => match status.warning {
-            Some(warning) => format!("{line}. {warning}"),
+            Some(warning) => format!("{line}. {}", tr(warning)),
             None => line.into(),
         },
         None => format_status_line(status),
     };
-    format!("Mistle — {body}")
+    tr_with("Mistle — {0}", &[&body])
 }
 
 /// Formats the tray icon tooltip directly from a `Panel` snapshot.
@@ -304,10 +303,36 @@ pub fn encode_menu_text_with_mnemonic(text: &str, mnemonic_byte_offset: Option<u
     out
 }
 
-/// Encodes a menu label for Win32 `MENUITEMINFOW`, assigning a non-colliding `&` mnemonic for
-/// known tray labels while escaping any literal `&` characters.
-pub fn encode_menu_label(text: &str) -> Vec<u16> {
-    encode_menu_text_with_mnemonic(text, menu_mnemonic_offset(text))
+/// The labels of one menu level for Win32 `MENUITEMINFOW`, `&` escaped and with their mnemonics.
+/// A label without a chosen one takes the first free letter, the starts of its words first.
+pub fn encode_menu_labels(entries: &[Entry]) -> Vec<Vec<u16>> {
+    let mut taken = BTreeSet::new();
+    let mut encode = |text: &str, clickable: bool| {
+        let label = text.split('\t').next().unwrap_or_default();
+        let letter = |at: usize| label.as_bytes()[at].to_ascii_lowercase();
+        let starts = label
+            .char_indices()
+            .filter(|&(at, _)| at == 0 || label.as_bytes()[at - 1] == b' ');
+        // Turkish has two letters i, so neither is a safe key.
+        let free = starts
+            .chain(label.char_indices())
+            .find(|&(at, c)| {
+                c.is_ascii_alphabetic() && letter(at) != b'i' && !taken.contains(&letter(at))
+            })
+            .map(|(at, _)| at)
+            .filter(|_| clickable);
+        let mnemonic = menu_mnemonic_offset(text).or(free);
+        taken.extend(mnemonic.map(letter));
+        encode_menu_text_with_mnemonic(text, mnemonic)
+    };
+    entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Item { text, id, .. } => encode(text, id.is_some()),
+            Entry::Submenu { text, .. } => encode(text, true),
+            Entry::Separator => Vec::new(),
+        })
+        .collect()
 }
 
 /// NUL-terminated UTF-16 menu text with `&` doubled so Win32 does not treat it as a mnemonic.
@@ -1348,22 +1373,28 @@ mod tests {
             found
         }
 
+        fn mnemonics(entries: &[Entry]) -> Vec<Option<char>> {
+            let labels = encode_menu_labels(entries);
+            let spoken = labels.iter().filter(|label| !label.is_empty());
+            spoken.map(|label| extract_mnemonic(label)).collect()
+        }
+
+        fn mnemonic(text: &str, id: Option<u16>) -> Option<char> {
+            mnemonics(&[Entry::Item {
+                text: text.into(),
+                check: Check::None,
+                id,
+            }])[0]
+        }
+
         fn assert_unique_mnemonics(entries: &[Entry]) {
             let mut seen = BTreeSet::new();
+            for m in mnemonics(entries).into_iter().flatten() {
+                assert!(seen.insert(m), "duplicate mnemonic '{m}'");
+            }
             for e in entries {
-                match e {
-                    Entry::Separator => {}
-                    Entry::Item { text, .. } => {
-                        if let Some(m) = extract_mnemonic(&encode_menu_label(text)) {
-                            assert!(seen.insert(m), "duplicate mnemonic '{m}' on {text:?}");
-                        }
-                    }
-                    Entry::Submenu { text, entries } => {
-                        if let Some(m) = extract_mnemonic(&encode_menu_label(text)) {
-                            assert!(seen.insert(m), "duplicate mnemonic '{m}' on {text:?}");
-                        }
-                        assert_unique_mnemonics(entries);
-                    }
+                if let Entry::Submenu { entries, .. } = e {
+                    assert_unique_mnemonics(entries);
                 }
             }
         }
@@ -1378,11 +1409,8 @@ mod tests {
             0,
         );
         assert_unique_mnemonics(running.entries());
-        assert_eq!(extract_mnemonic(&encode_menu_label("Snowing")), None);
-        assert_eq!(
-            extract_mnemonic(&encode_menu_label("Paused for Task View")),
-            None
-        );
+        assert_eq!(mnemonic("Snowing", None), None);
+        assert_eq!(mnemonic("Paused for Task View", None), None);
 
         let visit = build(
             &base,
@@ -1415,12 +1443,22 @@ mod tests {
             14 * 60 + 30,
         );
         assert_unique_mnemonics(pb.entries());
-        assert_eq!(
-            extract_mnemonic(&encode_menu_label("Effects resume at 14:30")),
-            None
-        );
+        assert_eq!(mnemonic("Effects resume at 14:30", None), None);
 
-        let dynamic = encode_menu_label("Density — Light & Soft");
+        let texts = [
+            "Kar yağışı",
+            "Kapat",
+            "İptal",
+            "Kar",
+            "Density — Light & Soft",
+        ];
+        let level = texts.map(|text| Entry::Submenu {
+            text: text.into(),
+            entries: Vec::new(),
+        });
+        let letters = [Some('k'), Some('a'), Some('p'), Some('r'), Some('d')];
+        assert_eq!(mnemonics(&level), letters);
+        let dynamic = &encode_menu_labels(&level)[4];
         assert_eq!(
             String::from_utf16(&dynamic[..dynamic.len() - 1]).unwrap(),
             "&Density — Light && Soft"

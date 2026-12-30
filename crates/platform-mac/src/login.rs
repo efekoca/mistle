@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::sync::LazyLock;
 
 use dispatch2::{DispatchQueue, DispatchRetained};
+use effects_core::tr;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -116,7 +117,7 @@ fn needs_change(current: isize, on: bool) -> bool {
 pub(crate) fn set(on: bool, then: impl FnOnce(Result<(), String>) + Send + 'static) {
     if !available() {
         then(Err(
-            "Launch at Login works only from the Mistle app.".to_owned()
+            tr("Launch at Login works only from the Mistle app.").to_owned()
         ));
         return;
     }
@@ -149,7 +150,7 @@ fn change(service: &AnyObject, on: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err(err.map_or_else(
-            || "Couldn’t change Launch at Login.".to_owned(),
+            || tr("Couldn’t change Launch at Login.").to_owned(),
             |e| e.localizedDescription().to_string(),
         ))
     }

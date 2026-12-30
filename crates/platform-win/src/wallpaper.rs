@@ -14,11 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use effects_core::Settings;
 use effects_core::wallpaper::change::DIFFERENT;
-
 use effects_core::wallpaper::schedule::{NextChange, Schedule, TimeOfDay, earliest_change};
 use effects_core::wallpaper::{self, Previous, Variant};
+use effects_core::{Settings, tr, tr_with, word};
 
 use crate::displays::ResolvedMonitors;
 use crate::geometry::PixelRect;
@@ -187,10 +186,10 @@ pub fn save_wallpaper_time(path: &Path, mode: WallpaperTime) -> Result<(), Strin
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| "Invalid wallpaper time path.".to_owned())?;
+        .ok_or_else(|| tr("Invalid wallpaper time path.").to_owned())?;
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(dir)
-            .map_err(|e| format!("Couldn't create wallpaper time directory. {e}"))?;
+            .map_err(|e| tr_with("Couldn't create wallpaper time directory. {0}", &[&e]))?;
     }
     let pid = std::process::id();
     let mut attempts = 0usize;
@@ -206,7 +205,12 @@ pub fn save_wallpaper_time(path: &Path, mode: WallpaperTime) -> Result<(), Strin
             Err(e) if e.kind() == ErrorKind::AlreadyExists && attempts < 64 => {
                 attempts += 1;
             }
-            Err(e) => return Err(format!("Couldn't create wallpaper time temp file. {e}")),
+            Err(e) => {
+                return Err(tr_with(
+                    "Couldn't create wallpaper time temp file. {0}",
+                    &[&e],
+                ));
+            }
         }
     };
 
@@ -219,7 +223,7 @@ pub fn save_wallpaper_time(path: &Path, mode: WallpaperTime) -> Result<(), Strin
     let result = write_result.and_then(|()| fs::rename(&temp_path, path));
     if let Err(err) = result {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("Couldn't save wallpaper time. {err}"));
+        return Err(tr_with("Couldn't save wallpaper time. {0}", &[&err]));
     }
     Ok(())
 }
@@ -588,10 +592,12 @@ const CONFIRM: Duration = Duration::from_millis(500);
 const SETTLE: Duration = Duration::from_secs(1);
 const LATE: Duration = Duration::from_secs(10);
 const LOOKS_FAILED: u32 = 5;
-const CHANGED: &str = "The desktop changed. Please try again.";
-const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.";
+const CHANGED: &str = word("The desktop changed. Please try again.");
+const NO_ORIGINAL: &str = word(
+    "Mistle can’t reopen your current wallpaper. Choose a picture saved on this PC in Windows Settings, then return here.",
+);
 const NOT_RESTORED: &str =
-    "Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.";
+    word("Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cause {
@@ -793,7 +799,7 @@ impl<B: Backend> Manager<B> {
             for m in monitors {
                 if let Some(rect) = m.rect {
                     if m.wallpaper.is_none() {
-                        return Err(CHANGED.into());
+                        return Err(tr(CHANGED).into());
                     }
                     d.here.push((m.id.clone(), rect));
                 }
@@ -806,14 +812,14 @@ impl<B: Backend> Manager<B> {
                 }
             }
             if d.here.is_empty() {
-                return Err(CHANGED.into());
+                return Err(tr(CHANGED).into());
             }
             d.here
                 .sort_by_key(|(_, r)| (r.left != 0 || r.top != 0, r.left, r.top));
             self.late_names(&mut d);
             return Ok(d);
         }
-        Err(CHANGED.into())
+        Err(tr(CHANGED).into())
     }
 
     /// The desk as our writes left it, until Windows has caught up with them.
@@ -928,8 +934,8 @@ impl<B: Backend> Manager<B> {
                     r.height() as u32,
                     mode.effective_time(now),
                 )
-                .ok_or(CHANGED)?;
-            frames.push(path_to_win_string(&path).ok_or(CHANGED)?);
+                .ok_or(tr(CHANGED))?;
+            frames.push(path_to_win_string(&path).ok_or(tr(CHANGED))?);
             if mode.schedules_next() {
                 next.extend(due);
             }
@@ -991,7 +997,7 @@ impl<B: Backend> Manager<B> {
     ) -> Result<Option<NextChange>, String> {
         self.follow_up();
         let mut files = BTreeMap::new();
-        let folder = path_to_win_string(&self.library.folder).ok_or(CHANGED)?;
+        let folder = path_to_win_string(&self.library.folder).ok_or(tr(CHANGED))?;
         let ours = |path: &str| is_our_wallpaper(path, &folder);
         let old = Records::read(&settings.wallpaper_before);
         let windows = self.backend.windows_picture();
@@ -1011,7 +1017,7 @@ impl<B: Backend> Manager<B> {
                 && *files.entry(norm_win_path(&path)).or_insert_with(look) != FileState::Here
             {
                 return match cause {
-                    Cause::On => Err(NO_ORIGINAL.into()),
+                    Cause::On => Err(tr(NO_ORIGINAL).into()),
                     Cause::Off => save(Some(old.save())).map(|()| None),
                     _ => Ok(None),
                 };
@@ -1023,7 +1029,7 @@ impl<B: Backend> Manager<B> {
             };
             let at = self.backend.now();
             if scene && !d.here.iter().any(|(id, _)| ours(d.shows(id))) {
-                return Err(DIFFERENT.into());
+                return Err(tr(DIFFERENT).into());
             }
             let (frames, due) = if settings.wallpaper && cause != Cause::Quit {
                 self.frames(&d, settings.scene(), now, mode)?
@@ -1059,7 +1065,7 @@ impl<B: Backend> Manager<B> {
             }
             self.check_files(&d, &h, &mut p, cause, &mut files);
             if (scene || cause == Cause::On) && p.missing {
-                return Err(NO_ORIGINAL.into());
+                return Err(tr(NO_ORIGINAL).into());
             }
             self.settle(&mut p, cause);
             let checkpoint = p.before.as_ref().unwrap_or(&p.records);
@@ -1096,7 +1102,7 @@ impl<B: Backend> Manager<B> {
             return Ok(due);
         }
         self.later(CONFIRM);
-        Err(CHANGED.into())
+        Err(tr(CHANGED).into())
     }
 
     fn commit(
@@ -1131,7 +1137,7 @@ impl<B: Backend> Manager<B> {
             save(Some(p.records.save()))?;
         }
         if command && p.missing {
-            return Err(NOT_RESTORED.into());
+            return Err(tr(NOT_RESTORED).into());
         }
         Ok(())
     }

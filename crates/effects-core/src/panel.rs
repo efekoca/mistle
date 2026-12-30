@@ -1,7 +1,7 @@
 //! The controls shared by the status item and the system tray.
 
 use crate::ipc::Command;
-use crate::{DENSITIES, Settings, WINDS};
+use crate::{DENSITIES, Settings, WINDS, tr, word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -18,18 +18,19 @@ pub enum State {
 }
 
 impl State {
+    /// In English: Home tells the states apart by this name.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Starting => "Starting",
-            Self::Snowing => "Snowing",
-            Self::PowerSaver => "Snowing (power saver)",
-            Self::Off => "Off on every screen",
-            Self::Paused => "Paused",
-            Self::Break => "Paused for a break",
-            Self::Game => "Paused for game",
-            Self::Thermal => "Paused for thermal limit",
-            Self::FullScreen => "Paused for full screen",
-            Self::Overview => "Paused for Mission Control",
+            Self::Starting => word("Starting"),
+            Self::Snowing => word("Snowing"),
+            Self::PowerSaver => word("Snowing (power saver)"),
+            Self::Off => word("Off on every screen"),
+            Self::Paused => word("Paused"),
+            Self::Break => word("Paused for a break"),
+            Self::Game => word("Paused for game"),
+            Self::Thermal => word("Paused for thermal limit"),
+            Self::FullScreen => word("Paused for full screen"),
+            Self::Overview => word("Paused for Mission Control"),
         }
     }
 
@@ -42,9 +43,9 @@ impl State {
             state: self,
             sky: Sky::Snowing,
             warning: match (settings_error, objects_error) {
-                (true, true) => Some("Settings and objects not saved"),
-                (true, false) => Some("Settings not saved"),
-                (false, true) => Some("Objects not saved"),
+                (true, true) => Some(word("Settings and objects not saved")),
+                (true, false) => Some(word("Settings not saved")),
+                (false, true) => Some(word("Objects not saved")),
                 (false, false) => None,
             },
         }
@@ -78,11 +79,12 @@ impl Status {
         self
     }
 
+    /// In English, like [`State::title`].
     pub fn title(self) -> &'static str {
         match (self.state, self.sky) {
-            (State::Snowing | State::PowerSaver, Sky::Clear) => "Snowfall off",
-            (State::Snowing, Sky::Automatic) => "Automatic weather",
-            (State::PowerSaver, Sky::Automatic) => "Automatic (power saver)",
+            (State::Snowing | State::PowerSaver, Sky::Clear) => word("Snowfall off"),
+            (State::Snowing, Sky::Automatic) => word("Automatic weather"),
+            (State::PowerSaver, Sky::Automatic) => word("Automatic (power saver)"),
             (state, _) => state.title(),
         }
     }
@@ -91,6 +93,14 @@ impl Status {
         match self.warning {
             Some(warning) => format!("{}. {warning}", self.title()),
             None => self.title().into(),
+        }
+    }
+
+    /// The line as people read it.
+    pub fn text(self) -> String {
+        match self.warning {
+            Some(warning) => format!("{}. {}", tr(self.title()), tr(warning)),
+            None => tr(self.title()).into(),
         }
     }
 }
@@ -108,8 +118,8 @@ impl Event {
         match self {
             _ if self == request => Ok(false),
             Event::Idle => Ok(true),
-            Event::Plow => Err("Wait for the snowplow to finish."),
-            Event::Hesper => Err("Wait for Hesper to finish the visit."),
+            Event::Plow => Err(tr("Wait for the snowplow to finish.")),
+            Event::Hesper => Err(tr("Wait for Hesper to finish the visit.")),
         }
     }
 }
@@ -156,11 +166,11 @@ impl Action {
     /// The title over the reason why it was refused.
     pub fn refusal(self) -> Option<&'static str> {
         Some(match self {
-            Self::Make => "Can’t Make a Snowball",
-            Self::Remove => "No Snowballs Were Removed",
-            Self::UndoRemove => "No Snowballs Were Restored",
-            Self::Plow => "Can’t Run the Snowplow",
-            Self::Invite => "Can’t Invite Hesper",
+            Self::Make => tr("Can’t Make a Snowball"),
+            Self::Remove => tr("No Snowballs Were Removed"),
+            Self::UndoRemove => tr("No Snowballs Were Restored"),
+            Self::Plow => tr("Can’t Run the Snowplow"),
+            Self::Invite => tr("Can’t Invite Hesper"),
             _ => return None,
         })
     }
@@ -250,14 +260,23 @@ impl Button {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BreakLine {
-    pub prefix: &'static str,
+    /// Says `{0}` where `time` goes.
+    pub sentence: &'static str,
     pub time: String,
     pub note: Option<&'static str>,
 }
 
 impl BreakLine {
+    /// What stands before the time and after it.
+    pub fn around_time(&self) -> (&'static str, &'static str) {
+        self.sentence
+            .split_once("{0}")
+            .unwrap_or((self.sentence, ""))
+    }
+
     pub fn text(&self) -> String {
-        let line = format!("{}{}", self.prefix, self.time);
+        let (before, after) = self.around_time();
+        let line = format!("{before}{}{after}", self.time);
         match self.note {
             Some(note) => format!("{line}. {note}"),
             None => line,
@@ -282,9 +301,14 @@ pub struct Panel {
     pub update: Option<Button>,
 }
 
-pub const BREAK_TITLE: &str = "Take a Break";
-pub const GAUGE_TITLES: [&str; 2] = ["Density", "Wind"];
-const BREAKS: [(u32, &str); 3] = [(10, "10 Minutes"), (30, "30 Minutes"), (60, "1 Hour")];
+/// In English, for `tr` to look up where they are shown.
+pub const BREAK_TITLE: &str = word("Take a Break");
+pub const GAUGE_TITLES: [&str; 2] = [word("Density"), word("Wind")];
+const BREAKS: [(u32, &str); 3] = [
+    (10, word("10 Minutes")),
+    (30, word("30 Minutes")),
+    (60, word("1 Hour")),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Context {
@@ -301,7 +325,8 @@ pub struct Context {
 
 impl Panel {
     pub fn with_update(mut self, available: bool) -> Self {
-        self.update = available.then_some(Button::new(Action::InstallUpdate, "Install Update…"));
+        self.update =
+            available.then_some(Button::new(Action::InstallUpdate, tr("Install Update…")));
         self
     }
 
@@ -313,24 +338,24 @@ impl Panel {
         use Action::*;
         let break_line = settings.effects_break.map(|current| {
             let minute = local_minutes(current.until_ms) % 1440;
-            let (prefix, note) = if settings.paused {
-                ("Break ends at ", Some("Effects stay paused"))
+            let (sentence, note) = if settings.paused {
+                (tr("Break ends at {0}"), Some(tr("Effects stay paused")))
             } else {
-                ("Effects resume at ", None)
+                (tr("Effects resume at {0}"), None)
             };
             BreakLine {
-                prefix,
+                sentence,
                 time: format!("{:02}:{:02}", minute / 60, minute % 60),
                 note,
             }
         });
-        let end = Button::new(EndBreak, "End Break");
+        let end = Button::new(EndBreak, tr("End Break"));
         let primary = if settings.paused {
-            Button::new(Resume, "Resume Effects")
+            Button::new(Resume, tr("Resume Effects"))
         } else if break_line.is_some() {
             end
         } else {
-            Button::new(Pause, "Pause Effects")
+            Button::new(Pause, tr("Pause Effects"))
         };
         let active = context.event_available
             && matches!(context.status.state, State::Snowing | State::PowerSaver)
@@ -346,45 +371,45 @@ impl Panel {
             end_break: (settings.paused && break_line.is_some()).then_some(end),
             break_line,
             density: std::array::from_fn(|i| {
-                Button::new(Density(i), DENSITIES[i].0).checked(chosen(i == density))
+                Button::new(Density(i), tr(DENSITIES[i].0)).checked(chosen(i == density))
             }),
             wind: std::array::from_fn(|i| {
-                Button::new(Wind(i), WINDS[i].0).checked(chosen(i == wind))
+                Button::new(Wind(i), tr(WINDS[i].0)).checked(chosen(i == wind))
             }),
             switches: [
-                Button::new(Snowfall, "Snowfall").checked(settings.snowfall()),
-                Button::new(Automatic, "Automatic").checked(settings.automatic_weather),
-                Button::new(Dock, "Dock Support").checked(settings.dock_support),
-                Button::new(Tree, "Christmas Tree").checked(settings.tree().enabled),
+                Button::new(Snowfall, tr("Snowfall")).checked(settings.snowfall()),
+                Button::new(Automatic, tr("Automatic")).checked(settings.automatic_weather),
+                Button::new(Dock, tr("Dock Support")).checked(settings.dock_support),
+                Button::new(Tree, tr("Christmas Tree")).checked(settings.tree().enabled),
             ],
             tiles: [
-                Button::new(Make, "Make a Snowball").enabled_if(active),
-                Button::new(Remove, "Remove Snowballs…").enabled_if(context.can_remove),
+                Button::new(Make, tr("Make a Snowball")).enabled_if(active),
+                Button::new(Remove, tr("Remove Snowballs…")).enabled_if(context.can_remove),
                 if context.event == Event::Plow {
                     Button {
                         availability: Availability::Busy,
-                        ..Button::new(Plow, "Snowplow Running…")
+                        ..Button::new(Plow, tr("Snowplow Running…"))
                     }
                 } else {
-                    Button::new(Plow, "Run Snowplow").enabled_if(idle)
+                    Button::new(Plow, tr("Run Snowplow")).enabled_if(idle)
                 },
                 if context.event == Event::Hesper {
-                    Button::new(EndVisit, "End Visit").enabled_if(active)
+                    Button::new(EndVisit, tr("End Visit")).enabled_if(active)
                 } else {
-                    Button::new(Invite, "Invite Hesper").enabled_if(idle)
+                    Button::new(Invite, tr("Invite Hesper")).enabled_if(idle)
                 },
             ],
             hide_else: if context.else_hidden {
-                Button::new(ShowElse, "Show Everything")
+                Button::new(ShowElse, tr("Show Everything"))
             } else {
-                Button::new(HideElse, "Hide Everything Else").enabled_if(context.can_hide_else)
+                Button::new(HideElse, tr("Hide Everything Else")).enabled_if(context.can_hide_else)
             },
-            settings: Button::new(Settings, "Settings…").enabled_if(context.has_home),
-            quit: Button::new(Quit, "Quit"),
+            settings: Button::new(Settings, tr("Settings…")).enabled_if(context.has_home),
+            quit: Button::new(Quit, tr("Quit")),
             update: None,
             undo_remove: context
                 .can_undo_remove
-                .then_some(Button::new(UndoRemove, "Undo Remove Snowballs")),
+                .then_some(Button::new(UndoRemove, tr("Undo Remove Snowballs"))),
         }
     }
 
@@ -395,9 +420,9 @@ impl Panel {
     }
 
     pub fn durations(&self) -> Option<[Button; 3]> {
-        self.break_line
-            .is_none()
-            .then(|| BREAKS.map(|(minutes, label)| Button::new(Action::StartBreak(minutes), label)))
+        self.break_line.is_none().then(|| {
+            BREAKS.map(|(minutes, label)| Button::new(Action::StartBreak(minutes), tr(label)))
+        })
     }
 }
 

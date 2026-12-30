@@ -1,5 +1,7 @@
 //! Starting at sign-in.
 
+use effects_core::tr;
+
 /// Task ID declared in `<desktop:StartupTask>` for packaged (MSIX) builds.
 pub const STARTUP_TASK_ID: &str = "MistleStartup";
 
@@ -60,14 +62,16 @@ impl StartupTaskState {
         })
     }
 
-    pub const fn plan(self, on: bool) -> Result<StartupTaskAction, &'static str> {
+    pub fn plan(self, on: bool) -> Result<StartupTaskAction, &'static str> {
         match (self, on) {
             (Self::Disabled, true) => Ok(StartupTaskAction::RequestEnable),
             (Self::Enabled, false) => Ok(StartupTaskAction::Disable),
             (Self::DisabledByPolicy, true) => {
-                Err("Your organization doesn’t allow Launch at Login.")
+                Err(tr("Your organization doesn’t allow Launch at Login."))
             }
-            (Self::EnabledByPolicy, false) => Err("Your organization keeps Launch at Login on."),
+            (Self::EnabledByPolicy, false) => {
+                Err(tr("Your organization keeps Launch at Login on."))
+            }
             _ => Ok(StartupTaskAction::NoChange),
         }
     }
@@ -136,7 +140,7 @@ pub fn run_command(exe: &str) -> Result<String, String> {
     if fits_run_key(&command) {
         Ok(command)
     } else {
-        Err("The path to Mistle is too long for Launch at Login. Move Mistle to a shorter path and try again.".into())
+        Err(tr("The path to Mistle is too long for Launch at Login. Move Mistle to a shorter path and try again.").into())
     }
 }
 

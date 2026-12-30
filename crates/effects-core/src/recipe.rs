@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::tree::{LightMode, Lights, Tree};
-use crate::{DEFAULT_WIND, DENSITIES, FlakeMode, FlakeSize, Settings, SnowmanStyle, WINDS};
+use crate::{
+    DEFAULT_WIND, DENSITIES, FlakeMode, FlakeSize, Settings, SnowmanStyle, WINDS, tr, word,
+};
 
 const PREFIX: &str = "MIST";
 const VERSION: u128 = 1;
@@ -32,8 +34,8 @@ const STYLES: [SnowmanStyle; 3] = [
 const FLAKE_MODES: [FlakeMode; 3] = [FlakeMode::Natural, FlakeMode::Subtle, FlakeMode::Rich];
 const FLAKE_SIZES: [FlakeSize; 2] = [FlakeSize::Small, FlakeSize::Medium];
 
-const INVALID: &str = "That isn’t a Mistle recipe code. Check it and try again.";
-const NEWER: &str = "This recipe comes from a newer Mistle. Update Mistle to use it.";
+const INVALID: &str = word("That isn’t a Mistle recipe code. Check it and try again.");
+const NEWER: &str = word("This recipe comes from a newer Mistle. Update Mistle to use it.");
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recipe {
@@ -116,7 +118,7 @@ impl Recipe {
             text.drain(..PREFIX.len());
         }
         if text.chars().count() != CHARS {
-            return Err(INVALID.into());
+            return Err(tr(INVALID).into());
         }
         let mut word = 0u128;
         for c in text.chars() {
@@ -126,23 +128,23 @@ impl Recipe {
                 c => c,
             };
             let value = ALPHABET.iter().position(|&a| char::from(a) == c);
-            word = word << 5 | value.ok_or(INVALID)? as u128;
+            word = word << 5 | value.ok_or(tr(INVALID))? as u128;
         }
         let data = word >> 8;
         if checksum(data) as u128 != word & 0xff {
-            return Err(INVALID.into());
+            return Err(tr(INVALID).into());
         }
         let mut bits = Bits(data, 72);
         match bits.take(3) {
             VERSION => {}
-            0 => return Err(INVALID.into()),
-            _ => return Err(NEWER.into()),
+            0 => return Err(tr(INVALID).into()),
+            _ => return Err(tr(NEWER).into()),
         }
         let [enabled, star, snow, plain] = [(); 4].map(|_| bits.take(1) == 1);
         let lights = *pick(&LIGHTS, bits.take(2))?;
         let mut packed = bits.take(49);
         if packed >= ORNAMENTS {
-            return Err(INVALID.into());
+            return Err(tr(INVALID).into());
         }
         let mut ornaments = [0u8; 13];
         for slot in ornaments.iter_mut().rev() {
@@ -226,7 +228,7 @@ fn pick<T>(codes: &[T], code: u128) -> Result<&T, String> {
     usize::try_from(code)
         .ok()
         .and_then(|i| codes.get(i))
-        .ok_or_else(|| INVALID.to_owned())
+        .ok_or_else(|| tr(INVALID).to_owned())
 }
 
 /// CRC-8 with polynomial 0x07: catches any single mistyped character.

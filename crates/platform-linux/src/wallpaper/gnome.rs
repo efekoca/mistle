@@ -4,6 +4,9 @@
 use std::sync::{Mutex, PoisonError};
 
 #[cfg(target_os = "linux")]
+use effects_core::{tr_with, word};
+
+#[cfg(target_os = "linux")]
 use super::{Desk, Shell};
 use super::{Look, PICTURE};
 
@@ -66,13 +69,13 @@ impl Shell for Gnome {
     }
 
     fn settings(&self) -> &'static str {
-        "Settings"
+        word("Settings")
     }
 
     fn desks(&self) -> Result<Vec<Desk>, String> {
         let mut told = KEYS.map(|key| crate::gnome::gsettings(&["get", SCHEMA, key]));
         if let Some(Err(e)) = told.iter_mut().find(|t| t.is_err()) {
-            return Err(format!("GNOME didn’t say what the wallpaper is. {e}"));
+            return Err(tr_with("GNOME didn’t say what the wallpaper is. {0}", &[e]));
         }
         let told = told.map(|told| unquoted(&told.unwrap_or_default()));
         Ok(vec![Desk {
@@ -86,7 +89,7 @@ impl Shell for Gnome {
     fn dress(&self, _id: u32, look: &Look) -> Result<(), String> {
         for (key, value) in KEYS.into_iter().zip(values(look)) {
             crate::gnome::gsettings(&["set", SCHEMA, key, &quoted(value)])
-                .map_err(|e| format!("GNOME couldn’t change the wallpaper. {e}"))?;
+                .map_err(|e| tr_with("GNOME couldn’t change the wallpaper. {0}", &[&e]))?;
         }
         Ok(())
     }

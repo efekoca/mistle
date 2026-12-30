@@ -3,6 +3,7 @@
  * WinterSky background, and interactive TreeEditor modal with Ornaments & Gift Boxes modes.
  */
 
+import { lower, tr, word } from "./words.js";
 import {
   getCachedGiftsAtlas,
   getCachedTreeAtlas,
@@ -47,8 +48,8 @@ import {
 const ATLAS_SCALE = 3;
 const GIFT_ADD_SLOTS = [16, 34, 112, 92, 64, 48];
 const EDITOR_MODES = [
-  { id: "ornaments", title: "Ornaments" },
-  { id: "gifts", title: "Gifts" },
+  { id: "ornaments", title: word("Ornaments") },
+  { id: "gifts", title: word("Gifts") },
 ];
 
 function drawSprite(ctx, atlas, sx, sy, sw, sh, dx, dy) {
@@ -497,7 +498,7 @@ export function openTreeEditorModal(
   }
 
   openDialog({
-    ariaLabel: "Decorate Your Tree",
+    rebuildOnLanguageChange: true,
     className: "tree-editor-dialog",
     backdropClassName: "tree-editor-backdrop",
     focusContainerOnPointer: true,
@@ -527,10 +528,11 @@ export function openTreeEditorModal(
       }
     },
     renderContent(dialog, handle) {
+      dialog.setAttribute("aria-label", tr("Decorate Your Tree"));
       dialogHandle = handle;
       const container = h("div", { className: "modal-scroll" });
 
-      const keepEditingBtn = createButton("Keep Editing", {
+      const keepEditingBtn = createButton(tr("Keep Editing"), {
         compact: true,
         focusId: "tree-keep-editing",
         onClick: () => {
@@ -539,7 +541,7 @@ export function openTreeEditorModal(
         },
       });
 
-      const discardBtn = createButton("Discard", {
+      const discardBtn = createButton(tr("Discard"), {
         compact: true,
         destructive: true,
         focusId: "tree-discard",
@@ -548,24 +550,24 @@ export function openTreeEditorModal(
 
       const discardBannerEl = h(
         "div",
-        { className: "tree-discard-banner", role: "alert", hidden: true },
-        h("span", { className: "tree-discard-text", text: "Discard changes?" }),
+        { className: "tree-discard-banner", role: "alert", hidden: !discardPromptOpen },
+        h("span", { className: "tree-discard-text", text: tr("Discard changes?") }),
         h("div", { className: "row-actions" }, keepEditingBtn, discardBtn)
       );
 
-      const reconnectNoticeEl = createNote("Reconnecting to Mistle…", "tree-reconnect-notice");
+      const reconnectNoticeEl = createNote(tr("Reconnecting to Mistle…"), "tree-reconnect-notice");
       reconnectNoticeEl.setAttribute("role", "status");
       reconnectNoticeEl.hidden = true;
 
-      const cancelBtn = createButton("Cancel", {
+      const cancelBtn = createButton(tr("Cancel"), {
         focusId: "tree-cancel",
         onClick: () => handle.close(),
       });
 
-      const saveBtn = createButton("Save", {
+      const saveBtn = createButton(tr("Save"), {
         primary: true,
         focusId: "tree-save",
-        title: "Save this design for all enabled displays.",
+        title: tr("Save this design for all enabled displays."),
         onClick: () => {
           if (getLatestState && !getLatestState()) return;
           const latestState = getLatestState ? getLatestState() : null;
@@ -596,7 +598,7 @@ export function openTreeEditorModal(
       showDiscardBannerFn = () => {
         discardPromptOpen = true;
         discardBannerEl.hidden = false;
-        announceStatus("Discard unsaved changes? Press Escape again to discard.");
+        announceStatus(tr("Discard unsaved changes? Press Escape again to discard."));
         keepEditingBtn.focus({ preventScroll: true });
       };
 
@@ -703,7 +705,7 @@ export function openTreeEditorModal(
       const paletteEl = h("div", {
         className: "tree-palette",
         role: "group",
-        "aria-label": "Ornaments",
+        "aria-label": tr("Ornaments"),
       });
       const ornamentButtons = [];
 
@@ -735,9 +737,9 @@ export function openTreeEditorModal(
         paletteEl.appendChild(ornBtn);
       }
 
-      const removeOrnBtn = createButton("Remove", {
+      const removeOrnBtn = createButton(tr("Remove"), {
         compact: true,
-        title: "Remove the selected ornament.",
+        title: tr("Remove the selected ornament."),
         focusId: "tree-remove",
         onClick: () => {
           if (draft.plain) return;
@@ -753,9 +755,9 @@ export function openTreeEditorModal(
         },
       });
 
-      const clearOrnBtn = createButton("Clear All", {
+      const clearOrnBtn = createButton(tr("Clear All"), {
         compact: true,
-        title: "Remove all ornaments from the tree.",
+        title: tr("Remove all ornaments from the tree."),
         focusId: "tree-clear",
         onClick: () => {
           if (draft.plain) return;
@@ -784,7 +786,7 @@ export function openTreeEditorModal(
         h(
           "div",
           { className: "col", style: { gap: "6px" } },
-          h("span", { className: "subheading", text: "Lights" }),
+          h("span", { className: "subheading", text: tr("Lights") }),
           lightsWrap
         )
       );
@@ -795,8 +797,8 @@ export function openTreeEditorModal(
       const giftMinusBtn = createButton(null, {
         compact: true,
         className: "icon-only",
-        ariaLabel: "Remove a gift box",
-        title: "Remove the selected gift box.",
+        ariaLabel: tr("Remove a gift box"),
+        title: tr("Remove the selected gift box."),
         focusId: "tree-gifts-minus",
         icon: minusSvg(12),
         onClick: () => {
@@ -825,8 +827,8 @@ export function openTreeEditorModal(
       const giftPlusBtn = createButton(null, {
         compact: true,
         className: "icon-only",
-        ariaLabel: "Add a gift box",
-        title: "Add a gift box under the tree.",
+        ariaLabel: tr("Add a gift box"),
+        title: tr("Add a gift box under the tree."),
         focusId: "tree-gifts-plus",
         icon: plusSvg(12),
         onClick: () => {
@@ -843,10 +845,10 @@ export function openTreeEditorModal(
         },
       });
 
-      const giftResetBtn = createButton("Reset", {
+      const giftResetBtn = createButton(tr("Reset"), {
         compact: true,
         focusId: "tree-gifts-reset",
-        title: "Restore the classic three gift boxes.",
+        title: tr("Restore the classic three gift boxes."),
         onClick: () => {
           if (draft.plain) return;
           draftGifts = normalizeTreeGifts(DEFAULT_TREE_GIFTS);
@@ -876,7 +878,7 @@ export function openTreeEditorModal(
       const giftStylePickerEl = h("div", {
         className: "tree-gift-styles",
         role: "radiogroup",
-        "aria-label": "Gift style",
+        "aria-label": tr("Gift style"),
       });
       const giftStyleButtons = [];
 
@@ -903,8 +905,8 @@ export function openTreeEditorModal(
             type: "button",
             role: "radio",
             className: "tree-gift-style-btn",
-            "aria-label": spec.name,
-            title: spec.name,
+            "aria-label": tr(spec.name),
+            title: tr(spec.name),
             dataset: { focusId: `tree-gift-style:${spec.id}` },
             onClick: () => selectStyle(spec),
             onKeyDown: (e) => {
@@ -926,7 +928,7 @@ export function openTreeEditorModal(
             },
           },
           tileCanvas,
-          h("span", { text: spec.shortName })
+          h("span", { text: tr(spec.shortName) })
         );
         giftStyleButtons.push({ id: spec.id, btn });
         giftStylePickerEl.appendChild(btn);
@@ -949,8 +951,8 @@ export function openTreeEditorModal(
       const giftNudgeLeftBtn = createButton(null, {
         compact: true,
         className: "icon-only",
-        ariaLabel: "Move gift left",
-        title: "Move gift left.",
+        ariaLabel: tr("Move gift left"),
+        title: tr("Move gift left."),
         focusId: "tree-gift-left",
         icon: chevronLeftSvg(14),
         onClick: () => nudgeGift(-4),
@@ -962,7 +964,7 @@ export function openTreeEditorModal(
         min: MIN_TREE_GIFT_X,
         max: MAX_TREE_GIFT_X,
         step: "0.5",
-        "aria-label": "Gift position",
+        "aria-label": tr("Gift position"),
         dataset: { focusId: "tree-gift-slider" },
         onInput: (e) => {
           const gift = getSelectedGift();
@@ -979,18 +981,18 @@ export function openTreeEditorModal(
       const giftNudgeRightBtn = createButton(null, {
         compact: true,
         className: "icon-only",
-        ariaLabel: "Move gift right",
-        title: "Move gift right.",
+        ariaLabel: tr("Move gift right"),
+        title: tr("Move gift right."),
         focusId: "tree-gift-right",
         icon: chevronRightSvg(14),
         onClick: () => nudgeGift(4),
       });
 
-      const sendBackBtn = createButton("Back", {
+      const sendBackBtn = createButton(tr("Back"), {
         compact: true,
-        ariaLabel: "Send Back",
+        ariaLabel: tr("Send Back"),
         focusId: "tree-gift-back",
-        title: "Move this gift behind the one before it.",
+        title: tr("Move this gift behind the one before it."),
         onClick: () => {
           if (draft.plain || !draftGifts.enabled || selectedGiftIndex <= 0) return;
           const wasFocused = document.activeElement === sendBackBtn;
@@ -1008,11 +1010,11 @@ export function openTreeEditorModal(
         },
       });
 
-      const bringForwardBtn = createButton("Forward", {
+      const bringForwardBtn = createButton(tr("Forward"), {
         compact: true,
-        ariaLabel: "Bring Forward",
+        ariaLabel: tr("Bring Forward"),
         focusId: "tree-gift-forward",
-        title: "Move this gift in front of the next one.",
+        title: tr("Move this gift in front of the next one."),
         onClick: () => {
           if (
             draft.plain ||
@@ -1037,12 +1039,12 @@ export function openTreeEditorModal(
         },
       });
 
-      const removeGiftBtn = createButton("Remove", {
+      const removeGiftBtn = createButton(tr("Remove"), {
         compact: true,
         destructive: true,
-        ariaLabel: "Remove Gift",
+        ariaLabel: tr("Remove Gift"),
         focusId: "tree-gift-remove",
-        title: "Remove the selected gift box.",
+        title: tr("Remove the selected gift box."),
         onClick: () => {
           if (
             draft.plain ||
@@ -1074,7 +1076,7 @@ export function openTreeEditorModal(
         h(
           "div",
           { className: "col tree-gift-styles-group" },
-          h("span", { className: "subheading", text: "Style" }),
+          h("span", { className: "subheading", text: tr("Style") }),
           giftStylePickerEl
         ),
         h(
@@ -1083,7 +1085,7 @@ export function openTreeEditorModal(
           h(
             "div",
             { className: "row" },
-            h("span", { className: "subheading", text: "Position" }),
+            h("span", { className: "subheading", text: tr("Position") }),
             giftPosVal
           ),
           h(
@@ -1116,14 +1118,14 @@ export function openTreeEditorModal(
       const plainSwitchWrap = h("div");
       const modeSwitcherWrap = h("div", { className: "tree-mode-switcher" });
       const plainNoticeEl = createNote(
-        "Turn off Plain Tree to customize ornaments, lights, and gift boxes.",
+        tr("Turn off Plain Tree to customize ornaments, lights, and gift boxes."),
         "tree-plain-notice"
       );
 
       const controlsCol = h(
         "div",
         { className: "col tree-editor-controls" },
-        createHeading("Decorate Your Tree"),
+        createHeading(tr("Decorate Your Tree")),
         plainSwitchWrap,
         modeSwitcherWrap,
         plainNoticeEl,
@@ -1133,10 +1135,10 @@ export function openTreeEditorModal(
 
       const presetsBarWrap = h("div", { className: "tree-presets-wrap" });
       const giftsStageHintEl = createNote(
-        "Drag gift boxes directly on the tree, or fine-tune with the slider.",
+        tr("Drag gift boxes directly on the tree, or fine-tune with the slider."),
         "tree-gifts-hint"
       );
-      const hiddenTreeNoteEl = createNote("Turn on Show Tree to see your design on the desktop.");
+      const hiddenTreeNoteEl = createNote(tr("Turn on Show Tree to see your design on the desktop."));
 
       container.appendChild(h("div", { className: "tree-editor-grid" }, stage, controlsCol));
       container.appendChild(presetsBarWrap);
@@ -1235,9 +1237,9 @@ export function openTreeEditorModal(
               height: `${spec.height * SCALE}px`,
               zIndex: String(idx + 1),
             },
-            "aria-label": `Gift ${idx + 1} of ${draftGifts.items.length}, ${spec.name}. Drag or use arrow keys to move.`,
+            "aria-label": tr("Gift {0} of {1}, {2}. Drag or use arrow keys to move.", idx + 1, draftGifts.items.length, tr(spec.name)),
             "aria-pressed": String(isSelected),
-            title: `Gift ${idx + 1}: ${spec.name} (drag to move)`,
+            title: tr("Gift {0}: {1} (drag to move)", idx + 1, tr(spec.name)),
             dataset: { focusId: `tree-gift-handle:${idx}` },
             onPointerDown: (e) => {
               if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -1336,8 +1338,8 @@ export function openTreeEditorModal(
         if (!fromSlider) {
           giftPosSlider.value = String(gift.x);
         }
-        giftPosSlider.setAttribute("aria-valuetext", `${pct}% across tree base`);
-        giftPosVal.textContent = `${pct}%`;
+        giftPosSlider.setAttribute("aria-valuetext", tr("{0}% across tree base", pct));
+        giftPosVal.textContent = tr("{0}%", pct);
         giftNudgeLeftBtn.disabled = draft.plain || !draftGifts.enabled || gift.x <= MIN_TREE_GIFT_X;
         giftNudgeRightBtn.disabled = draft.plain || !draftGifts.enabled || gift.x >= MAX_TREE_GIFT_X;
       }
@@ -1356,7 +1358,7 @@ export function openTreeEditorModal(
         if (!visible) return;
 
         const spec = giftStyleSpec(gift.style);
-        selectedGiftLabel.textContent = `Gift ${selectedGiftIndex + 1} of ${count}: ${spec.name}`;
+        selectedGiftLabel.textContent = tr("Gift {0} of {1}: {2}", selectedGiftIndex + 1, count, tr(spec.name));
 
         for (const entry of giftStyleButtons) {
           const active = entry.id === gift.style;
@@ -1377,7 +1379,7 @@ export function openTreeEditorModal(
 
       function syncGiftsUI() {
         const count = draftGifts.items.length;
-        giftCountVal.textContent = `${count} of ${MAX_TREE_GIFTS}`;
+        giftCountVal.textContent = tr("{0} of {1}", count, MAX_TREE_GIFTS);
         giftMinusBtn.disabled = draft.plain || !draftGifts.enabled || count === 0;
         giftPlusBtn.disabled = draft.plain || count >= MAX_TREE_GIFTS;
         giftResetBtn.disabled = draft.plain;
@@ -1388,12 +1390,14 @@ export function openTreeEditorModal(
           giftsStatusNote.hidden = false;
           giftsStatusNote.textContent =
             count > 0
-              ? `Gifts are turned off. Your ${count} ${count === 1 ? "gift returns" : "gifts return"} when you turn Show Gifts back on.`
-              : "Gifts are turned off. Turn on Show Gifts or press + to add gift boxes.";
+              ? count === 1
+                ? tr("Gifts are turned off. Your 1 gift returns when you turn Show Gifts back on.")
+                : tr("Gifts are turned off. Your {0} gifts return when you turn Show Gifts back on.", count)
+              : tr("Gifts are turned off. Turn on Show Gifts or press + to add gift boxes.");
         } else if (count === 0) {
           giftsStatusNote.hidden = false;
           giftsStatusNote.textContent =
-            "No gift boxes yet. Press + to place one under the tree, or Reset for the classic trio.";
+            tr("No gift boxes yet. Press + to place one under the tree, or Reset for the classic trio.");
         } else {
           giftsStatusNote.hidden = true;
         }
@@ -1414,9 +1418,9 @@ export function openTreeEditorModal(
         slotLayer.hidden = !showSlotLayer;
 
         const currentId = draft.ornaments[selected] | 0;
-        const currentName = TREE_ORNAMENT_NAMES[currentId] || "Empty";
+        const currentName = tr(TREE_ORNAMENT_NAMES[currentId] || TREE_ORNAMENT_NAMES[0]);
         spotStatusEl.hidden = draft.plain;
-        spotStatusEl.textContent = `Spot ${selected + 1} of ${TREE_SLOTS.length}: ${currentName}`;
+        spotStatusEl.textContent = tr("Spot {0} of {1}: {2}", selected + 1, TREE_SLOTS.length, currentName);
 
         for (let idx = 0; idx < TREE_SLOTS.length; idx++) {
           const id = draft.ornaments[idx] | 0;
@@ -1428,10 +1432,10 @@ export function openTreeEditorModal(
           spotBtn.classList.toggle("selected-guide", isSelected);
           spotBtn.setAttribute(
             "aria-label",
-            `Spot ${idx + 1} of ${TREE_SLOTS.length}, ${TREE_ORNAMENT_NAMES[id]}`
+            tr("Spot {0} of {1}, {2}", idx + 1, TREE_SLOTS.length, tr(TREE_ORNAMENT_NAMES[id]))
           );
           spotBtn.setAttribute("aria-pressed", String(isSelected));
-          spotBtn.title = `Spot ${idx + 1}: ${TREE_ORNAMENT_NAMES[id]}`;
+          spotBtn.title = tr("Spot {0}: {1}", idx + 1, tr(TREE_ORNAMENT_NAMES[id]));
           spotPluses[idx].hidden = !showPlus;
         }
 
@@ -1445,12 +1449,12 @@ export function openTreeEditorModal(
           btn.setAttribute(
             "aria-label",
             active
-              ? `${TREE_ORNAMENT_NAMES[id]}, placed at spot ${selected + 1}. Activate to remove.`
-              : `${TREE_ORNAMENT_NAMES[id]}, place at spot ${selected + 1}`
+              ? tr("{0}, placed at spot {1}. Activate to remove.", tr(TREE_ORNAMENT_NAMES[id]), selected + 1)
+              : tr("{0}, place at spot {1}", tr(TREE_ORNAMENT_NAMES[id]), selected + 1)
           );
           btn.title = active
-            ? `Remove ${TREE_ORNAMENT_NAMES[id].toLowerCase()} from spot ${selected + 1}.`
-            : `Place ${TREE_ORNAMENT_NAMES[id].toLowerCase()} at spot ${selected + 1}.`;
+            ? tr("Remove {0} from spot {1}.", lower(tr(TREE_ORNAMENT_NAMES[id])), selected + 1)
+            : tr("Place {0} at spot {1}.", lower(tr(TREE_ORNAMENT_NAMES[id])), selected + 1);
         }
 
         const hasAnyOrnament = draft.ornaments.some((v) => v !== 0);
@@ -1471,7 +1475,7 @@ export function openTreeEditorModal(
             clear(plainSwitchWrap);
             plainSwitchWrap.appendChild(
               createSwitch({
-                label: "Plain Tree",
+                label: tr("Plain Tree"),
                 checked: draft.plain,
                 focusId: "tree-plain",
                 onChange: (next) => {
@@ -1487,7 +1491,7 @@ export function openTreeEditorModal(
             clear(modeSwitcherWrap);
             modeSwitcherWrap.appendChild(
               createSegments({
-                label: "Tree editing section",
+                label: tr("Tree editing section"),
                 choices: EDITOR_MODES,
                 value: mode,
                 focusPrefix: "tree-mode",
@@ -1510,9 +1514,9 @@ export function openTreeEditorModal(
                   {
                     type: "button",
                     className: "tree-guides-btn",
-                    "aria-label": showSpots ? "Hide Ornament Guides" : "Show Ornament Guides",
+                    "aria-label": showSpots ? tr("Hide Ornament Guides") : tr("Show Ornament Guides"),
                     "aria-pressed": String(showSpots),
-                    title: showSpots ? "Hide Ornament Guides" : "Show Ornament Guides",
+                    title: showSpots ? tr("Hide Ornament Guides") : tr("Show Ornament Guides"),
                     dataset: { focusId: "tree-guides" },
                     onClick: () => {
                       showSpots = !showSpots;
@@ -1528,10 +1532,10 @@ export function openTreeEditorModal(
             clear(togglesPairWrap);
             togglesPairWrap.appendChild(
               createSwitch({
-                label: "Star",
+                label: tr("Star"),
                 checked: draft.star,
                 disabled: draft.plain,
-                title: "Top the tree with a star.",
+                title: tr("Top the tree with a star."),
                 focusId: "tree-star",
                 onChange: (next) => {
                   draft.star = next;
@@ -1543,9 +1547,9 @@ export function openTreeEditorModal(
             );
             togglesPairWrap.appendChild(
               createSwitch({
-                label: "Snow",
+                label: tr("Snow"),
                 checked: draft.snow,
-                title: "Cover the branches with snow.",
+                title: tr("Cover the branches with snow."),
                 focusId: "tree-snow",
                 onChange: (next) => {
                   draft.snow = next;
@@ -1560,12 +1564,12 @@ export function openTreeEditorModal(
             clear(lightsWrap);
             lightsWrap.appendChild(
               createSegments({
-                label: "Lights",
+                label: tr("Lights"),
                 choices: TREE_LIGHTS,
                 value: draft.lights,
                 disabled: draft.plain,
                 focusPrefix: "tree-lights",
-                title: "Choose warm or colorful lights, or turn them off.",
+                title: tr("Choose warm or colorful lights, or turn them off."),
                 onChange: (next, e) => {
                   draft.lights = next;
                   hideDiscardBannerFn();
@@ -1579,11 +1583,11 @@ export function openTreeEditorModal(
             clear(showGiftsWrap);
             showGiftsWrap.appendChild(
               createSwitch({
-                label: "Show Gifts",
+                label: tr("Show Gifts"),
                 checked: Boolean(draftGifts.enabled),
                 disabled: draft.plain,
                 focusId: "tree-gifts-show",
-                title: "Show or hide all gift boxes beneath the tree without losing their layout.",
+                title: tr("Show or hide all gift boxes beneath the tree without losing their layout."),
                 onChange: (next) => {
                   draftGifts.enabled = next;
                   if (next && draftGifts.items.length > 0 && selectedGiftIndex < 0) {
@@ -1601,13 +1605,13 @@ export function openTreeEditorModal(
             if (mode === "ornaments") {
               presetsBarWrap.appendChild(
                 createSegments({
-                  label: "Ornament arrangement",
+                  label: tr("Ornament arrangement"),
                   choices: TREE_ARRANGEMENTS,
                   value: layoutSelection,
                   disabled: draft.plain,
                   focusPrefix: "tree-preset",
                   title:
-                    "Preview a layout. Mine restores the ornaments you had before trying a layout.",
+                    tr("Preview a layout. Mine restores the ornaments you had before trying a layout."),
                   onChange: (next, e) => {
                     layoutSlots[layoutSelection] = draft.ornaments.slice();
                     layoutSelection = next;

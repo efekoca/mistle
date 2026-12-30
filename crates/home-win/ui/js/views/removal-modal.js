@@ -3,6 +3,7 @@
  * with auto-skip for Step 1 when Launch at Login is already off and Windows uninstall instructions.
  */
 
+import { tr, word } from "../words.js";
 import { sendCloseWindow } from "../bridge.js";
 import { disambiguateScreenNames } from "../constants.js";
 import {
@@ -21,10 +22,10 @@ import {
 } from "../dom.js";
 
 const STEPS = [
-  { id: "login", num: 1, title: "Turn Off Launch at Login", command: { type: "set_launch_at_login", on: false } },
-  { id: "wallpaper", num: 2, title: "Restore Previous Wallpapers", command: { type: "set_wallpaper", on: false } },
-  { id: "pause", num: 3, title: "Pause Effects", command: { type: "set_paused", paused: true } },
-  { id: "quit", num: 4, title: "Quit Mistle", command: { type: "quit" } },
+  { id: "login", num: 1, title: word("Turn Off Launch at Login"), command: { type: "set_launch_at_login", on: false } },
+  { id: "wallpaper", num: 2, title: word("Restore Previous Wallpapers"), command: { type: "set_wallpaper", on: false } },
+  { id: "pause", num: 3, title: word("Pause Effects"), command: { type: "set_paused", paused: true } },
+  { id: "quit", num: 4, title: word("Quit Mistle"), command: { type: "quit" } },
 ];
 
 function commandsEqual(a, b) {
@@ -54,7 +55,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
     if (!state0.launch_at_login_available || !state0.launch_at_login) {
       flow.results.login = {
         kind: "done",
-        message: "Launch at Login is already off.",
+        message: word("Launch at Login is already off."),
       };
       flow.currentIdx = 1;
     }
@@ -122,7 +123,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
     flow.timeoutId = setTimeout(() => {
       flow.timeoutId = null;
       if (isBusy()) {
-        failCurrentStep("Mistle didn’t confirm this step. Check the result and try again.");
+        failCurrentStep(word("Mistle didn’t confirm this step. Check the result and try again."));
         // Windows can need longer. The answer still counts when it comes.
         flow.results[step.id].late = true;
       }
@@ -133,11 +134,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
 
   const awaitsAnswer = (result) => result && (result.kind === "working" || result.late);
 
-  const failCurrentStep = (message) => {
+  const failCurrentStep = (message, error = null) => {
     const step = STEPS[flow.currentIdx];
     clearStepTimer();
-    flow.results[step.id] = { kind: "failed", message };
-    announceStatus(`Step ${step.num} failed: ${message}`);
+    flow.results[step.id] = { kind: "failed", message, error };
+    announceStatus(tr("Step {0} failed: {1}", step.num, error ?? tr(message)));
     requestModalRender();
   };
 
@@ -145,7 +146,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
     const { state, connection, error } = snapshot;
     if (error) {
       const waiting = isBusy();
-      if (waiting) failCurrentStep(error);
+      if (waiting) failCurrentStep(null, error);
       return waiting;
     }
 
@@ -159,11 +160,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
       const wasQuitConfirmed = flow.quitConfirmed;
       lastStateRef = state ?? null;
       clearStepTimer();
-      flow.results.quit = { kind: "done", message: "Mistle has quit." };
+      flow.results.quit = { kind: "done", message: word("Mistle has quit.") };
       flow.quitConfirmed = true;
       if (!wasQuitConfirmed) {
         announceStatus(
-          "Mistle has quit. You can now uninstall it from Windows Settings, Apps, Installed apps."
+          tr("Mistle has quit. You can now uninstall it from Windows Settings, Apps, Installed apps.")
         );
       }
       requestModalRender("removal-close");
@@ -204,11 +205,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
       commandsEqual(state.applied, STEPS[3].command)
     ) {
       clearStepTimer();
-      flow.results.quit = { kind: "done", message: "Mistle is quitting." };
+      flow.results.quit = { kind: "done", message: word("Mistle is quitting.") };
       flow.quitConfirmed = true;
       if (!wasQuitConfirmed) {
         announceStatus(
-          "Mistle has quit. You can now uninstall it from Windows Settings, Apps, Installed apps."
+          tr("Mistle has quit. You can now uninstall it from Windows Settings, Apps, Installed apps.")
         );
       }
     }
@@ -232,21 +233,21 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
           advance();
           advanced = true;
           if (prevKind !== "done") {
-            announceStatus(`Step ${step.num} complete: ${nextResult.message}`);
+            announceStatus(tr("Step {0} complete: {1}", step.num, tr(nextResult.message)));
           }
         } else if (flow.currentIdx === i && nextResult.kind !== "confirming") {
           clearStepTimer();
           if (nextResult.kind === "failed" && prevKind !== "failed") {
-            announceStatus(`Step ${step.num} failed: ${nextResult.message}`);
+            announceStatus(tr("Step {0} failed: {1}", step.num, tr(nextResult.message)));
           } else if (nextResult.kind === "pending" && prevKind !== "pending") {
             announceStatus(
-              `Step ${step.num} still pending. If you chose a new picture, you can continue.`
+              tr("Step {0} still pending. If you chose a new picture, you can continue.", step.num)
             );
           }
         } else if (nextResult.kind === "done" && prevKind !== "done") {
-          announceStatus(`Step ${step.num} complete: ${nextResult.message}`);
+          announceStatus(tr("Step {0} complete: {1}", step.num, tr(nextResult.message)));
         } else if (nextResult.kind === "failed" && prevKind !== "failed") {
-          announceStatus(`Step ${step.num} failed: ${nextResult.message}`);
+          announceStatus(tr("Step {0} failed: {1}", step.num, tr(nextResult.message)));
         }
       }
     }
@@ -259,7 +260,6 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
   const unregister = onRegisterUpdater(receiveSnapshot);
 
   openDialog({
-    ariaLabel: "Prepare to Uninstall Mistle",
     initialFocus: (dialog) => dialog.querySelector('[data-focus-id="removal-close"]'),
     canClose: () => !isBusy(),
     onCleanup: () => {
@@ -281,6 +281,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
         preserveDialogFocus(
           dialog,
           () => {
+            dialog.setAttribute("aria-label", tr("Prepare to Uninstall Mistle"));
             const snapshot = getSnapshot();
             const { state } = snapshot;
             const currentStep = STEPS[flow.currentIdx];
@@ -294,10 +295,10 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
 
             const prevScrollTop = scroll.scrollTop;
             clear(scroll);
-            scroll.appendChild(createHeading("Prepare to Uninstall Mistle"));
+            scroll.appendChild(createHeading(tr("Prepare to Uninstall Mistle")));
             scroll.appendChild(
               createNote(
-                "Mistle restores saved images only where its wallpaper is still showing. Pictures you chose later stay in place. Cropping and placement may change."
+                tr("Mistle restores saved images only where its wallpaper is still showing. Pictures you chose later stay in place. Cropping and placement may change.")
               )
             );
 
@@ -307,19 +308,19 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
               const isCurrent = flow.currentIdx === idx && !flow.quitConfirmed;
               let statusEl;
               if (!res) {
-                statusEl = createNote(isCurrent ? "Ready" : "Waiting");
+                statusEl = createNote(isCurrent ? tr("Ready") : tr("Waiting"));
               } else if (res.kind === "working") {
-                statusEl = createNote(step.id === "quit" ? "Quitting Mistle…" : "Working…");
+                statusEl = createNote(step.id === "quit" ? tr("Quitting Mistle…") : tr("Working…"));
               } else if (res.kind === "confirming") {
-                statusEl = createNote("Checking each display…");
+                statusEl = createNote(tr("Checking each display…"));
               } else if (res.kind === "pending") {
                 statusEl = createNote(
-                  "Still pending. If you chose a new picture, you can continue. Otherwise, reconnect the display showing Mistle and retry."
+                  tr("Still pending. If you chose a new picture, you can continue. Otherwise, reconnect the display showing Mistle and retry.")
                 );
               } else if (res.kind === "done") {
-                statusEl = createNote(res.message);
+                statusEl = createNote(tr(res.message));
               } else {
-                statusEl = h("p", { className: "removal-error", text: res.message });
+                statusEl = h("p", { className: "removal-error", text: res.error ?? tr(res.message) });
               }
 
               let badge;
@@ -389,7 +390,7 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
                     { className: "col removal-step-body" },
                     h("div", {
                       className: "removal-step-title",
-                      text: `${step.num}. ${step.title}`,
+                      text: tr("{0}. {1}", step.num, tr(step.title)),
                     }),
                     statusEl,
                     ...extra
@@ -416,9 +417,9 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
                   { className: "col", style: { gap: "4px" } },
                   h("p", {
                     className: "removal-complete-text",
-                    text: "Mistle has quit. You can now uninstall it from Windows Settings → Apps → Installed apps.",
+                    text: tr("Mistle has quit. You can now uninstall it from Windows Settings → Apps → Installed apps."),
                   }),
-                  createNote("Or right-click Mistle in the Start menu and select Uninstall.")
+                  createNote(tr("Or right-click Mistle in the Start menu and select Uninstall."))
                 )
               );
               scroll.appendChild(completeEl);
@@ -427,20 +428,20 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
                 allDone
                   ? h("p", {
                       style: { margin: 0, fontSize: "12.5px" },
-                      text: "After quitting, right-click Mistle in the Start menu → Uninstall, or open Settings → Apps → Installed apps.",
+                      text: tr("After quitting, right-click Mistle in the Start menu → Uninstall, or open Settings → Apps → Installed apps."),
                     })
                   : h("p", {
                       className: "removal-error",
-                      text: "Some steps are unfinished. Review them before quitting and uninstalling Mistle.",
+                      text: tr("Some steps are unfinished. Review them before quitting and uninstalling Mistle."),
                     })
               );
             }
 
             if (!flow.quitConfirmed) {
               if (!state) {
-                scroll.appendChild(createNote("Waiting for Mistle to reconnect…"));
+                scroll.appendChild(createNote(tr("Waiting for Mistle to reconnect…")));
               } else if (state.wallpaper_changing === true) {
-                scroll.appendChild(createNote("Waiting for Windows to confirm the wallpaper change…"));
+                scroll.appendChild(createNote(tr("Waiting for Windows to confirm the wallpaper change…")));
               }
             }
 
@@ -457,11 +458,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
             if (flow.quitConfirmed) {
               footer.className = "modal-footer modal-actions";
               footer.appendChild(
-                createButton("Close Mistle Home", {
+                createButton(tr("Close Mistle Home"), {
                   primary: true,
                   disabled: false,
                   focusId: "removal-close",
-                  title: "Closes the Mistle Home window.",
+                  title: tr("Closes the Mistle Home window."),
                   onClick: () => sendCloseWindow(),
                 })
               );
@@ -470,9 +471,9 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
               const rightActions = [];
               if (canContinue()) {
                 rightActions.push(
-                  createButton("Continue", {
+                  createButton(tr("Continue"), {
                     focusId: "removal-continue",
-                    title: "Leaves this step unfinished and moves to the next one.",
+                    title: tr("Leaves this step unfinished and moves to the next one."),
                     onClick: inStep(() => {
                       advance();
                       renderFn("removal-primary");
@@ -482,10 +483,10 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
               }
 
               const primaryLabel = busy
-                ? "Working…"
+                ? tr("Working…")
                 : stepResult == null
-                  ? currentStep.title
-                  : "Retry";
+                  ? tr(currentStep.title)
+                  : tr("Retry");
               const actionDisabled =
                 busy ||
                 !state ||
@@ -502,11 +503,11 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
               );
 
               footer.appendChild(
-                createButton("Close", {
+                createButton(tr("Close"), {
                   primary: false,
                   disabled: busy,
                   focusId: "removal-close",
-                  title: "Closes the guide. Completed changes stay in place.",
+                  title: tr("Closes the guide. Completed changes stay in place."),
                   onClick: () => handle.close(),
                 })
               );
@@ -530,9 +531,9 @@ function updatePendingDisplays(flow, state) {
     const matchIdx = screens.findIndex((s) => s.key === key);
     if (matchIdx >= 0) {
       const name = displayNames[matchIdx] || screens[matchIdx].name || key;
-      return `${name}: check the desktop where you used Mistle.`;
+      return tr("{0}: check the desktop where you used Mistle.", name);
     }
-    return `Disconnected display (${key}): reconnect it to retry.`;
+    return tr("Disconnected display ({0}): reconnect it to retry.", key);
   });
 }
 
@@ -540,11 +541,11 @@ function evaluateStep(stepId, state, pendingDisplays) {
   switch (stepId) {
     case "login":
       if (!state.launch_at_login_available || !state.launch_at_login) {
-        return { kind: "done", message: "Launch at Login is off." };
+        return { kind: "done", message: word("Launch at Login is off.") };
       }
       return {
         kind: "failed",
-        message: "Check Mistle under Settings → Apps → Startup.",
+        message: word("Check Mistle under Settings → Apps → Startup."),
       };
     case "wallpaper":
       if (state.wallpaper_changing === true) {
@@ -552,18 +553,18 @@ function evaluateStep(stepId, state, pendingDisplays) {
       }
       if (!state.wallpaper && Array.isArray(state.wallpaper_restore_keys)) {
         return pendingDisplays.length === 0
-          ? { kind: "done", message: "No saved images left to restore." }
+          ? { kind: "done", message: word("No saved images left to restore.") }
           : { kind: "pending" };
       }
-      return { kind: "failed", message: "Mistle couldn’t confirm the wallpaper change." };
+      return { kind: "failed", message: word("Mistle couldn’t confirm the wallpaper change.") };
     case "pause":
       if (
         state.paused &&
         (state.break_until_ms == null || state.paused_manually === true)
       ) {
-        return { kind: "done", message: "Effects are paused." };
+        return { kind: "done", message: word("Effects are paused.") };
       }
-      return { kind: "failed", message: "Mistle couldn’t confirm a lasting pause." };
+      return { kind: "failed", message: word("Mistle couldn’t confirm a lasting pause.") };
     default:
       return { kind: "working" };
   }

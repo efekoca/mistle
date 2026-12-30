@@ -11,9 +11,9 @@ use effects_core::objects::{
     CatTarget, Desk, Desks, Objects, PlacementError, SnowballScope, SnowballState,
 };
 use effects_core::tree::{Tree, TreeGifts};
-use effects_core::{ObjectLayer, Rect, Settings, Window};
+use effects_core::{ObjectLayer, Rect, Settings, Window, tr, tr_with, word};
 
-const NO_ROOM: &str = "Make some space along the bottom of the screen and try again.";
+const NO_ROOM: &str = word("Make some space along the bottom of the screen and try again.");
 
 /// What the left button does, in the points of the screen where it went down. A drag may leave
 /// that screen.
@@ -44,7 +44,8 @@ impl Saver {
             .spawn(move || {
                 while let Ok(((path, objects), waits)) = asked.recv() {
                     let saved = objects.save(&path);
-                    let saved = saved.map_err(|e| format!("Couldn’t save desktop positions. {e}"));
+                    let saved =
+                        saved.map_err(|e| tr_with("Couldn’t save desktop positions. {0}", &[&e]));
                     if let Err(e) = &saved {
                         eprintln!("{e}");
                     }
@@ -72,7 +73,7 @@ impl Saver {
         if let Some(queue) = &self.queue {
             let _ = queue.send((objects, Some(tell)));
         }
-        let gone = |_| Err("Desktop positions can’t be saved right now.".into());
+        let gone = |_| Err(tr("Desktop positions can’t be saved right now.").into());
         told.recv().unwrap_or_else(gone)
     }
 
@@ -158,7 +159,10 @@ impl Desktop {
 
     pub fn load_error(&self) -> Option<String> {
         self.desks.load_error().map(|e| {
-            format!("Couldn’t read desktop positions. Check objects.json and restart Mistle. {e}")
+            tr_with(
+                "Couldn’t read desktop positions. Check objects.json and restart Mistle. {0}",
+                &[&e],
+            )
         })
     }
 
@@ -292,7 +296,7 @@ impl Desktop {
             Wish::Snowball(x) => {
                 desk.make_snowball(x, panel, windows, still)
                     .map_err(|e| match e {
-                        PlacementError::Full => "This display has reached its snowball limit.",
+                        PlacementError::Full => tr("This display has reached its snowball limit."),
                         PlacementError::NoRoom => NO_ROOM,
                     })
             }
@@ -334,7 +338,8 @@ impl Desktop {
     pub fn reset_tree_positions(&mut self) -> Result<(), String> {
         self.writable()?;
         let objects = self.desks.to_save();
-        let (path, mut objects) = objects.ok_or("Desktop positions can’t be saved right now.")?;
+        let (path, mut objects) =
+            objects.ok_or(tr("Desktop positions can’t be saved right now."))?;
         objects.reset_tree_positions();
         self.saver.save_first((path, objects))?;
         self.desks.reset_tree_positions();

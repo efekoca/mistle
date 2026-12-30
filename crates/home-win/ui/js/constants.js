@@ -2,78 +2,79 @@
  * Shared constants, scene metadata, tree definitions, and state selectors matching Mac HomeCore.
  */
 
+import { spoken, tr, word } from "./words.js";
 export const ART_ORIGIN = "https://art.mistle.local";
 export const WALLPAPERS_ORIGIN = "https://wallpapers.mistle.local";
 
 export const SETTINGS_TABS = [
-  { id: "snow", title: "Snow", icon: "fall" },
-  { id: "objects", title: "Objects", icon: "objects" },
-  { id: "wallpaper", title: "Wallpaper", icon: "picture" },
-  { id: "general", title: "General", icon: "settings" },
+  { id: "snow", title: word("Snow"), icon: "fall" },
+  { id: "objects", title: word("Objects"), icon: "objects" },
+  { id: "wallpaper", title: word("Wallpaper"), icon: "picture" },
+  { id: "general", title: word("General"), icon: "settings" },
 ];
 
 export const FLAKE_MODES = [
-  { id: "natural", title: "Natural" },
-  { id: "subtle", title: "Subtle" },
-  { id: "rich", title: "Rich" },
+  { id: "natural", title: word("Natural") },
+  { id: "subtle", title: word("Subtle") },
+  { id: "rich", title: word("Rich") },
 ];
 
 export const FLAKE_SIZES = [
-  { id: "small", title: "Small" },
-  { id: "medium", title: "Medium" },
+  { id: "small", title: word("Small") },
+  { id: "medium", title: word("Medium") },
 ];
 
 export const OBJECT_LAYERS = [
-  { id: "behind", title: "Behind" },
-  { id: "moving", title: "While Moving" },
-  { id: "front", title: "In Front" },
+  { id: "behind", title: word("Behind") },
+  { id: "moving", title: word("While Moving") },
+  { id: "front", title: word("In Front") },
 ];
 
 export const SNOWMAN_STYLES = [
-  { id: "plain", title: "Plain" },
-  { id: "top_hat", title: "Top Hat" },
-  { id: "beanie", title: "Beanie" },
+  { id: "plain", title: word("Plain") },
+  { id: "top_hat", title: word("Top Hat") },
+  { id: "beanie", title: word("Beanie") },
 ];
 
 export const MOTION_LEVELS = [
-  { id: "gentle", title: "Gentle" },
-  { id: "natural", title: "Natural" },
-  { id: "vivid", title: "Vivid" },
+  { id: "gentle", title: word("Gentle") },
+  { id: "natural", title: word("Natural") },
+  { id: "vivid", title: word("Vivid") },
 ];
 
 export const WALLPAPER_TIMES = [
-  { id: "auto", title: "Auto" },
-  { id: "day", title: "Day" },
-  { id: "night", title: "Night" },
+  { id: "auto", title: word("Auto") },
+  { id: "day", title: word("Day") },
+  { id: "night", title: word("Night") },
 ];
 
 export const CAT_COATS = [
-  { id: "ginger", title: "Ginger", swatch: "#E89149" },
-  { id: "grey", title: "Gray", swatch: "#919BAA" },
-  { id: "black", title: "Black", swatch: "#252835" },
-  { id: "white", title: "White", swatch: "#FFFCF4" },
+  { id: "ginger", title: word("Ginger"), swatch: "#E89149" },
+  { id: "grey", title: word("Gray"), swatch: "#919BAA" },
+  { id: "black", title: word("Black"), swatch: "#252835" },
+  { id: "white", title: word("White"), swatch: "#FFFCF4" },
 ];
 
 export const TREE_LIGHTS = [
-  { id: "off", title: "Off" },
-  { id: "warm", title: "Warm" },
-  { id: "color", title: "Color" },
+  { id: "off", title: word("Off") },
+  { id: "warm", title: word("Warm") },
+  { id: "color", title: word("Color") },
 ];
 
 /** What the string of lights does, like the button on a real one. */
 export const TREE_LIGHT_MODES = [
-  { id: "steady", title: "Steady" },
-  { id: "twinkle", title: "Twinkle" },
-  { id: "fade", title: "Fade" },
-  { id: "chase", title: "Chase" },
-  { id: "mix", title: "Mix" },
+  { id: "steady", title: word("Steady") },
+  { id: "twinkle", title: word("Twinkle") },
+  { id: "fade", title: word("Fade") },
+  { id: "chase", title: word("Chase") },
+  { id: "mix", title: word("Mix") },
 ];
 
 export const TREE_ARRANGEMENTS = [
-  { id: "mine", title: "Mine" },
-  { id: "hearth", title: "Hearth" },
-  { id: "frost", title: "Frost" },
-  { id: "candlelight", title: "Candlelight" },
+  { id: "mine", title: word("Mine") },
+  { id: "hearth", title: word("Hearth") },
+  { id: "frost", title: word("Frost") },
+  { id: "candlelight", title: word("Candlelight") },
 ];
 
 export const TREE_PRESET_SLOTS = {
@@ -83,19 +84,19 @@ export const TREE_PRESET_SLOTS = {
 };
 
 export const TREE_ORNAMENT_NAMES = [
-  "Empty",
-  "Cranberry bauble",
-  "Blue bauble",
-  "Honey bauble",
-  "Pearl bauble",
-  "Cranberry pinecone",
-  "Blue pinecone",
-  "Gold bell",
-  "Ivory bell",
-  "Red bow",
-  "Blue bow",
-  "Gold star",
-  "Ivory snowflake",
+  word("Empty"),
+  word("Cranberry bauble"),
+  word("Blue bauble"),
+  word("Honey bauble"),
+  word("Pearl bauble"),
+  word("Cranberry pinecone"),
+  word("Blue pinecone"),
+  word("Gold bell"),
+  word("Ivory bell"),
+  word("Red bow"),
+  word("Blue bow"),
+  word("Gold star"),
+  word("Ivory snowflake"),
 ];
 
 /** 13 ornament anchor points in the 130 × 200 tree coordinate system. */
@@ -125,9 +126,9 @@ export const MIN_TREE_GIFT_X = -12;
 export const MAX_TREE_GIFT_X = 142;
 
 export const TREE_GIFT_STYLES = [
-  { id: 1, name: "Ruby & Gold", shortName: "Ruby", width: 34, height: 34, tile: [1, 8, 34, 34] },
-  { id: 2, name: "Sapphire & Mint", shortName: "Sapphire", width: 28, height: 40, tile: [37, 2, 28, 40] },
-  { id: 3, name: "Mint & Ruby", shortName: "Mint", width: 40, height: 30, tile: [67, 12, 40, 30] },
+  { id: 1, name: word("Ruby & Gold"), shortName: word("Ruby"), width: 34, height: 34, tile: [1, 8, 34, 34] },
+  { id: 2, name: word("Sapphire & Mint"), shortName: word("Sapphire"), width: 28, height: 40, tile: [37, 2, 28, 40] },
+  { id: 3, name: word("Mint & Ruby"), shortName: word("Mint"), width: 40, height: 30, tile: [67, 12, 40, 30] },
 ];
 
 export const DEFAULT_TREE_GIFTS = {
@@ -166,62 +167,52 @@ export function normalizeTreeGifts(raw) {
 export const WINTER_SCENES = [
   {
     id: "alpine-village",
-    title: "Alpine Village",
+    title: word("Alpine Village"),
     motionCode: 1,
     motionDescription:
-      "Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker.",
-    detailsDescription: "Powder snow blows off the ridge at sunset and at night.",
+      word("Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker."),
+    detailsDescription: word("Powder snow blows off the ridge at sunset and at night."),
   },
   {
     id: "pine-valley",
-    title: "Pine Valley",
+    title: word("Pine Valley"),
     motionCode: 2,
     motionDescription:
-      "Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water.",
-    detailsDescription: "Thin mist drifts across the lake at sunset and at night.",
+      word("Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water."),
+    detailsDescription: word("Thin mist drifts across the lake at sunset and at night."),
   },
   {
     id: "aurora-fjord",
-    title: "Aurora Fjord",
+    title: word("Aurora Fjord"),
     motionCode: 0,
     motionDescription:
-      "Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes.",
+      word("Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes."),
     detailsDescription:
-      "The lighthouse casts a golden reflection on the water at sunset and at night.",
+      word("The lighthouse casts a golden reflection on the water at sunset and at night."),
   },
   {
     id: "lantern-bridge",
-    title: "Lantern Bridge",
+    title: word("Lantern Bridge"),
     motionCode: 3,
     motionDescription:
-      "Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water.",
-    detailsDescription: "Snowflakes glint in the lamplight at sunset and at night.",
+      word("Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water."),
+    detailsDescription: word("Snowflakes glint in the lamplight at sunset and at night."),
   },
 ];
 
 export const SCENE_BY_ID = Object.fromEntries(WINTER_SCENES.map((s) => [s.id, s]));
 
 export const POSTCARD_ASPECTS = [
-  { id: "landscape", label: "16:9", spoken: "Landscape, 16 by 9", width: 2560, height: 1440 },
-  { id: "portrait", label: "9:16", spoken: "Portrait, 9 by 16", width: 1440, height: 2560 },
+  { id: "landscape", label: word("16:9"), spoken: word("Landscape, 16 by 9"), width: 2560, height: 1440 },
+  { id: "portrait", label: word("9:16"), spoken: word("Portrait, 9 by 16"), width: 1440, height: 2560 },
 ];
 
-export const POSTCARD_CLIP_DURATIONS = [
-  { id: 4, title: "4s" },
-  { id: 6, title: "6s" },
-  { id: 10, title: "10s" },
-  { id: 15, title: "15s" },
-];
-
-export const POSTCARD_CLIP_FPS = [
-  { id: 24, title: "24 fps" },
-  { id: 30, title: "30 fps" },
-  { id: 60, title: "60 fps" },
-];
+export const POSTCARD_CLIP_DURATIONS = [4, 6, 10, 15].map((id) => ({ id }));
+export const POSTCARD_CLIP_FPS = [24, 30, 60].map((id) => ({ id }));
 
 export function titleOf(list, id) {
   const item = list.find((entry) => entry.id === id);
-  return item ? item.title : String(id ?? "");
+  return item ? tr(item.title) : String(id ?? "");
 }
 
 export function isNightClock(date = new Date()) {
@@ -231,7 +222,7 @@ export function isNightClock(date = new Date()) {
 
 export function normalizeWindowsStatus(status) {
   if (status === null || status === undefined) return "";
-  return String(status).replace(/Paused for Mission Control/g, "Paused for Task View");
+  return String(status).replace(/Paused for Mission Control/g, word("Paused for Task View"));
 }
 
 export function stripStatusSaveSuffix(status) {
@@ -245,10 +236,10 @@ export function disambiguateScreenNames(screens) {
   const counts = new Map();
   return screens.map((screen) => {
     const raw = screen && (screen.name || screen.key);
-    const base = raw ? String(raw) : "Display";
+    const base = raw ? String(raw) : tr("Display");
     const seen = counts.get(base) || 0;
     counts.set(base, seen + 1);
-    return seen > 0 ? `${base} (${seen + 1})` : base;
+    return seen > 0 ? tr("{0} ({1})", base, seen + 1) : base;
   });
 }
 
@@ -258,24 +249,24 @@ export function unavailableDisplayReason(state) {
     (state.screens.length > 0 && state.screens.every((s) => !s.on)) ||
     base === "Off on every screen"
   ) {
-    return "Turn on a display in Snow.";
+    return tr("Turn on a display in Snow.");
   }
   switch (base) {
     case "Paused for game":
-      return "Paused while a game is active.";
+      return tr("Paused while a game is active.");
     case "Paused for thermal limit":
-      return "Paused while this PC cools down.";
+      return tr("Paused while this PC cools down.");
     case "Paused for full screen":
-      return "Paused while an app is in full screen.";
+      return tr("Paused while an app is in full screen.");
     case "Paused for Task View":
     case "Paused for Mission Control":
-      return "Paused during Task View.";
+      return tr("Paused during Task View.");
     case "Starting":
-      return "Waiting for displays to start.";
+      return tr("Waiting for displays to start.");
     case "Paused":
-      return "Effects are paused on every display.";
+      return tr("Effects are paused on every display.");
     default:
-      return "Waiting for snow on an active display.";
+      return tr("Waiting for snow on an active display.");
   }
 }
 
@@ -287,9 +278,9 @@ export function computeBreakControls(state) {
   const presets = [10, 30, 60].filter((m) => m <= limit);
   let endTime = null;
   if (deadline && !Number.isNaN(deadline.getTime())) {
-    const hh = String(deadline.getHours()).padStart(2, "0");
-    const mm = String(deadline.getMinutes()).padStart(2, "0");
-    endTime = `${hh}:${mm}`;
+    endTime = deadline.toLocaleTimeString(spoken(), {
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
   }
   return {
     limit,
@@ -297,7 +288,6 @@ export function computeBreakControls(state) {
     endTime,
     pausedManually,
     presets,
-    statusLabel: pausedManually ? "Break ends at" : "Effects resume at",
     parseMinutes(raw) {
       if (deadline) return null;
       const trimmed = String(raw || "").trim();
@@ -334,13 +324,13 @@ export function computeSnowballControls(state, selectedKey) {
 
   let reason = null;
   if (state.paused) {
-    reason = "Resume effects first.";
+    reason = tr("Resume effects first.");
   } else if (state.screens.length > 0 && !state.screens.some((s) => s.on)) {
-    reason = "Turn on a display in Snow first.";
+    reason = tr("Turn on a display in Snow first.");
   } else if (screen && screen.paused_reason) {
     reason = normalizeWindowsStatus(screen.paused_reason);
   } else if (counts == null) {
-    reason = "Waiting for snowball counts.";
+    reason = tr("Waiting for snowball counts.");
   }
 
   const loose = counts ? counts.loose : 0;
@@ -353,17 +343,34 @@ export function computeSnowballControls(state, selectedKey) {
   let hint = reason;
   if (!hint && counts) {
     if (counts.snowmen > 0) {
-      hint = "Lift the top ball off a snowman to take it apart.";
+      hint = tr("Lift the top ball off a snowman to take it apart.");
     } else if (counts.loose <= 0) {
-      hint = "Select Make a Snowball to drop one on your desktop.";
+      hint = tr("Select Make a Snowball to drop one on your desktop.");
     } else if (counts.loose === 1) {
-      hint = "Roll it through snow to grow it, then make a second snowball.";
+      hint = tr("Roll it through snow to grow it, then make a second snowball.");
     } else {
-      hint = "Drop one snowball onto another, or select Stack Snowballs.";
+      hint = tr("Drop one snowball onto another, or select Stack Snowballs.");
     }
   }
 
-  const target = screen ? screen.displayName : "the display under the pointer";
+  const target = screen?.displayName;
+  const make = target
+    ? tr("Drops a snowball on {0}.", target)
+    : tr("Drops a snowball on the display under the pointer.");
+  const stack = canStack
+    ? target
+      ? tr("Stacks snowballs on {0}.", target)
+      : tr("Stacks snowballs on the display under the pointer.")
+    : target
+      ? tr("Make two snowballs on {0} first.", target)
+      : tr("Make two snowballs on the display under the pointer first.");
+  const separate = canSeparate
+    ? target
+      ? tr("Lifts the top ball on {0}.", target)
+      : tr("Lifts the top ball on the display under the pointer.")
+    : target
+      ? tr("Build a snowman on {0} first.", target)
+      : tr("Build a snowman on the display under the pointer first.");
   return {
     screens,
     screen,
@@ -371,11 +378,9 @@ export function computeSnowballControls(state, selectedKey) {
     canMake,
     canStack,
     canSeparate,
-    makeHint: reason ?? (full ? "This display is full." : `Drops a snowball on ${target}.`),
-    stackHint:
-      reason ?? (canStack ? `Stacks snowballs on ${target}.` : `Make two snowballs on ${target} first.`),
-    separateHint:
-      reason ?? (canSeparate ? `Lifts the top ball on ${target}.` : `Build a snowman on ${target} first.`),
+    makeHint: reason ?? (full ? tr("This display is full.") : make),
+    stackHint: reason ?? stack,
+    separateHint: reason ?? separate,
   };
 }
 
@@ -406,43 +411,40 @@ export function computeSnowballRemoval(state, selectedScreen) {
 }
 
 function buildRemovalMeta(screen, offerHere, offerAll, empty) {
-  let buttonTitle = "Remove Snowballs…";
+  let buttonTitle = tr("Remove Snowballs…");
   if (screen?.snowballs && offerHere) {
     const c = screen.snowballs;
-    const balls = c.loose === 1 ? "1 Snowball" : `${c.loose} Snowballs`;
-    const stacks = c.snowmen === 1 ? "1 Snowman" : `${c.snowmen} Snowmen`;
-    if (c.loose === 0) buttonTitle = `Remove ${stacks}…`;
-    else if (c.snowmen === 0) buttonTitle = `Remove ${balls}…`;
-    else buttonTitle = `Remove ${balls} and ${stacks}…`;
+    const balls = c.loose === 1 ? tr("1 Snowball") : tr("{0} Snowballs", c.loose);
+    const stacks = c.snowmen === 1 ? tr("1 Snowman") : tr("{0} Snowmen", c.snowmen);
+    if (c.loose === 0) buttonTitle = tr("Remove {0}…", stacks);
+    else if (c.snowmen === 0) buttonTitle = tr("Remove {0}…", balls);
+    else buttonTitle = tr("Remove {0} and {1}…", balls, stacks);
   }
+  return { screen, offerHere, offerAll, empty, buttonTitle };
+}
+
+export function removalMessage({ screen, offerHere, offerAll }) {
   const parts = [];
   if (offerHere) {
     parts.push(
       screen
-        ? `“This Display” is ${screen.displayName || screen.name}.`
-        : "“This Display” means the display under your pointer when Mistle receives the request."
+        ? tr("“This Display” is {0}.", screen.displayName || screen.name)
+        : tr("“This Display” means the display under your pointer when Mistle receives the request.")
     );
   }
   if (offerAll) {
-    parts.push("“All Displays” includes disconnected displays.");
+    parts.push(tr("“All Displays” includes disconnected displays."));
   }
-  parts.push("Your trees stay in place.");
-  return {
-    screen,
-    offerHere,
-    offerAll,
-    empty,
-    buttonTitle,
-    message: parts.join(" "),
-  };
+  parts.push(tr("Your trees stay in place."));
+  return parts.join(" ");
 }
 
 export function describeSnowballs(counts) {
-  const balls = counts.loose === 1 ? "1 snowball" : `${counts.loose} snowballs`;
-  const stacks = counts.snowmen === 1 ? "1 snowman" : `${counts.snowmen} snowmen`;
+  const balls = counts.loose === 1 ? tr("1 snowball") : tr("{0} snowballs", counts.loose);
+  const stacks = counts.snowmen === 1 ? tr("1 snowman") : tr("{0} snowmen", counts.snowmen);
   if (counts.snowmen === 0) return balls;
   if (counts.loose === 0) return stacks;
-  return `${balls} and ${stacks}`;
+  return tr("{0} and {1}", balls, stacks);
 }
 
 export function computeSnowballUndo(state) {
@@ -460,11 +462,11 @@ export function computeSnowballUndo(state) {
   const ready = { loose: readyLoose, snowmen: readySnowmen };
   let message;
   if (!canRestore) {
-    message = `Reconnect or turn on a display to restore ${describeSnowballs(total)}.`;
+    message = tr("Reconnect or turn on a display to restore {0}.", describeSnowballs(total));
   } else if (ready.loose === total.loose && ready.snowmen === total.snowmen) {
-    message = `Restore ${describeSnowballs(ready)}.`;
+    message = tr("Restore {0}.", describeSnowballs(ready));
   } else {
-    message = `Restore ${describeSnowballs(ready)} now. Reconnect or turn on other displays for the rest.`;
+    message = tr("Restore {0} now. Reconnect or turn on other displays for the rest.", describeSnowballs(ready));
   }
   return { canRestore, message };
 }
@@ -480,7 +482,9 @@ export function computeCatControls(state) {
     name: state.cat_name,
     placeholder: state.cat_default_name,
     limit: state.cat_name_limit,
-    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.`,
+    note: state.cat_name == null
+      ? tr("The cat walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.")
+      : tr("{0} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet, or drag to carry your cat onto a window.", state.cat_name),
   };
 }
 
@@ -492,20 +496,20 @@ export function computeVisitorControls(state) {
   const canEnd = running && automatic !== null;
   let status = null;
   if (state.paused) {
-    status = "Resume effects to invite Hesper.";
+    status = tr("Resume effects to invite Hesper.");
   } else if (state.snowplow_running === true) {
-    status = "Wait for the snowplow to finish.";
+    status = tr("Wait for the snowplow to finish.");
   } else if (!available) {
     status = unavailableDisplayReason(state);
   } else if (running) {
-    status = "Hesper is visiting…";
+    status = tr("Hesper is visiting…");
   }
   return {
     status,
     automatic,
     canEnd,
-    hint: status === null ? "Hesper walks through the snow on one display and raises a lantern." : "",
-    footnote: "Hesper may stop by while you’re idle and slips away as soon as you’re back.",
+    hint: status === null ? tr("Hesper walks through the snow on one display and raises a lantern.") : "",
+    footnote: tr("Hesper may stop by while you’re idle and slips away as soon as you’re back."),
   };
 }
 
@@ -515,49 +519,51 @@ export function computeSnowplowControls(state) {
   const running = Boolean(state.snowplow_running);
   let status = null;
   if (state.paused) {
-    status = "Resume effects to run the snowplow.";
+    status = tr("Resume effects to run the snowplow.");
   } else if (state.hesper_running === true && state.hesper_available != null) {
-    status = "Wait for Hesper to finish visiting.";
+    status = tr("Wait for Hesper to finish visiting.");
   } else if (state.snowplow_available === false) {
     status = unavailableDisplayReason(state);
   } else if (running) {
-    status = "Running…";
+    status = tr("Running…");
   }
   return {
     automatic,
     status,
-    runHint: status ?? "Pushes settled snow on each enabled display.",
+    runHint: status ?? tr("Pushes settled snow on each enabled display."),
   };
 }
 
 export function computeMemorySentence(memory) {
-  const count = memory.balls === 3 ? "Three" : "Two";
-  const timeMap = {
-    morning: "morning",
-    day: "afternoon",
-    evening: "evening",
-    night: "night",
-  };
-  const time = timeMap[memory.light] || "winter";
-  let weather;
+  const three = memory.balls === 3;
+  const time = {
+    morning: tr("morning"),
+    day: tr("afternoon"),
+    evening: tr("evening"),
+    night: tr("night"),
+  }[memory.light] || tr("winter");
   switch (memory.wind) {
     case "Calm":
-      weather = `the still ${time} air`;
-      break;
+      return three
+        ? tr("Three snowballs met in the still {0} air.", time)
+        : tr("Two snowballs met in the still {0} air.", time);
     case "Breeze":
-      weather = `the ${time} breeze`;
-      break;
+      return three
+        ? tr("Three snowballs met in the {0} breeze.", time)
+        : tr("Two snowballs met in the {0} breeze.", time);
     case "Windy":
-      weather = `the ${time} wind`;
-      break;
+      return three
+        ? tr("Three snowballs met in the {0} wind.", time)
+        : tr("Two snowballs met in the {0} wind.", time);
     case "Blizzard":
-      weather = `the ${time} flurries`;
-      break;
+      return three
+        ? tr("Three snowballs met in the {0} flurries.", time)
+        : tr("Two snowballs met in the {0} flurries.", time);
     default:
-      weather = `the ${time} snow`;
-      break;
+      return three
+        ? tr("Three snowballs met in the {0} snow.", time)
+        : tr("Two snowballs met in the {0} snow.", time);
   }
-  return `${count} snowballs met in ${weather}.`;
 }
 
 export function availableTabs(state) {

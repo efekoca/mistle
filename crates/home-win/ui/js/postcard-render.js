@@ -3,6 +3,7 @@
  * PostcardObjects.swift, PostcardBall.swift, and MemorySection.swift.
  */
 
+import { tr, word } from "./words.js";
 import {
   bytesToBase64,
   getCachedSnowmanAtlas,
@@ -499,9 +500,9 @@ export function postcardSpecKey(spec) {
   return JSON.stringify(spec);
 }
 
-function artwork(name, loading) {
+function artwork(message, loading) {
   return loading.catch(() => {
-    throw new Error(`The ${name} artwork is unavailable. Reinstall Mistle to restore it.`);
+    throw new Error(tr(message));
   });
 }
 
@@ -526,17 +527,17 @@ async function loadCrystals({ mode, size }) {
 
 export async function loadPostcardScene(spec, hostInfo) {
   if (!spec.scene) {
-    throw new Error("Choose a Mistle scene in Wallpaper to make a postcard.");
+    throw new Error(tr("Choose a Mistle scene in Wallpaper to make a postcard."));
   }
   const ownGifts =
     spec.tree && !spec.tree.plain && spec.treeGifts?.enabled && spec.treeGifts.items.length > 0;
   const dressed = spec.balls.length > 0 && spec.style !== "plain";
   const [background, treeAtlas, giftsAtlas, outfitAtlas, crystals] = await Promise.all([
-    artwork("scene", loadImage(wallpaperPreviewUrl(hostInfo, spec.scene, spec.time))),
-    spec.tree ? artwork("tree", loadTreeAtlas()) : null,
-    ownGifts ? artwork("tree", loadGiftsAtlas()) : null,
-    dressed ? artwork("character", loadSnowmanAtlas()) : null,
-    spec.mode !== "natural" ? artwork("crystal", loadCrystals(spec)) : null,
+    artwork(word("The scene artwork is unavailable. Reinstall Mistle to restore it."), loadImage(wallpaperPreviewUrl(hostInfo, spec.scene, spec.time))),
+    spec.tree ? artwork(word("The tree artwork is unavailable. Reinstall Mistle to restore it."), loadTreeAtlas()) : null,
+    ownGifts ? artwork(word("The tree artwork is unavailable. Reinstall Mistle to restore it."), loadGiftsAtlas()) : null,
+    dressed ? artwork(word("The character artwork is unavailable. Reinstall Mistle to restore it."), loadSnowmanAtlas()) : null,
+    spec.mode !== "natural" ? artwork(word("The crystal artwork is unavailable. Reinstall Mistle to restore it."), loadCrystals(spec)) : null,
   ]);
 
   const snow = new PostcardSnow(spec, crystals);
@@ -667,7 +668,7 @@ export function renderPostcardPngBase64(scene, aspectId) {
   renderer.drawAt(ctx, 0);
   const dataUrl = canvas.toDataURL("image/png");
   const idx = dataUrl.indexOf(",");
-  if (idx < 0) throw new Error("Couldn’t draw the postcard.");
+  if (idx < 0) throw new Error(tr("Couldn’t draw the postcard."));
   return dataUrl.slice(idx + 1);
 }
 
@@ -760,7 +761,7 @@ export function startPostcardMp4Export(
         onDone({
           ok: false,
           cancelled: false,
-          error: (err && err.message) || "Couldn’t render video frame.",
+          error: (err && err.message) || tr("Couldn’t render video frame."),
         });
       }
     }
@@ -778,7 +779,7 @@ export function startPostcardMp4Export(
     height: renderer.height,
     fps,
     totalFrames,
-    suggestedName: "Postcard.mp4",
+    suggestedName: tr("Postcard.mp4"),
     onSharedRing: (ring) => {
       if (cancelled || finished) {
         if (ring && ring.buffer) {

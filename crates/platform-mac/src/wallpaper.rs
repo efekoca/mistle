@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
-use effects_core::Settings;
 use effects_core::wallpaper::change::{self, Display, Plan, Shown};
 use effects_core::wallpaper::{self, Variant};
+use effects_core::{Settings, tr, tr_with};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -264,17 +264,17 @@ impl Library {
         };
         let set = |index: usize, address: &str, original: Option<&str>| {
             let (url, placement) = split(address);
-            let url =
-                NSURL::URLWithString(&NSString::from_str(url)).ok_or("Invalid wallpaper URL.")?;
+            let url = NSURL::URLWithString(&NSString::from_str(url))
+                .ok_or(tr("Invalid wallpaper URL."))?;
             let screen = &screens[index];
             let color =
                 original.map(|address| marked(behind(&workspace, screen), change::mark(address)));
             let options = options(placement, color);
             unsafe { workspace.setDesktopImageURL_forScreen_options_error(&url, screen, &options) }
                 .map_err(|e| {
-                    format!(
-                        "Couldn't change the wallpaper. {}",
-                        e.localizedDescription()
+                    tr_with(
+                        "Couldn't change the wallpaper. {0}",
+                        &[&e.localizedDescription()],
                     )
                 })?;
             Ok(crate::screen_key(screen))

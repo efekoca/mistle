@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
-use effects_core::profile;
+use effects_core::{profile, tr, tr_with, word};
 use serde::Serialize;
 use zbus::{Connection, OwnedVariant, Variant, connection};
 
@@ -61,12 +61,12 @@ pub enum Door {
 impl From<zbus::Error> for Door {
     fn from(e: zbus::Error) -> Self {
         eprintln!("GNOME: {e}");
-        Self::Shut(UNREACHED.into())
+        Self::Shut(tr(UNREACHED).into())
     }
 }
 
 const UNREACHED: &str =
-    "Mistle couldn’t reach GNOME. Log out and back in, then start Mistle again.";
+    word("Mistle couldn’t reach GNOME. Log out and back in, then start Mistle again.");
 
 impl Door {
     /// Does what is left to do.
@@ -130,7 +130,7 @@ pub fn enter() -> Result<(), Door> {
     let started = env::var_os("WAYLAND_SOCKET").is_some();
     if !started && env::var_os("WAYLAND_DISPLAY").is_none() {
         let why =
-            "Mistle needs a Wayland session. Choose GNOME where you log in, not GNOME on Xorg.";
+            tr("Mistle needs a Wayland session. Choose GNOME where you log in, not GNOME on Xorg.");
         return Err(Door::Shut(why.into()));
     }
     zbus::block_on(find(started))
@@ -151,7 +151,7 @@ async fn find(started: bool) -> Result<(), Door> {
         _ => None,
     };
     let Some(major) = major.filter(|&major| major >= super::FIRST) else {
-        return Err(Door::Shut("Mistle needs GNOME 43 or later.".into()));
+        return Err(Door::Shut(tr("Mistle needs GNOME 43 or later.").into()));
     };
     let new = put(&folder(), &files(major)).map_err(zbus::Error::from)?;
     let start = Instant::now();
@@ -169,8 +169,9 @@ async fn find(started: bool) -> Result<(), Door> {
             // The one that came before the files at hand.
             Standing::Broken if new => break,
             Standing::Broken => {
-                return Err(Door::Shut(format!(
-                    "Mistle can’t run in GNOME {major} yet."
+                return Err(Door::Shut(tr_with(
+                    "Mistle can’t run in GNOME {0} yet.",
+                    &[&major],
                 )));
             }
             Standing::Unknown if new || start.elapsed() > PATIENCE => break,
@@ -181,13 +182,13 @@ async fn find(started: bool) -> Result<(), Door> {
                 let on = property(&bus, face, "UserExtensionsEnabled").await?;
                 if matches!(*on, Variant::Bool(false)) {
                     return Err(Door::Shut(
-                        "GNOME’s extensions are turned off. Turn them on in the Extensions app, then start Mistle again.".into(),
+                        tr("GNOME’s extensions are turned off. Turn them on in the Extensions app, then start Mistle again.").into(),
                     ));
                 }
                 extension::<bool>(&bus, "EnableExtension").await?;
             }
             Standing::Coming if start.elapsed() > LOADING => {
-                return Err(Door::Shut(UNREACHED.into()));
+                return Err(Door::Shut(tr(UNREACHED).into()));
             }
             Standing::Coming => {}
         }
@@ -273,9 +274,11 @@ fn log_in_again() {
         eprintln!("Mistle won't start by itself after the next login: {e}");
     }
     let out = crate::tray::ask(
-        "Log out once to let it snow",
-        "Mistle has added its extension to GNOME, which loads it when you log in. Mistle then starts by itself.",
-        "Log Out…",
+        tr("Log out once to let it snow"),
+        tr(
+            "Mistle has added its extension to GNOME, which loads it when you log in. Mistle then starts by itself.",
+        ),
+        tr("Log Out…"),
     );
     if out {
         let session = "org.gnome.SessionManager";

@@ -3,6 +3,7 @@
  * Cat, Hesper, Snowplow, Desktop Layer; Share & Export: Postcard, Winter Recipe).
  */
 
+import { lower, spoken, tr, word } from "../words.js";
 import {
   requestCopyPng,
   requestCopyText,
@@ -33,6 +34,7 @@ import {
   computeVisitorControls,
   describeSnowballs,
   normalizeTreeGifts,
+  removalMessage,
   titleOf,
 } from "../constants.js";
 import {
@@ -78,11 +80,11 @@ function computeTreeThumbScale(percent) {
 }
 
 function formatGiftsSummary(tree, treeGifts) {
-  if (tree && tree.plain) return "Hidden";
-  if (!treeGifts || !treeGifts.enabled) return "Gifts off";
+  if (tree && tree.plain) return tr("Hidden");
+  if (!treeGifts || !treeGifts.enabled) return tr("Gifts off");
   const count = Array.isArray(treeGifts.items) ? treeGifts.items.length : 0;
-  if (count === 0) return "0 gifts";
-  return count === 1 ? "1 gift" : `${count} gifts`;
+  if (count === 0) return tr("0 gifts");
+  return count === 1 ? tr("1 gift") : tr("{0} gifts", count);
 }
 
 /**
@@ -124,6 +126,10 @@ export class PostcardController {
     this.lastFrameMs = 0;
     this.animStartMs = 0;
     this.animActive = false;
+  }
+
+  get messageText() {
+    return this.message && !this.messageIsError ? tr(this.message) : this.message;
   }
 
   get busy() {
@@ -203,7 +209,7 @@ export class PostcardController {
       this.progressTrackEl.setAttribute("aria-valuenow", String(pct));
     }
     if (this.progressLabelEl && this.progressLabelEl.isConnected) {
-      this.progressLabelEl.textContent = `${pct}%`;
+      this.progressLabelEl.textContent = tr("{0}%", pct);
     }
   }
 
@@ -268,7 +274,7 @@ export class PostcardController {
         .catch((err) => {
           if (gen !== this.loadGeneration) return;
           this.loadedScene = null;
-          this.loadError = err && err.message ? err.message : "Couldn’t draw the postcard.";
+          this.loadError = err && err.message ? err.message : tr("Couldn’t draw the postcard.");
           this.onChange();
         });
       return;
@@ -347,17 +353,17 @@ export class PostcardController {
       const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
       const res = await requestCopyPng(pngBase64);
       if (res.ok) {
-        this.message = "Picture copied.";
+        this.message = word("Picture copied.");
         this.messageIsError = false;
       } else {
-        this.message = res.error || "Couldn’t copy the picture.";
+        this.message = res.error || tr("Couldn’t copy the picture.");
         this.messageIsError = true;
       }
-      announceStatus(this.message);
+      announceStatus(this.messageText);
     } catch (err) {
-      this.message = err && err.message ? err.message : "Couldn’t copy the picture.";
+      this.message = err && err.message ? err.message : tr("Couldn’t copy the picture.");
       this.messageIsError = true;
-      announceStatus(this.message);
+      announceStatus(this.messageText);
     } finally {
       this.exportMode = null;
       this.exportStage = null;
@@ -381,23 +387,23 @@ export class PostcardController {
     await nextMacrotask();
     try {
       const pngBase64 = renderPostcardPngBase64(scene, this.aspect);
-      const res = await requestSavePng("Postcard.png", pngBase64);
+      const res = await requestSavePng(tr("Postcard.png"), pngBase64);
       if (res.ok) {
         this.lastSavedKind = "picture";
-        this.message = "Postcard image saved.";
+        this.message = word("Postcard image saved.");
         this.messageIsError = false;
-        announceStatus(this.message);
+        announceStatus(this.messageText);
       } else if (res.error) {
         this.lastSavedKind = null;
         this.message = res.error;
         this.messageIsError = true;
-        announceStatus(this.message);
+        announceStatus(this.messageText);
       }
     } catch (err) {
       this.lastSavedKind = null;
-      this.message = err && err.message ? err.message : "Couldn’t draw the postcard.";
+      this.message = err && err.message ? err.message : tr("Couldn’t draw the postcard.");
       this.messageIsError = true;
-      announceStatus(this.message);
+      announceStatus(this.messageText);
     } finally {
       this.exportMode = null;
       this.exportStage = null;
@@ -441,15 +447,15 @@ export class PostcardController {
           this.clearProgressDomRefs();
           if (ok) {
             this.lastSavedKind = "clip";
-            this.message = "Postcard video saved.";
+            this.message = word("Postcard video saved.");
             this.messageIsError = false;
-            announceStatus(this.message);
+            announceStatus(this.messageText);
           } else if (cancelled) {
             this.lastSavedKind = null;
             if (wasEncoding) {
-              this.message = "Export canceled.";
+              this.message = word("Export canceled.");
               this.messageIsError = false;
-              announceStatus(this.message);
+              announceStatus(this.messageText);
             } else {
               // User cancelled the OS Save File dialog before encoding began.
               this.message = null;
@@ -458,9 +464,9 @@ export class PostcardController {
           } else {
             this.lastSavedKind = null;
             this.message =
-              error || "Couldn’t finish the clip. Check available disk space and try again.";
+              error || tr("Couldn’t finish the clip. Check available disk space and try again.");
             this.messageIsError = true;
-            announceStatus(this.message);
+            announceStatus(this.messageText);
           }
           this.onChange();
         },
@@ -472,9 +478,9 @@ export class PostcardController {
       this.exportProgress = null;
       this.lastSavedKind = null;
       this.clearProgressDomRefs();
-      this.message = err && err.message ? err.message : "Couldn’t start video export.";
+      this.message = err && err.message ? err.message : tr("Couldn’t start video export.");
       this.messageIsError = true;
-      announceStatus(this.message);
+      announceStatus(this.messageText);
       this.onChange();
     }
   }
@@ -490,7 +496,7 @@ export class PostcardController {
     if (res && !res.ok && res.error) {
       this.message = res.error;
       this.messageIsError = true;
-      announceStatus(this.message);
+      announceStatus(this.messageText);
       this.onChange();
     }
   }
@@ -500,7 +506,7 @@ export class PostcardController {
     if (res && !res.ok && res.error) {
       this.message = res.error;
       this.messageIsError = true;
-      announceStatus(this.message);
+      announceStatus(this.messageText);
       this.onChange();
     }
   }
@@ -629,12 +635,12 @@ export function renderObjectsTab({
   }
 
   if (objectCards.length > 0) {
-    nodes.push(h("div", { className: "section-label", text: "Desktop Objects" }));
+    nodes.push(h("div", { className: "section-label", text: tr("Desktop Objects") }));
     nodes.push(...objectCards);
   }
 
   // --- Section 2: Share & Export ---
-  nodes.push(h("div", { className: "section-label", text: "Share & Export" }));
+  nodes.push(h("div", { className: "section-label", text: tr("Share & Export") }));
 
   // 8. Postcard
   postcard.syncPreview({
@@ -660,7 +666,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
   const sections = [];
 
   if (controls) {
-    const actionItems = [createHeading("Snowballs")];
+    const actionItems = [createHeading(tr("Snowballs"))];
 
     if (controls.screens.length > 1 && controls.screen) {
       if (controls.screens.length <= 3) {
@@ -668,9 +674,9 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
           h(
             "div",
             { className: "col snowball-screen-picker", style: { gap: "6px" } },
-            h("span", { className: "field-label", text: "Display", "aria-hidden": "true" }),
+            h("span", { className: "field-label", text: tr("Display"), "aria-hidden": "true" }),
             createSegments({
-              label: "Display for snowball actions",
+              label: tr("Display for snowball actions"),
               choices: controls.screens,
               value: controls.screen.key,
               focusPrefix: "snowball-screen",
@@ -688,8 +694,8 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
           "select",
           {
             className: "select-input",
-            "aria-label": "Display for snowball actions",
-            style: { width: "176px" },
+            "aria-label": tr("Display for snowball actions"),
+            style: { minWidth: "176px", maxWidth: "100%" },
             dataset: { focusId: "snowball-screen-select" },
             onChange: (e) => {
               uiState.snowballScreen = e.target.value;
@@ -707,8 +713,8 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
         actionItems.push(
           h(
             "div",
-            { className: "row", style: { minHeight: "34px" } },
-            h("span", { text: "Display", "aria-hidden": "true" }),
+            { className: "row-wrap", style: { minHeight: "34px" } },
+            h("span", { text: tr("Display"), "aria-hidden": "true" }),
             select
           )
         );
@@ -725,15 +731,15 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
         className: "btn wide tile snowball-action-btn",
         disabled: !controls.canMake,
         title: controls.makeHint,
-        "aria-label": `Make a Snowball. ${controls.makeHint}`,
+        "aria-label": tr("Make a Snowball. {0}", controls.makeHint),
         dataset: { focusId: "snowball-make" },
         onClick: () => send(withScreen("make_snowball")),
       },
       iconImg("tile-ball", 72, 48),
-      h("span", { text: "Make a Snowball" })
+      h("span", { text: tr("Make a Snowball") })
     );
 
-    const stackBtn = createButton("Stack Snowballs", {
+    const stackBtn = createButton(tr("Stack Snowballs"), {
       wide: true,
       tall: true,
       className: "snowball-action-btn",
@@ -743,7 +749,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
       onClick: () => send(withScreen("stack_snowballs")),
     });
 
-    const separateBtn = createButton("Take Apart", {
+    const separateBtn = createButton(tr("Take Apart"), {
       wide: true,
       tall: true,
       className: "snowball-action-btn",
@@ -768,15 +774,15 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
 
     sections.push(h("div", { className: "col", style: { gap: "8px" } }, ...actionItems));
   } else {
-    sections.push(createHeading("Snowballs"));
+    sections.push(createHeading(tr("Snowballs")));
   }
 
   if (state.snowman_style != null) {
     const style = state.snowman_style;
     const styleHintMap = {
-      plain: "All snowmen are plain stacks of snowballs.",
-      top_hat: "All snowmen wear a snow-dusted top hat and a red scarf.",
-      beanie: "All snowmen wear a blue beanie and a blue scarf.",
+      plain: tr("All snowmen are plain stacks of snowballs."),
+      top_hat: tr("All snowmen wear a snow-dusted top hat and a red scarf."),
+      beanie: tr("All snowmen wear a blue beanie and a blue scarf."),
     };
     sections.push(
       h(
@@ -786,7 +792,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
           style: { gap: "8px" },
         },
         createChoiceRow({
-          label: "Snowman Style",
+          label: tr("Snowman Style"),
           choices: SNOWMAN_STYLES,
           value: style,
           focusPrefix: "obj-snowman-style",
@@ -797,8 +803,8 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
         }),
         createNote(
           controls
-            ? "Stack up to three snowballs. This style applies to all snowmen."
-            : "Choose Make a Snowball in the system tray. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen."
+            ? tr("Stack up to three snowballs. This style applies to all snowmen.")
+            : tr("Choose Make a Snowball in the system tray. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen.")
         )
       )
     );
@@ -814,12 +820,12 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
           className: "btn destructive wide tile-wide snowball-remove-btn",
           disabled: removal.empty,
           dataset: { focusId: "obj-remove-snowballs" },
-          onClick: () => {
+          onClick: () => openConfirmDialog(() => {
             // Safe confirm dialog: Cancel FIRST (default focus), destructive actions AFTER.
-            const buttons = [{ label: "Cancel", role: "cancel", primary: true }];
+            const buttons = [{ label: tr("Cancel"), role: "cancel", primary: true }];
             if (removal.offerHere) {
               buttons.push({
-                label: "Remove from This Display",
+                label: tr("Remove from This Display"),
                 destructive: true,
                 onClick: () => {
                   const cmd = { type: "remove_snowballs" };
@@ -833,18 +839,18 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
             }
             if (removal.offerAll) {
               buttons.push({
-                label: "Remove from All Displays",
+                label: tr("Remove from All Displays"),
                 destructive: true,
                 onClick: () => send({ type: "remove_snowballs", all: true, confirmed: state.snowballs }),
               });
             }
-            openConfirmDialog({
-              title: "Remove snowballs and snowmen?",
-              message: removal.message,
+            return {
+              title: tr("Remove snowballs and snowmen?"),
+              message: removalMessage(removal),
               buttons,
               stacked: buttons.length >= 3,
-            });
-          },
+            };
+          }),
         },
         iconImg("tile-clear", 64, 42),
         h("span", { text: removal.buttonTitle })
@@ -853,7 +859,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
     }
 
     if (state.restored_snowballs) {
-      removeBlock.push(createNote(`Restored ${describeSnowballs(state.restored_snowballs)}.`));
+      removeBlock.push(createNote(tr("Restored {0}.", describeSnowballs(state.restored_snowballs))));
     }
 
     const undo = computeSnowballUndo(state);
@@ -863,10 +869,10 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
           "div",
           { className: "row" },
           createNote(undo.message),
-          createButton("Undo", {
+          createButton(tr("Undo"), {
             compact: true,
             disabled: !undo.canRestore,
-            ariaLabel: "Undo Remove Snowballs",
+            ariaLabel: tr("Undo Remove Snowballs"),
             title: undo.message,
             focusId: "obj-undo-snowballs",
             onClick: () => send({ type: "undo_remove_snowballs" }),
@@ -899,19 +905,19 @@ function renderMemoryCard({ state, uiState, send, requestRender }) {
     role: "img",
     "aria-label":
       memory.style === "plain"
-        ? "Plain snowman"
-        : `Snowman in a ${titleOf(SNOWMAN_STYLES, memory.style).toLowerCase()}`,
+        ? tr("Plain snowman")
+        : tr("Snowman in a {0}", lower(titleOf(SNOWMAN_STYLES, memory.style))),
   });
   renderMemoryPrint(canvas, memory);
 
   const actions = [];
   if (!memory.kept) {
     actions.push(
-      createButton("Keep", {
+      createButton(tr("Keep"), {
         primary: true,
         compact: true,
         focusId: "memory-keep",
-        title: "Replaces any memory you kept before.",
+        title: tr("Replaces any memory you kept before."),
         onClick: () => send({ type: "keep_memory" }),
       })
     );
@@ -919,14 +925,14 @@ function renderMemoryCard({ state, uiState, send, requestRender }) {
 
   const trying = uiState.memoryTrying;
   actions.push(
-    createButton(trying ? "End Preview" : "Try This Weather", {
+    createButton(trying ? tr("End Preview") : tr("Try This Weather"), {
       primary: trying,
       compact: true,
       className: trying ? "memory-preview-active" : "",
       focusId: "memory-try",
       title: trying
-        ? "Returns to your weather."
-        : `Previews ${String(memory.density).toLowerCase()} snow and the ${memory.wind} wind preset.`,
+        ? tr("Returns to your weather.")
+        : tr("Previews {0} snow and the {1} wind preset.", lower(tr(memory.density)), tr(memory.wind)),
       onClick: () => {
         if (uiState.memoryTrying) {
           uiState.memoryTrying = false;
@@ -949,21 +955,21 @@ function renderMemoryCard({ state, uiState, send, requestRender }) {
   };
 
   actions.push(
-    createButton("Forget", {
+    createButton(tr("Forget"), {
       destructive: true,
       compact: true,
       focusId: "memory-forget",
-      ariaLabel: "Forget this memory",
+      ariaLabel: tr("Forget this memory"),
       onClick: () => {
         if (memory.kept) {
-          openConfirmDialog({
-            title: "Forget this memory?",
-            message: "This will permanently remove the memory you kept.",
+          openConfirmDialog(() => ({
+            title: tr("Forget this memory?"),
+            message: tr("This will permanently remove the memory you kept."),
             buttons: [
-              { label: "Cancel", role: "cancel", primary: true },
-              { label: "Forget", destructive: true, onClick: doForget },
+              { label: tr("Cancel"), role: "cancel", primary: true },
+              { label: tr("Forget"), destructive: true, onClick: doForget },
             ],
-          });
+          }));
         } else {
           doForget();
         }
@@ -980,46 +986,50 @@ function renderMemoryCard({ state, uiState, send, requestRender }) {
       h(
         "div",
         { className: "col", style: { flex: "1 1 auto", gap: "4px" } },
-        createHeading(memory.kept ? "Kept Memory" : "New Memory"),
+        createHeading(memory.kept ? tr("Kept Memory") : tr("New Memory")),
         h("p", { style: { margin: 0, fontSize: "12px" }, text: computeMemorySentence(memory) }),
         h("div", { className: "row-actions", style: { paddingTop: "6px" } }, ...actions)
       )
     ),
     createNote(
       memory.kept
-        ? "Mistle keeps one snowman memory at a time."
-        : "Keep saves one snowman memory, replacing any earlier one."
+        ? tr("Mistle keeps one snowman memory at a time.")
+        : tr("Keep saves one snowman memory, replacing any earlier one.")
     )
   );
 }
 
 function renderDesktopLayerCard({ state, send }) {
   const layer = state.object_layer;
-  const cat = state.cat_name ?? "the cat";
+  const cat = state.cat_name;
   const layerNoteMap = {
-    behind: "The tree, snowballs, and snowmen stay behind app windows.",
+    behind: tr("The tree, snowballs, and snowmen stay behind app windows."),
     moving:
-      "Dragging the tree, a snowball, or a snowman brings it in front of windows. Thrown snowballs stay there until they land.",
+      tr("Dragging the tree, a snowball, or a snowman brings it in front of windows. Thrown snowballs stay there until they land."),
     front:
-      `The tree, snowballs, snowmen, and ${cat} stay in front of app windows. Click one to grab or pet it.`,
+      cat == null
+        ? tr("The tree, snowballs, snowmen, and the cat stay in front of app windows. Click one to grab or pet it.")
+        : tr("The tree, snowballs, snowmen, and {0} stay in front of app windows. Click one to grab or pet it.", cat),
   };
 
   return createCard(
     "gap-8",
-    createHeading("Desktop Layer"),
+    createHeading(tr("Desktop Layer")),
     createChoiceRow({
-      label: "Window Layer",
+      label: tr("Window Layer"),
       choices: OBJECT_LAYERS,
       value: layer,
       focusPrefix: "obj-layer",
-      title:
-        `Sets when the tree, snowballs, snowmen, and ${cat} appear in front of windows on every display.`,
+      title: cat == null
+        ? tr("Sets when the tree, snowballs, snowmen, and the cat appear in front of windows on every display.")
+        : tr("Sets when the tree, snowballs, snowmen, and {0} appear in front of windows on every display.", cat),
       onChange: (next) => {
         if (next !== layer) send({ type: "set_object_layer", layer: next });
       },
     }),
     createNote(
-      `${layerNoteMap[layer] || layerNoteMap.behind} The taskbar stays accessible. Hesper and the snowplow pass over windows without blocking clicks.`
+      (layerNoteMap[layer] || layerNoteMap.behind) + " " +
+      tr("The taskbar stays accessible. Hesper and the snowplow pass over windows without blocking clicks.")
     )
   );
 }
@@ -1088,11 +1098,11 @@ function renderTreeCard({
     h(
       "div",
       { className: "row", style: { paddingBottom: "6px" } },
-      createHeading("Christmas Tree"),
-      createButton("Decorate…", {
+      createHeading(tr("Christmas Tree")),
+      createButton(tr("Decorate…"), {
         compact: true,
         focusId: "tree-edit-btn",
-        title: "Decorate ornaments and gift boxes even when the tree is hidden.",
+        title: tr("Decorate ornaments and gift boxes even when the tree is hidden."),
         onClick: () => openEditor("ornaments"),
       })
     ),
@@ -1100,10 +1110,10 @@ function renderTreeCard({
       "div",
       { className: "tree-control-row" },
       createSwitch({
-        label: "Show Tree",
+        label: tr("Show Tree"),
         checked: Boolean(tree.enabled),
         focusId: "tree-show-switch",
-        title: "Show your Christmas tree on every enabled display.",
+        title: tr("Show your Christmas tree on every enabled display."),
         onChange: (enabled) => send({ type: "set_tree", tree: { ...tree, enabled } }),
       })
     ),
@@ -1111,10 +1121,10 @@ function renderTreeCard({
       "div",
       { className: "tree-control-row" },
       createSwitch({
-        label: "Plain Tree",
+        label: tr("Plain Tree"),
         checked: Boolean(tree.plain),
         focusId: "tree-plain-switch",
-        title: "Hide the ornaments, star, lights, and gifts. Snow stays as you set it.",
+        title: tr("Hide the ornaments, star, lights, and gifts. Snow stays as you set it."),
         onChange: (plain) => send({ type: "set_tree", tree: { ...tree, plain } }),
       })
     ),
@@ -1124,17 +1134,17 @@ function renderTreeCard({
       h(
         "div",
         { className: "tree-gifts-meta" },
-        h("span", { className: "tree-gifts-label", text: "Gifts" }),
+        h("span", { className: "tree-gifts-label", text: tr("Gifts") }),
         h("span", { className: "note tree-gifts-summary", text: giftsSummary })
       ),
       h(
         "div",
         { className: "row-actions" },
-        createButton("Edit…", {
+        createButton(tr("Edit…"), {
           compact: true,
           focusId: "tree-gifts-btn",
-          ariaLabel: "Edit gift boxes under the tree",
-          title: "Choose gift count, styles, and positions beneath the tree.",
+          ariaLabel: tr("Edit gift boxes under the tree"),
+          title: tr("Choose gift count, styles, and positions beneath the tree."),
           onClick: () => openEditor("gifts"),
         }),
         createSwitch({
@@ -1143,10 +1153,10 @@ function renderTreeCard({
           disabled: Boolean(tree.plain),
           inline: true,
           compact: true,
-          ariaLabel: "Show gift boxes under the tree",
+          ariaLabel: tr("Show gift boxes under the tree"),
           title: treeGifts.enabled
-            ? "Hide gift boxes under the tree."
-            : "Show gift boxes under the tree.",
+            ? tr("Hide gift boxes under the tree.")
+            : tr("Show gift boxes under the tree."),
           focusId: "tree-gifts-toggle",
           onChange: (enabled) => onSaveGifts({ ...treeGifts, enabled }),
         })
@@ -1157,7 +1167,7 @@ function renderTreeCard({
   if (savedSize != null) {
     const valSpan = h("span", {
       className: "tree-size-val tabular",
-      text: `${percent}%`,
+      text: tr("{0}%", percent),
       "aria-hidden": "true",
     });
 
@@ -1165,8 +1175,8 @@ function renderTreeCard({
       ghost: true,
       disabled: percent === 100,
       className: "icon-only",
-      ariaLabel: "Reset tree size to 100%",
-      title: "Reset tree size to 100%.",
+      ariaLabel: tr("Reset tree size to 100%"),
+      title: tr("Reset tree size to 100%."),
       focusId: "tree-size-reset",
       icon: iconMask("revert", 16, 16),
       onClick: () => {
@@ -1190,17 +1200,17 @@ function renderTreeCard({
       max: 150,
       step: 5,
       value: percent,
-      "aria-label": "Tree size",
-      "aria-valuetext": `${percent} percent`,
-      title: "Resize the tree on every display from 60% to 150%.",
+      "aria-label": tr("Tree size"),
+      "aria-valuetext": tr("{0} percent", percent),
+      title: tr("Resize the tree on every display from 60% to 150%."),
       dataset: { focusId: "tree-size-slider" },
       onInput: (e) => {
         const next = Number.parseInt(e.target.value, 10);
         uiState.treeSizeDraftBase = savedSize;
         uiState.treeSizeDraft = next;
-        valSpan.textContent = `${next}%`;
+        valSpan.textContent = tr("{0}%", next);
         resetBtn.disabled = next === 100;
-        e.target.setAttribute("aria-valuetext", `${next} percent`);
+        e.target.setAttribute("aria-valuetext", tr("{0} percent", next));
         renderTreeThumbnail(thumbCanvas, tree, {
           width: 96,
           height: 160,
@@ -1229,7 +1239,7 @@ function renderTreeCard({
       h(
         "div",
         { className: "tree-control-row" },
-        h("span", { text: "Size", style: { fontSize: "12.5px" } }),
+        h("span", { text: tr("Size"), style: { fontSize: "12.5px" } }),
         slider,
         valSpan,
         resetBtn
@@ -1240,21 +1250,21 @@ function renderTreeCard({
   const footerNotes = [];
   if (tree.plain) {
     footerNotes.push(
-      createNote("Your decorations return just as you left them when you turn off Plain Tree.")
+      createNote(tr("Your decorations return just as you left them when you turn off Plain Tree."))
     );
   }
   if (state.paused) {
-    footerNotes.push(createNote("Resume effects to see the tree on your desktop."));
+    footerNotes.push(createNote(tr("Resume effects to see the tree on your desktop.")));
   }
   footerNotes.push(
     createNote(
       savedSize != null
-        ? "Drag the trunk or branches in any direction on your desktop. Each display remembers its own position."
-        : "Enabled displays share one design. Drag the tree left or right on your desktop to move it."
+        ? tr("Drag the trunk or branches in any direction on your desktop. Each display remembers its own position.")
+        : tr("Enabled displays share one design. Drag the tree left or right on your desktop to move it.")
     )
   );
   if (uiState.treePositionReset) {
-    footerNotes.push(createNote("Position reset.", "tree-reset-feedback"));
+    footerNotes.push(createNote(tr("Position reset."), "tree-reset-feedback"));
   }
 
   return createCard(
@@ -1269,15 +1279,16 @@ function renderTreeCard({
       "div",
       { className: "top-rule" },
       createChoiceRow({
-        label: "Light Effect",
+        label: tr("Light Effect"),
+        extraClass: "tree-light-mode",
         choices: TREE_LIGHT_MODES,
         value: tree.light_mode || "twinkle",
         disabled: Boolean(tree.plain) || tree.lights === "off",
         focusPrefix: "tree-light-mode",
         title:
           tree.lights === "off" && !tree.plain
-            ? "The lights are off. Choose Decorate to turn them on."
-            : "Choose what the lights on the tree do. They stay steady while reduced motion is on.",
+            ? tr("The lights are off. Choose Decorate to turn them on.")
+            : tr("Choose what the lights on the tree do. They stay steady while reduced motion is on."),
         onChange: (light_mode) => {
           if (light_mode !== tree.light_mode) {
             send({ type: "set_tree", tree: { ...tree, light_mode } });
@@ -1290,11 +1301,11 @@ function renderTreeCard({
       { className: "row-wrap top-rule tree-footer-row", style: { alignItems: "flex-start" } },
       h("div", { className: "col", style: { flex: "1 1 220px", gap: "4px" } }, ...footerNotes),
       savedSize != null
-        ? createButton("Reset Position", {
+        ? createButton(tr("Reset Position"), {
             compact: true,
             focusId: "tree-reset-pos",
             title:
-              "Reset the tree’s position on every display. Size and decorations stay the same.",
+              tr("Reset the tree’s position on every display. Size and decorations stay the same."),
             onClick: () => send({ type: "reset_tree_positions" }),
           })
         : null
@@ -1308,8 +1319,8 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
   const ready = Boolean(postcard.loadedScene) && !postcard.loadError;
   const sceneTitle =
     state.wallpaper_scene && SCENE_BY_ID[state.wallpaper_scene]
-      ? SCENE_BY_ID[state.wallpaper_scene].title
-      : "Unavailable";
+      ? tr(SCENE_BY_ID[state.wallpaper_scene].title)
+      : tr("Unavailable");
 
   let stageChild;
   if (postcard.loadError) {
@@ -1322,15 +1333,15 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
   } else if (postcard.loadedScene) {
     stageChild = postcard.canvas;
   } else {
-    stageChild = h("div", { className: "spinner", "aria-label": "Loading postcard preview" });
+    stageChild = h("div", { className: "spinner", "aria-label": tr("Loading postcard preview") });
   }
 
   const staticMotionBadge =
     postcard.format === "clip" && reduceMotion && ready
       ? h("span", {
           className: "postcard-motion-badge",
-          text: "Static preview (Reduce Motion)",
-          title: "Exported MP4 clips still include full snowfall animation.",
+          text: tr("Static preview (Reduce Motion)"),
+          title: tr("Exported MP4 clips still include full snowfall animation."),
         })
       : null;
 
@@ -1341,7 +1352,7 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
       tabIndex: -1,
       dataset: { focusId: "postcard-stage" },
       role: "img",
-      "aria-label": `Postcard preview, ${sceneTitle}`,
+      "aria-label": tr("Postcard preview, {0}", sceneTitle),
     },
     stageChild,
     staticMotionBadge
@@ -1351,26 +1362,26 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     "div",
     { className: "postcard-options" },
     createSegments({
-      label: "Postcard format",
+      label: tr("Postcard format"),
       choices: [
-        { id: "picture", title: "Picture" },
-        { id: "clip", title: "Clip" },
+        { id: "picture", title: word("Picture") },
+        { id: "clip", title: word("Clip") },
       ],
       value: postcard.format,
       disabled: postcard.busy,
       focusPrefix: "postcard-format",
-      title: "Choose a picture or a silent clip.",
+      title: tr("Choose a picture or a silent clip."),
       onChange: (next) => postcard.setFormat(next),
     }),
     createSegments({
-      label: "Postcard aspect ratio",
+      label: tr("Postcard aspect ratio"),
       choices: POSTCARD_ASPECTS,
       value: postcard.aspect,
       disabled: postcard.busy,
       focusPrefix: "postcard-aspect",
-      title: "Choose landscape or a centered portrait crop.",
-      getTitle: (a) => a.label,
-      getSpoken: (a) => a.spoken,
+      title: tr("Choose landscape or a centered portrait crop."),
+      getTitle: (a) => tr(a.label),
+      getSpoken: (a) => tr(a.spoken),
       onChange: (next) => postcard.setAspect(next),
     })
   );
@@ -1379,12 +1390,12 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     "div",
     { className: "postcard-lighting-row" },
     createChoiceRow({
-      label: "Lighting",
+      label: tr("Lighting"),
       choices: WALLPAPER_TIMES,
       value: postcard.lighting,
       disabled: postcard.busy,
       focusPrefix: "postcard-lighting",
-      title: "Preview and export the postcard in automatic, daytime, or night lighting.",
+      title: tr("Preview and export the postcard in automatic, daytime, or night lighting."),
       onChange: (next) => postcard.setLighting(next),
     })
   );
@@ -1395,21 +1406,23 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
           "div",
           { className: "postcard-clip-options" },
           createSegments({
-            label: "Clip duration",
+            label: tr("Clip duration"),
             choices: POSTCARD_CLIP_DURATIONS,
+            getTitle: ({ id }) => tr("{0}s", id),
             value: postcard.duration,
             disabled: postcard.busy,
             focusPrefix: "postcard-duration",
-            title: "Choose the clip duration.",
+            title: tr("Choose the clip duration."),
             onChange: (next) => postcard.setDuration(next),
           }),
           createSegments({
-            label: "Clip frame rate",
+            label: tr("Clip frame rate"),
             choices: POSTCARD_CLIP_FPS,
+            getTitle: ({ id }) => tr("{0} fps", id),
             value: postcard.fps,
             disabled: postcard.busy,
             focusPrefix: "postcard-fps",
-            title: "Choose the video frame rate.",
+            title: tr("Choose the video frame rate."),
             onChange: (next) => postcard.setFps(next),
           })
         )
@@ -1423,21 +1436,21 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     actionArea = h(
       "div",
       { className: "row-actions postcard-actions" },
-      createButton(isCopying ? "Copying…" : "Copy Image", {
+      createButton(isCopying ? tr("Copying…") : tr("Copy Image"), {
         compact: true,
         className: "postcard-action-btn",
         disabled: !ready || postcard.busy,
         focusId: "postcard-copy",
-        title: "Copies the full-size PNG to the clipboard.",
+        title: tr("Copies the full-size PNG to the clipboard."),
         onClick: () => postcard.copyImage(),
       }),
-      createButton(isSaving ? "Saving…" : "Save Image…", {
+      createButton(isSaving ? tr("Saving…") : tr("Save Image…"), {
         primary: true,
         compact: true,
         className: "postcard-action-btn",
         disabled: !ready || postcard.busy,
         focusId: "postcard-save-img",
-        title: "Save the full-size PNG postcard.",
+        title: tr("Save the full-size PNG postcard."),
         onClick: () => postcard.saveImage(),
       })
     );
@@ -1447,7 +1460,7 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
       "div",
       { className: "row-start postcard-export-status" },
       h("div", { className: "spinner", "aria-hidden": "true" }),
-      createNote("Choose a file location…")
+      createNote(tr("Choose a file location…"))
     );
   } else if (postcard.busy && postcard.exportMode === "clip") {
     const pct = Math.round((postcard.exportProgress || 0) * 100);
@@ -1457,14 +1470,14 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
       {
         className: "progress-track",
         role: "progressbar",
-        "aria-label": "Postcard video export progress",
+        "aria-label": tr("Postcard video export progress"),
         "aria-valuemin": "0",
         "aria-valuemax": "100",
         "aria-valuenow": String(pct),
       },
       progressFill
     );
-    const progressLabel = h("span", { className: "note tabular", text: `${pct}%` });
+    const progressLabel = h("span", { className: "note tabular", text: tr("{0}%", pct) });
     postcard.progressTrackEl = progressTrack;
     postcard.progressFillEl = progressFill;
     postcard.progressLabelEl = progressLabel;
@@ -1473,10 +1486,10 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
       { className: "progress-bar-wrap" },
       progressTrack,
       progressLabel,
-      createButton("Cancel", {
+      createButton(tr("Cancel"), {
         compact: true,
         focusId: "postcard-cancel-export",
-        title: "Stops the export and discards the unfinished file.",
+        title: tr("Stops the export and discards the unfinished file."),
         onClick: () => postcard.cancelExport(),
       })
     );
@@ -1485,13 +1498,13 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     actionArea = h(
       "div",
       { className: "row-actions postcard-actions" },
-      createButton("Save Video…", {
+      createButton(tr("Save Video…"), {
         primary: true,
         compact: true,
         className: "postcard-action-btn",
         disabled: !ready,
         focusId: "postcard-save-vid",
-        title: `Save a silent ${postcard.duration}-second ${postcard.fps} fps H.264 MP4 clip.`,
+        title: tr("Save a silent {0}-second {1} fps H.264 MP4 clip.", postcard.duration, postcard.fps),
         onClick: () => postcard.saveVideo(),
       })
     );
@@ -1499,10 +1512,10 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
 
   const metaNote =
     postcard.format === "picture"
-      ? `PNG, ${aspectMeta.width} × ${aspectMeta.height}`
-      : `MP4, ${postcard.duration} s, ${postcard.fps} fps, silent`;
+      ? tr("PNG, {0} × {1}", aspectMeta.width, aspectMeta.height)
+      : tr("MP4, {0} s, {1} fps, silent", postcard.duration, postcard.fps);
 
-  const notice = postcard.loadError || postcard.message;
+  const notice = postcard.loadError || postcard.messageText;
   let noticeNode = null;
   if (
     !postcard.busy &&
@@ -1514,16 +1527,16 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     noticeNode = h(
       "div",
       { className: "postcard-saved-row" },
-      createNote(postcard.message),
+      createNote(notice),
       h(
         "div",
         { className: "row-actions" },
-        createButton("Open", {
+        createButton(tr("Open"), {
           compact: true,
           focusId: "postcard-open-saved",
           onClick: () => postcard.openSaved(),
         }),
-        createButton("Show in Folder", {
+        createButton(tr("Show in Folder"), {
           compact: true,
           focusId: "postcard-show-saved",
           onClick: () => postcard.showSavedInFolder(),
@@ -1536,12 +1549,12 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
 
   const reduceMotionNote =
     postcard.format === "clip" && reduceMotion
-      ? createNote("Reduce Motion pauses the live preview. Exported MP4 clips still animate.")
+      ? createNote(tr("Reduce Motion pauses the live preview. Exported MP4 clips still animate."))
       : null;
 
   return createCard(
     "gap-4",
-    createHeading("Postcard"),
+    createHeading(tr("Postcard")),
     stage,
     options,
     lightingRow,
@@ -1555,7 +1568,7 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
     noticeNode,
     reduceMotionNote,
     createNote(
-      "Made from your Mistle scene and objects. Your windows and personal wallpaper stay private."
+      tr("Made from your Mistle scene and objects. Your windows and personal wallpaper stay private.")
     )
   );
 }
@@ -1591,15 +1604,15 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
       padForGifts: Boolean(treeGifts && treeGifts.enabled && treeGifts.items.length > 0),
     });
 
-    const sceneTitle = SCENE_BY_ID[r.scene] ? SCENE_BY_ID[r.scene].title : r.scene;
-    const windLabel = r.wind_resting ? "Resting breeze" : r.wind;
-    const treeLabel = r.tree.enabled ? "Tree shown" : "Tree hidden";
+    const sceneTitle = SCENE_BY_ID[r.scene] ? tr(SCENE_BY_ID[r.scene].title) : r.scene;
+    const windLabel = r.wind_resting ? tr("Resting breeze") : tr(r.wind);
+    const treeLabel = r.tree.enabled ? tr("Tree shown") : tr("Tree hidden");
     const styleLabel = titleOf(SNOWMAN_STYLES, r.snowman_style);
     const flakeLabel = titleOf(FLAKE_MODES, r.flake_mode);
 
     return createCard(
       "gap-8",
-      createHeading("Winter Recipe"),
+      createHeading(tr("Winter Recipe")),
       h(
         "div",
         { className: "recipe-summary" },
@@ -1608,33 +1621,33 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
           "div",
           { className: "col", style: { gap: "2px" } },
           h("div", { style: { fontWeight: "600", fontSize: "13px" }, text: sceneTitle }),
-          h("div", { style: { fontSize: "12px" }, text: `${r.density}, ${windLabel}` }),
-          createNote(`${treeLabel}, ${styleLabel} snowman, ${flakeLabel} flakes`)
+          h("div", { style: { fontSize: "12px" }, text: tr("{0}, {1}", tr(r.density), windLabel) }),
+          createNote(tr("{0}, {1} snowman, {2} flakes", treeLabel, styleLabel, flakeLabel))
         )
       ),
       h(
         "div",
         { className: "row-actions" },
-        createButton("Apply", {
+        createButton(tr("Apply"), {
           primary: true,
           compact: true,
           focusId: "recipe-trial-apply",
-          title: "Replaces your tree, scene, and weather with this recipe.",
+          title: tr("Replaces your tree, scene, and weather with this recipe."),
           onClick: () => {
             uiState.recipeInput = "";
             uiState.recipeFeedback = null;
             send({ type: "apply_recipe", code: trial.code });
           },
         }),
-        createButton("Cancel", {
+        createButton(tr("Cancel"), {
           compact: true,
           focusId: "recipe-trial-cancel",
-          title: "Returns to your own weather.",
+          title: tr("Returns to your own weather."),
           onClick: () => send({ type: "end_preview" }),
         })
       ),
       createNote(
-        "Your desktop shows this recipe’s weather. Its tree and scene change when you apply it."
+        tr("Your desktop shows this recipe’s weather. Its tree and scene change when you apply it.")
       )
     );
   }
@@ -1674,7 +1687,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     const code = trimmed.replace(/[\s-]+/g, "");
     if (!looksLikeRecipeCodeFormat(code)) {
       uiState.recipeFeedback = {
-        text: "That isn’t a Mistle recipe code. Check it and try again.",
+        get text() { return tr("That isn’t a Mistle recipe code. Check it and try again."); },
         isError: true,
       };
       renderRecipeFeedback();
@@ -1687,11 +1700,11 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     send({ type: "preview_recipe", code });
   };
 
-  const tryBtn = createButton("Try", {
+  const tryBtn = createButton(tr("Try"), {
     compact: true,
     disabled: !String(uiState.recipeInput || "").trim(),
     focusId: "recipe-try-btn",
-    title: "Shows the recipe’s weather without saving anything.",
+    title: tr("Shows the recipe’s weather without saving anything."),
     onClick: tryInput,
   });
 
@@ -1699,9 +1712,9 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     id: "recipe-code-input",
     type: "text",
     className: "text-input mono recipe-code-input",
-    placeholder: "MIST-XXXX-XXXX-XXXX-XXXX",
+    placeholder: tr("MIST-XXXX-XXXX-XXXX-XXXX"),
     value: uiState.recipeInput || "",
-    "aria-label": "Recipe code to try",
+    "aria-label": tr("Recipe code to try"),
     dataset: { focusId: "recipe-input" },
     onInput: (e) => {
       uiState.recipeInput = e.target.value;
@@ -1719,10 +1732,10 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     },
   });
 
-  const pasteBtn = createButton("Paste", {
+  const pasteBtn = createButton(tr("Paste"), {
     compact: true,
     focusId: "recipe-paste-btn",
-    title: "Paste a recipe code from the Windows clipboard.",
+    title: tr("Paste a recipe code from the Windows clipboard."),
     onClick: async () => {
       const text = await requestReadClipboardText();
       if (text && text.trim()) {
@@ -1731,7 +1744,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
         requestRender("recipe-input");
       } else {
         uiState.recipeFeedback = {
-          text: "Clipboard is empty. Copy a Mistle recipe code first.",
+          get text() { return tr("Clipboard is empty. Copy a Mistle recipe code first."); },
           isError: false,
         };
         renderRecipeFeedback();
@@ -1742,17 +1755,17 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
 
   return createCard(
     "gap-4",
-    createHeading("Winter Recipe"),
+    createHeading(tr("Winter Recipe")),
     h(
       "div",
       { className: "recipe-row" },
-      h("span", { className: "recipe-row-label", text: "Your Recipe" }),
+      h("span", { className: "recipe-row-label", text: tr("Your Recipe") }),
       h("span", { className: "recipe-code tabular selectable", text: code, title: code }),
-      createButton(uiState.recipeCopied ? "Copied" : "Copy", {
+      createButton(uiState.recipeCopied ? tr("Copied") : tr("Copy"), {
         compact: true,
         className: "recipe-copy-btn",
         focusId: "recipe-copy-btn",
-        ariaLabel: "Copy your recipe code",
+        ariaLabel: tr("Copy your recipe code"),
         icon: iconMask("copy", 14, 14),
         onClick: async () => {
           const res = await requestCopyText(code);
@@ -1764,7 +1777,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
             uiState.recipeCopied = true;
             uiState.recipeCopiedCode = code;
             uiState.recipeFeedback = null;
-            announceStatus("Recipe code copied.");
+            announceStatus(tr("Recipe code copied."));
             requestRender();
             uiState.recipeCopiedTimer = setTimeout(() => {
               uiState.recipeCopiedTimer = null;
@@ -1776,7 +1789,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
             uiState.recipeCopied = false;
             uiState.recipeCopiedCode = null;
             uiState.recipeFeedback = {
-              text: (res && res.error) || "Couldn’t copy the recipe code.",
+              get text() { return res?.error || tr("Couldn’t copy the recipe code."); },
               isError: true,
             };
             renderRecipeFeedback();
@@ -1791,20 +1804,19 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
       h("label", {
         className: "recipe-try-label",
         for: "recipe-code-input",
-        text: "Try a Recipe",
+        text: tr("Try a Recipe"),
       }),
       h("div", { className: "recipe-try-row" }, inputEl, pasteBtn, tryBtn),
       recipeFeedbackEl
     ),
     createNote(
-      "A recipe carries your tree, scene, and weather. Trying one changes nothing until you apply it."
+      tr("A recipe carries your tree, scene, and weather. Trying one changes nothing until you apply it.")
     )
   );
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function renderCatName(cat, uiState, send) {
+  const graphemes = new Intl.Segmenter(spoken(), { granularity: "grapheme" });
   const counter = h("span", { className: "cat-name-count", id: "cat-name-count" });
   const error = h("p", { className: "field-hint-error", id: "cat-name-error", role: "alert" });
   const input = h("input", {
@@ -1815,7 +1827,7 @@ function renderCatName(cat, uiState, send) {
     placeholder: cat.placeholder,
     disabled: !cat.enabled,
     value: uiState.catNameDraft?.text ?? (cat.name === cat.placeholder ? "" : cat.name),
-    "aria-label": "Cat Name",
+    "aria-label": tr("Cat Name"),
     "aria-describedby": "cat-name-count cat-name-error",
     onInput() {
       uiState.catNameDraft = { text: input.value, sent: false };
@@ -1839,11 +1851,11 @@ function renderCatName(cat, uiState, send) {
   function validate() {
     const value = input.value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
     const count = Array.from(graphemes.segment(value)).length;
-    counter.textContent = count ? `${count}/${cat.limit}` : "";
+    counter.textContent = count ? tr("{0}/{1}", count, cat.limit) : "";
     const message = /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.value)
-      ? "Use a single line without control characters."
+      ? tr("Use a single line without control characters.")
       : count > cat.limit || new TextEncoder().encode(value).length > 4096
-        ? `Use up to ${cat.limit} characters.` : "";
+        ? tr("Use up to {0} characters.", cat.limit) : "";
     error.hidden = !message;
     error.textContent = message;
     input.setAttribute("aria-invalid", String(Boolean(message)));
@@ -1864,7 +1876,7 @@ function renderCatName(cat, uiState, send) {
   validate();
   return h("div", { className: "col" },
     h("div", { className: `choice-row${cat.enabled ? "" : " disabled"}` },
-      h("label", { className: "choice-row-label", for: "cat-name", text: "Name" }),
+      h("label", { className: "choice-row-label", for: "cat-name", text: tr("Name") }),
       h("div", { className: "choice-row-picker cat-name-input" }, input, counter)
     ),
     error
@@ -1880,7 +1892,7 @@ function renderCatCard({ cat, uiState, send }) {
         "div",
         { className: "activity-info" },
         iconImg("tile-cat", 68, 46, { muted: !cat.enabled, className: "activity-tile-icon" }),
-        createHeading("Cat")
+        createHeading(tr("Cat"))
       ),
       h(
         "div",
@@ -1890,7 +1902,7 @@ function renderCatCard({ cat, uiState, send }) {
           checked: cat.enabled,
           inline: true,
           compact: true,
-          ariaLabel: "Desktop Cat",
+          ariaLabel: tr("Desktop Cat"),
           focusId: "cat-enabled",
           onChange: (enabled) => send({ type: "set_cat_enabled", enabled }),
         })
@@ -1902,7 +1914,7 @@ function renderCatCard({ cat, uiState, send }) {
       { className: "top-rule col gap-8" },
       cat.name != null && cat.placeholder && cat.limit ? renderCatName(cat, uiState, send) : null,
       createChoiceRow({
-        label: "Coat",
+        label: tr("Coat"),
         choices: CAT_COATS,
         value: cat.coat,
         disabled: !cat.enabled,
@@ -1918,17 +1930,21 @@ function renderCatCard({ cat, uiState, send }) {
   ];
 
   if (cat.cozyBox != null) {
-    const note = createNote(`A gift box with a soft blanket. ${cat.name ?? "The cat"} naps in it. Drag it to where you want it.`);
+    const note = createNote(
+      cat.name == null
+        ? tr("A gift box with a soft blanket. The cat naps in it. Drag it to where you want it.")
+        : tr("A gift box with a soft blanket. {0} naps in it. Drag it to where you want it.", cat.name)
+    );
     note.id = "cozy-box-note";
     children.push(
       h(
         "div",
         { className: "col top-rule", style: { gap: "4px" } },
         createSwitch({
-          label: "Cozy Box",
+          label: tr("Cozy Box"),
           checked: cat.cozyBox,
           disabled: !cat.enabled,
-          ariaLabel: "Cozy Box",
+          ariaLabel: tr("Cozy Box"),
           ariaDescribedBy: note.id,
           focusId: "cozy-box",
           onChange: (on) => send({ type: "set_cozy_box", on }),
@@ -1939,8 +1955,12 @@ function renderCatCard({ cat, uiState, send }) {
   }
 
   if (cat.purr != null) {
-    const label = `${cat.name ?? "The Cat"}’s Purr`;
-    const note = createNote(`A quiet purr when ${cat.name ?? "the cat"} is petted or falls asleep. Mistle makes no other sound.`);
+    const label = cat.name == null ? tr("The Cat’s Purr") : tr("{0}’s Purr", cat.name);
+    const note = createNote(
+      cat.name == null
+        ? tr("A quiet purr when the cat is petted or falls asleep. Mistle makes no other sound.")
+        : tr("A quiet purr when {0} is petted or falls asleep. Mistle makes no other sound.", cat.name)
+    );
     note.id = "cat-purr-note";
     children.push(
       h(
@@ -1965,15 +1985,15 @@ function renderCatCard({ cat, uiState, send }) {
 
 function renderVisitorCard({ visitor, send }) {
   const actionBtn = visitor.canEnd
-    ? createButton("End Visit", {
+    ? createButton(tr("End Visit"), {
         primary: true,
         compact: true,
-        ariaLabel: "End Hesper’s Visit",
-        title: "Leaves the snow and footprints in place.",
+        ariaLabel: tr("End Hesper’s Visit"),
+        title: tr("Leaves the snow and footprints in place."),
         focusId: "hesper-end",
         onClick: () => send({ type: "end_hesper_visit" }),
       })
-    : createButton("Invite Hesper", {
+    : createButton(tr("Invite Hesper"), {
         compact: true,
         disabled: visitor.status !== null,
         title: visitor.hint,
@@ -2002,9 +2022,9 @@ function renderVisitorCard({ visitor, send }) {
         "div",
         { className: "col top-rule", style: { gap: "4px" } },
         createSwitch({
-          label: "Surprise Visits",
+          label: tr("Surprise Visits"),
           checked: Boolean(visitor.automatic),
-          ariaLabel: "Surprise Visits from Hesper",
+          ariaLabel: tr("Surprise Visits from Hesper"),
           focusId: "hesper-auto",
           onChange: (enabled) => send({ type: "set_hesper_auto", enabled }),
         }),
@@ -2017,7 +2037,7 @@ function renderVisitorCard({ visitor, send }) {
 }
 
 function renderSnowplowCard({ snowplow, send }) {
-  const subtitle = snowplow.status || "Clears snow from the bottom of your screen.";
+  const subtitle = snowplow.status || tr("Clears snow from the bottom of your screen.");
   return createCard(
     "gap-8",
     h(
@@ -2030,12 +2050,12 @@ function renderSnowplowCard({ snowplow, send }) {
           muted: snowplow.status !== null,
           className: "activity-tile-icon",
         }),
-        createHeading("Snowplow")
+        createHeading(tr("Snowplow"))
       ),
       h(
         "div",
         { className: "activity-actions" },
-        createButton("Run Snowplow", {
+        createButton(tr("Run Snowplow"), {
           compact: true,
           disabled: snowplow.status !== null,
           title: snowplow.runHint,
@@ -2049,14 +2069,14 @@ function renderSnowplowCard({ snowplow, send }) {
       "div",
       { className: "col top-rule", style: { gap: "4px" } },
       createSwitch({
-        label: "Run Automatically",
+        label: tr("Run Automatically"),
         checked: snowplow.automatic,
-        ariaLabel: "Run Automatically, Snowplow",
+        ariaLabel: tr("Run Automatically, Snowplow"),
         focusId: "snowplow-auto",
         onChange: (on) => send({ type: "set_snowplow_auto", on }),
       }),
       createNote(
-        "The plow clears the top of the taskbar or the bottom of the screen after every 12 minutes of snow, and takes snowballs and snowmen in its way along. It waits while Mistle saves power or animation effects are off."
+        tr("The plow clears the top of the taskbar or the bottom of the screen after every 12 minutes of snow, and takes snowballs and snowmen in its way along. It waits while Mistle saves power or animation effects are off.")
       )
     )
   );

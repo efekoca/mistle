@@ -5,6 +5,7 @@ use std::ffi::c_void;
 
 use dispatch2::DispatchQueue;
 use effects_core::ipc::Updates;
+use effects_core::tr;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -127,7 +128,7 @@ fn load(mtm: MainThreadMarker) -> Option<Sparkle> {
 fn updater() -> Result<Retained<NSObject>, String> {
     SPARKLE
         .with(|cell| cell.get().map(|s| s.updater.clone()))
-        .ok_or_else(|| "Updates are unavailable in this build.".into())
+        .ok_or_else(|| tr("Updates are unavailable in this build.").into())
 }
 
 pub(crate) fn available() -> bool {

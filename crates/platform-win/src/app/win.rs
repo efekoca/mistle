@@ -14,7 +14,7 @@ use effects_core::ipc::server::{Client, Event as ServerEvent, MAX_QUEUED, Server
 use effects_core::ipc::{Command, Message, Snowballs, State};
 use effects_core::panel::{Action, Event, Panel, State as PanelState, Status};
 use effects_core::retry::RetryBackoff;
-use effects_core::{Rect, Settings};
+use effects_core::{Rect, Settings, tr};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, FILETIME, GetLastError, HANDLE, HWND,
     INVALID_HANDLE_VALUE, LPARAM, LRESULT, NO_ERROR, POINT, RECT, SYSTEMTIME, SetLastError, WPARAM,
@@ -57,7 +57,7 @@ use super::{
     DeferredUiEvents, ExitKind, ForegroundReading, ForegroundTracker, ForegroundUpdate, GameCache,
     LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
     MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
-    SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
+    SettingsStore, SnowConfig, StateInputs, StateUpdates, TraySync, USER_TIMER_MAX, USER_TIMER_MIN,
     WALLPAPER_OPENING, WALLPAPER_RETRY_MS, after_wallpaper_sync, align_wallpaper_ownership,
     build_motion_state, build_panel_model, clamp_timer_ms, classify_foreground_game,
     copy_wallpaper_fields, covered_motion_monitors, effective_taskbars, evaluate_pause, fading,
@@ -355,7 +355,7 @@ struct App {
     pause_events: PauseEventTracker,
     last_sent_active: Option<(Vec<bool>, Vec<bool>)>,
     fades_until: Instant,
-    tray_synced: Option<(Status, bool, Option<u64>)>,
+    tray_synced: Option<TraySync>,
     recovery_attempts: u32,
     gpu_recovery_attempts: u32,
     foreground: ForegroundTracker,
@@ -820,7 +820,7 @@ impl App {
             } => {
                 if *all {
                     if screen.is_some() {
-                        return Err("Choose one display or all displays.".into());
+                        return Err(tr("Choose one display or all displays.").into());
                     }
                     return self.desktop.clear(SnowballScope::All, *confirmed);
                 }
@@ -842,7 +842,7 @@ impl App {
             Command::ForgetMemory => return self.desktop.edit_memory(false),
             Command::RunSnowplow | Command::InviteHesper => {
                 if !self.event_available() {
-                    return Err("Wait for snow to resume on a display, then try again.".into());
+                    return Err(tr("Wait for snow to resume on a display, then try again.").into());
                 }
                 let request = if matches!(command, Command::RunSnowplow) {
                     Event::Plow
@@ -897,7 +897,11 @@ impl App {
                     plan_break_timer(self.store.settings.effects_break, now.unix_ms),
                 );
             }
-            if before.cat_name() != self.store.settings.cat_name()
+            let language = self.store.settings.language;
+            if before.language != language {
+                language.speak();
+            }
+            if (before.language != language || before.cat_name() != self.store.settings.cat_name())
                 && let Some(hit) = self.hit.as_mut()
             {
                 hit.set_cat_label(&self.store.settings.cat_label());
@@ -1619,10 +1623,10 @@ fn persist_wallpaper_from_checkout(snapshot: &Settings) -> Result<(), String> {
     APP.with(|cell| {
         let mut slot = cell
             .try_borrow_mut()
-            .map_err(|_| "UI state is busy.".to_owned())?;
+            .map_err(|_| tr("UI state is busy.").to_owned())?;
         let app = slot
             .as_mut()
-            .ok_or_else(|| "Mistle is shutting down.".to_owned())?;
+            .ok_or_else(|| tr("Mistle is shutting down.").to_owned())?;
         app.store.run_wallpaper(|live, persist| {
             persist(snapshot)?;
             copy_wallpaper_fields(live, snapshot);
@@ -1699,11 +1703,11 @@ fn apply_wallpaper_command_external(
     let mut job = match checkout_wallpaper() {
         WallpaperCheckout::Ready(job) => job,
         WallpaperCheckout::InFlight => {
-            return Err("Wait for the wallpaper change to finish.".into());
+            return Err(tr("Wait for the wallpaper change to finish.").into());
         }
-        WallpaperCheckout::Busy => return Err("UI state is busy.".into()),
+        WallpaperCheckout::Busy => return Err(tr("UI state is busy.").into()),
         WallpaperCheckout::Unavailable => {
-            return Err("Desktop wallpaper control is unavailable.".into());
+            return Err(tr("Desktop wallpaper control is unavailable.").into());
         }
     };
     let result = update_wallpaper(
@@ -1752,8 +1756,8 @@ fn apply_command_external(
             let scene_cmd =
                 match try_with_app(|app| recipe_scene_command(&app.store.settings, code)) {
                     BorrowApp::Ran(result) => result?,
-                    BorrowApp::Busy => return Err("UI state is busy.".into()),
-                    BorrowApp::Absent => return Err("Mistle is shutting down.".into()),
+                    BorrowApp::Busy => return Err(tr("UI state is busy.").into()),
+                    BorrowApp::Absent => return Err(tr("Mistle is shutting down.").into()),
                 };
             if let Some(scene_cmd) = scene_cmd {
                 apply_wallpaper_command_external(&scene_cmd, None)?;
@@ -1776,8 +1780,8 @@ fn apply_command_external(
         result
     }) {
         BorrowApp::Ran(result) => result,
-        BorrowApp::Busy => Err("UI state is busy.".into()),
-        BorrowApp::Absent => Err("Mistle is shutting down.".into()),
+        BorrowApp::Busy => Err(tr("UI state is busy.").into()),
+        BorrowApp::Absent => Err(tr("Mistle is shutting down.").into()),
     }
 }
 
@@ -1854,7 +1858,7 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
                     server.send(
                         client,
                         &Message::Error {
-                            message: "UI state is busy.".into(),
+                            message: tr("UI state is busy.").into(),
                         },
                     );
                 }
@@ -2463,11 +2467,13 @@ fn hide_else() {
     hide::start(control, &settings);
     if hide::active() {
         let back = if hide::hears_esc() {
-            "Press Esc to show it again"
+            tr("Press Esc to show it again")
         } else {
-            "Choose Show Everything from the Mistle icon to bring it back"
+            tr("Choose Show Everything from the Mistle icon to bring it back")
         };
-        with_tls(&TRAY, |tray| tray.notify("Everything else is hidden", back));
+        with_tls(&TRAY, |tray| {
+            tray.notify(tr("Everything else is hidden"), back)
+        });
         rebuild_screens();
     }
 }
@@ -2600,6 +2606,7 @@ fn run_inner(options: Options) -> Result<(), String> {
     let initial_system = watcher.state();
 
     let mut store = SettingsStore::open(options.settings, options.path);
+    store.settings.language.speak();
     let startup_break = store.check_break(break_clock());
     let corner_radius = window_corner_radius(windows_build_number().unwrap_or(0));
     let (layout, friendly_names) = displays::query_with_names();

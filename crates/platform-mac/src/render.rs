@@ -20,7 +20,7 @@ use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{RestingWind, Weather};
 #[cfg(test)]
 use effects_core::{DENSITIES, WINDS};
-use effects_core::{FlakeMode, FlakeSize, ObjectLayer, Rect, Window};
+use effects_core::{FlakeMode, FlakeSize, ObjectLayer, Rect, Window, tr};
 use effects_render::cat::HourCache;
 #[cfg(test)]
 use effects_render::faded_at;
@@ -855,11 +855,13 @@ fn try_start_event<'a>(
     if started {
         Ok(true)
     } else if !eligible {
-        Err("Wait for snow to resume on a display, then try again.")
+        Err(tr("Wait for snow to resume on a display, then try again."))
     } else if request == Event::Hesper {
-        Err("Hesper needs a little more space on the Dock or along the bottom of the screen.")
+        Err(tr(
+            "Hesper needs a little more space on the Dock or along the bottom of the screen.",
+        ))
     } else {
-        Err("The snowplow needs a wider stretch of snow.")
+        Err(tr("The snowplow needs a wider stretch of snow."))
     }
 }
 
@@ -978,9 +980,11 @@ fn snowball_action(
                 .iter()
                 .map(|(_, t)| t.ivars())
                 .find(|s| s.key.as_ref() == key)
-                .ok_or("Try again on a connected display.")?;
+                .ok_or(tr("Try again on a connected display."))?;
             if s.paused.load(Relaxed) || !s.target.available() {
-                return Err("Wait for snow to resume on this display, then try again.");
+                return Err(tr(
+                    "Wait for snow to resume on this display, then try again.",
+                ));
             }
             let frame = s.frame.get();
             let (windows, _) = s.windows.lock().unwrap().snapshot.on(&frame);
@@ -1034,9 +1038,9 @@ pub(crate) fn add_snowball(key: String, x: f64, from: Option<effects_core::ipc::
     snowball_action(key, from, false, move |desk, dock, windows, reduce| {
         desk.make_snowball(x, dock, windows, reduce)
             .map_err(|error| match error {
-                PlacementError::Full => "This display has reached its snowball limit.",
+                PlacementError::Full => tr("This display has reached its snowball limit."),
                 PlacementError::NoRoom => {
-                    "Make some space along the bottom of the screen and try again."
+                    tr("Make some space along the bottom of the screen and try again.")
                 }
             })
     });

@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ObjectLayer, Rect, Window, ipc::Snowballs};
+use crate::{ObjectLayer, Rect, Window, ipc::Snowballs, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitKind {
@@ -130,11 +130,11 @@ pub enum StackError {
 impl StackError {
     pub fn message(self) -> &'static str {
         match self {
-            Self::NeedSnowballs => "Make two snowballs on this display first.",
-            Self::NeedLoose => "Make a snowball on this display first.",
-            Self::NeedSecond => "Make a second snowball on this display first.",
-            Self::TooBig => "Only a smaller snowball can go on top.",
-            Self::Full => "Snowmen can hold three snowballs at most.",
+            Self::NeedSnowballs => tr("Make two snowballs on this display first."),
+            Self::NeedLoose => tr("Make a snowball on this display first."),
+            Self::NeedSecond => tr("Make a second snowball on this display first."),
+            Self::TooBig => tr("Only a smaller snowball can go on top."),
+            Self::Full => tr("Snowmen can hold three snowballs at most."),
         }
     }
 }
@@ -149,8 +149,8 @@ pub enum SeparateError {
 impl SeparateError {
     pub fn message(self) -> &'static str {
         match self {
-            Self::NoSnowman => "There isn’t a snowman on this display.",
-            Self::NoRoom => "Make some space along the bottom of the screen and try again.",
+            Self::NoSnowman => tr("There isn’t a snowman on this display."),
+            Self::NoRoom => tr("Make some space along the bottom of the screen and try again."),
         }
     }
 }
@@ -2226,13 +2226,13 @@ pub fn snowball_screen(
         return screens
             .find(|(_, frame)| frame.contains(pointer))
             .map(|(key, frame)| (key, pointer[0] - frame.x))
-            .ok_or("Try again on a connected display.");
+            .ok_or(tr("Try again on a connected display."));
     };
     let (key, frame) = screens
         .find(|(k, _)| k == key)
-        .ok_or("The selected display is no longer connected.")?;
+        .ok_or(tr("The selected display is no longer connected."))?;
     if off.contains(&key) {
-        return Err("Turn on the selected display in Snow first.");
+        return Err(tr("Turn on the selected display in Snow first."));
     }
     // A pointer on another display gives no useful position. Search near the centre instead.
     let x = if frame.contains(pointer) {
@@ -2290,16 +2290,16 @@ impl SnowballScope<'_> {
         let counts = self.counts(desks);
         if counts == Snowballs::default() {
             return Err(match self {
-                Self::Screen(_) => "There are no snowballs or snowmen on this display.",
-                Self::All => "There are no snowballs or snowmen to remove.",
+                Self::Screen(_) => tr("There are no snowballs or snowmen on this display."),
+                Self::All => tr("There are no snowballs or snowmen to remove."),
             });
         }
         if confirmed.is_some_and(|expected| expected != counts) {
-            return Err("The snowballs changed. Please try again.");
+            return Err(tr("The snowballs changed. Please try again."));
         }
         let (path, mut objects) = desks
             .to_save()
-            .ok_or("Desktop positions can’t be saved right now.")?;
+            .ok_or(tr("Desktop positions can’t be saved right now."))?;
         self.remove_from(&mut objects);
         Ok((path, objects))
     }
