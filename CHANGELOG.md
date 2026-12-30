@@ -12,6 +12,7 @@ Mistle runs on GNOME too. The Linux version is still a beta. On the Mac nothing 
 - The .deb now installs on Debian 12 and Ubuntu 24.04 as well. There it is the better choice, as it also brings what the settings window needs.
 - Launch at Login stays off when you turn it off in the desktop's own settings for startup apps.
 - The note that everything else is hidden goes away once you press Esc.
+- The library through which Mistle talks to the desktop is updated. Before, another program on your computer could cut Mistle off from the desktop or make it use a lot of memory.
 - It has still only been tested in virtual machines. If something goes wrong on your computer, please [tell us](https://github.com/efekoca/mistle/issues/new/choose).
 
 ## 1.2.0
