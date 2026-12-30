@@ -30,6 +30,10 @@ private extension KeyedDecodingContainer {
         try? decode(type, forKey: key)
     }
 
+    func decodeIfPresent(_ type: Language.Type, forKey key: Key) -> Language? {
+        try? decode(type, forKey: key)
+    }
+
     func decodeIfPresent(_ type: FlakeMode.Type, forKey key: Key) -> FlakeMode? {
         try? decode(type, forKey: key)
     }
@@ -140,6 +144,7 @@ public enum MotionLevel: String, Codable, CaseIterable, Sendable {
 /// Home to the agent. Settings use explicit values so updates never toggle twice.
 public enum Command: Codable, Equatable, Sendable {
     case refresh
+    case setLanguage(Language)
     case setDensity(String)
     case setFlakeMode(FlakeMode)
     case setFlakeSize(FlakeSize)
@@ -208,13 +213,14 @@ public enum Command: Codable, Equatable, Sendable {
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs, confirmed
+        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs, confirmed, language
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         switch try c.decode(String.self, forKey: .type) {
         case "refresh": self = .refresh
+        case "set_language": self = .setLanguage(try c.decode(Language.self, forKey: .language))
         case "set_density": self = .setDensity(try c.decode(String.self, forKey: .name))
         case "set_flake_mode": self = .setFlakeMode(try c.decode(FlakeMode.self, forKey: .mode))
         case "set_flake_size": self = .setFlakeSize(try c.decode(FlakeSize.self, forKey: .size))
@@ -289,6 +295,9 @@ public enum Command: Codable, Equatable, Sendable {
         switch self {
         case .refresh:
             try c.encode("refresh", forKey: .type)
+        case .setLanguage(let language):
+            try c.encode("set_language", forKey: .type)
+            try c.encode(language, forKey: .language)
         case .setDensity(let name):
             try c.encode("set_density", forKey: .type)
             try c.encode(name, forKey: .name)
@@ -448,6 +457,8 @@ public enum Command: Codable, Equatable, Sendable {
 /// How things stand in the agent; it sends this on connecting and after every change.
 public struct AgentState: Codable, Equatable, Sendable {
     public var version: Int
+    /// The language of the agent's messages. Names, such as presets and `status`, stay in English.
+    public var language: Language?
     /// Preset names, lightest and calmest first.
     public var densities: [String]
     public var winds: [String]

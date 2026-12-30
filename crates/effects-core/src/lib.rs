@@ -8,6 +8,7 @@ pub mod effects_break;
 pub mod hesper_schedule;
 pub mod ipc;
 mod lane;
+pub mod language;
 pub mod memory;
 pub mod objects;
 pub mod panel;
@@ -27,6 +28,7 @@ pub mod visitor;
 pub mod wallpaper;
 pub mod weather;
 
+pub use language::{Language, tr, tr_with};
 pub use persistence::{replace as replace_file, write_beside};
 
 /// A rectangle in points, origin top-left, y down.
@@ -290,6 +292,8 @@ where
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "saved_preference")]
+    pub language: Language,
     #[serde(deserialize_with = "saved_preference")]
     pub density: Option<String>,
     #[serde(deserialize_with = "saved_preference")]

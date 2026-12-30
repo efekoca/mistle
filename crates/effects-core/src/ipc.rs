@@ -9,8 +9,8 @@ use crate::effects_break::{Clock, EffectsBreak};
 use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
-    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer,
-    Settings, SnowmanStyle, WINDS,
+    CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Language, MotionLevel,
+    ObjectLayer, Settings, SnowmanStyle, WINDS,
 };
 
 /// Raised whenever a change would break the other side.
@@ -27,6 +27,9 @@ pub const MAX_LINE: usize = 64 * 1024;
 pub enum Command {
     /// Request a fresh snapshot without changing settings.
     Refresh,
+    SetLanguage {
+        language: Language,
+    },
     SetDensity {
         name: String,
     },
@@ -219,6 +222,9 @@ pub enum Message {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub version: u32,
+    /// The language of every message here. Names, such as presets and `status`, stay in English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
     /// Preset names, lightest and calmest first.
     pub densities: Vec<String>,
     pub winds: Vec<String>,
@@ -532,6 +538,7 @@ impl Settings {
     pub fn apply_at(&mut self, command: &Command, now: Clock) -> Result<(), String> {
         command.check()?;
         match command {
+            Command::SetLanguage { language } => self.language = *language,
             // Choosing the weather by hand ends the automatic one.
             Command::SetDensity { name } => {
                 self.density = Some(name.clone());
@@ -675,6 +682,7 @@ mod tests {
         // Every kind of line has an example.
         for kind in [
             "refresh",
+            "set_language",
             "set_density",
             "set_wind",
             "rest_wind",
