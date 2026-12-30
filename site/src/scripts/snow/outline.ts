@@ -4,6 +4,7 @@ import { density } from './density';
 
 export const OPEN_AIR = 1e5;
 const INK = 100;
+const LEDGE = 8;
 
 export interface Frame {
     columns: number;
@@ -17,8 +18,9 @@ export interface Outline {
     mask: Uint8Array | null;
 }
 
-const emptyGround = (columns: number): Float32Array =>
-    new Float32Array(columns).fill(OPEN_AIR * 10);
+const NOWHERE = OPEN_AIR * 10;
+
+const emptyGround = (columns: number): Float32Array => new Float32Array(columns).fill(NOWHERE);
 
 const baselineOf = (element: HTMLElement, before: Node): number => {
     const probe = document.createElement('i');
@@ -60,6 +62,19 @@ const drawLetters = (
     }
 };
 
+// The sky reaches the bowl of an ü only between its dots, and snow would stand there as a block.
+const clearBowls = (ground: Float32Array, mask: Uint8Array, columns: number): void => {
+    const hangsOver = (x: number, floor: number): boolean =>
+        mask[Math.round((ground[x] + floor) / 2) * columns + x] <= INK;
+    let start = 0;
+    for (let x = 1; x < columns; x++) {
+        const drop = ground[x] - ground[x - 1];
+        if (Math.abs(drop) < LEDGE * density) continue;
+        if (start && drop < 0 && hangsOver(x, ground[x - 1])) ground.fill(NOWHERE, start, x);
+        start = drop > 0 && hangsOver(x - 1, ground[x]) ? x : 0;
+    }
+};
+
 export const outlineOfText = (
     element: HTMLElement,
     canvas: HTMLCanvasElement,
@@ -84,6 +99,7 @@ export const outlineOfText = (
             break;
         }
     }
+    clearBowls(ground, mask, columns);
     return { ground, mask };
 };
 
