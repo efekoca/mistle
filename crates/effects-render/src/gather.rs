@@ -702,6 +702,89 @@ mod tests {
     }
 
     #[test]
+    fn turning_a_sweep_grows_one_ball_and_lifting_leaves_it_at_rest() {
+        for fps in [30., 60.] {
+            let (mut snow, mut desk) = setup();
+            snow.set_fps(fps);
+            let mut delta = 0;
+            let mut packed = 0;
+            let mut last = 0.;
+            for i in 1..=40 {
+                let x = match i {
+                    1..=4 => 100. + 6. * f64::from(i),
+                    5..=12 => 124. - 6. * f64::from(i - 4),
+                    13..=16 => 76.,
+                    17..=32 => 76. + 6. * f64::from(i - 16),
+                    _ => 172. + 6. * f64::from(i - 32),
+                };
+                let y = if i > 32 { 475. } else { 498. };
+                let t = f64::from(i) / f64::from(fps);
+                let p = sample(&mut snow, &mut desk, t, x, y, Some(delta));
+                delta = if p.gather_slot == 0 {
+                    packed += p.gather_limit;
+                    p.gather_limit + 1
+                } else if p.scoop[0] < p.scoop[1] {
+                    packed += 1200;
+                    1200
+                } else {
+                    0
+                };
+                assert_eq!(p.return_units, 0);
+                if i >= 9 {
+                    assert_eq!(desk.count(), 1);
+                    let ball = desk.balls().next().unwrap();
+                    if i == 12 {
+                        assert!(ball.x < x);
+                    }
+                    if i == 32 {
+                        assert!(ball.x > x && ball.r > NEW_RADIUS);
+                    }
+                    if i > 32 || (13..=16).contains(&i) {
+                        assert_eq!(ball.x, last);
+                        assert_eq!(delta, 0);
+                    } else if i > 9 {
+                        assert!((ball.x - last).abs() <= 11.);
+                    }
+                    last = ball.x;
+                }
+            }
+            let kept = desk.saved();
+            assert_eq!(kept.len(), 1);
+            assert!(!desk.has_flights());
+            assert!((ball_snow_area(kept[0].radii[0]) - scooped_area(packed)).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn grabbing_another_object_releases_the_rolling_scoop() {
+        let (mut snow, mut desk) = setup();
+        assert!(desk.add(600.));
+        let p = sample(&mut snow, &mut desk, 0.04, 160., 499., Some(0));
+        let p = sample(
+            &mut snow,
+            &mut desk,
+            0.08,
+            178.,
+            499.,
+            Some(p.gather_limit + 1),
+        );
+        assert!(p.scoop[0] < p.scoop[1]);
+        assert!(desk.grab([600., 492.], 0.09));
+        for i in 3..=8 {
+            let p = sample(
+                &mut snow,
+                &mut desk,
+                0.04 * f64::from(i),
+                200.,
+                499.,
+                Some(0),
+            );
+            assert_eq!(p.scoop, [0.; 2]);
+            assert_eq!(p.gather_slot, SLOTS as u32);
+        }
+    }
+
+    #[test]
     fn a_stroke_along_the_first_row_of_a_display_below_takes_no_snow() {
         for (y, slot) in [(499., 0), (500., SLOTS as u32)] {
             let (mut snow, mut desk) = setup();

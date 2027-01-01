@@ -1,10 +1,11 @@
-mod replay;
 use super::*;
 use effects_core::objects::{NEW_RADIUS, SNOWBALL_AREA};
 use effects_render::{COLS, DOCK};
 use objc2_metal::MTLResourceOptions;
 use std::io::Write;
 use std::ptr::NonNull;
+
+mod replay;
 
 const SCALE: usize = 3;
 const DEPTH: u32 = 640; // 2.5 pt of loose snow.
@@ -569,4 +570,36 @@ fn crossing_makes_no_ball_but_a_horizontal_flick_makes_one_on_metal() {
     assert!(saw_gather);
     assert_eq!(desk.count(), 1);
     assert!(desk.balls().next().unwrap().x < 370.);
+}
+
+#[test]
+fn the_last_bite_leaves_excess_snow_in_the_pile() {
+    use effects_core::objects::{MAX_RADIUS, ball_snow_area};
+    let mut stage = Stage::new(1);
+    let r = MAX_RADIUS - 0.1;
+    let mut desk = Desk::new(
+        W as f64,
+        H as f64,
+        &[Saved {
+            x: 120.,
+            radii: vec![r],
+        }],
+    );
+    stage.paint(&[], &[seed(&stage, 0, 12 * 256)]);
+    let total = |stage: &Stage| {
+        stage.scene.test_heights(&stage.queue)[0]
+            .iter()
+            .sum::<u32>()
+    };
+    let before = total(&stage);
+    let y = H as f64 - r;
+    assert!(desk.grab([120., y], 0.));
+    for (i, x) in [160., 200., 240.].into_iter().enumerate() {
+        let now = (i + 1) as f64 / 60.;
+        desk.drag([x, y], now);
+        sample(&mut stage, &mut desk, now, [x, y]);
+    }
+    assert_eq!(desk.balls().next().unwrap().r, MAX_RADIUS);
+    let cut = effects_render::scooped_area(before - total(&stage));
+    assert!((cut - (ball_snow_area(MAX_RADIUS) - ball_snow_area(r))).abs() < 1. / 128.);
 }

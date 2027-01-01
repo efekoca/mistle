@@ -490,21 +490,18 @@ fn gpu_shatter_heap_bounds_shrink_to_zero_after_sweeping_floor_dock_and_windows(
                 &windows,
                 *now,
             );
-            // Fast swipe (> 900 pt/s) triggers sweep rather than snowball gather.
-            let steps = 5;
-            for i in 1..=steps {
-                let t = f64::from(i) / f64::from(steps);
-                let x = x0 + (x1 - x0) * t;
-                *now += 1.0 / 60.0;
-                stage.snow.set_pointer(*now, [x, y]);
-                stage.step_and_render(
-                    desk,
-                    SnowmanStyle::TopHat,
-                    ObjectLayer::Moving,
-                    &windows,
-                    *now,
-                );
-            }
+            // Cross the ends of each surface in one pass so this clears the
+            // shattered snow without starting a ball on the pile.
+            *now += 1.0 / 60.0;
+            stage.snow.set_pointer(*now, [x1, y]);
+            stage.step_and_render(
+                desk,
+                SnowmanStyle::TopHat,
+                ObjectLayer::Moving,
+                &windows,
+                *now,
+            );
+            assert_eq!(stage.snow.params().gather_slot, SLOTS as u32);
         };
 
     for _ in 0..4 {
@@ -529,12 +526,12 @@ fn gpu_shatter_heap_bounds_shrink_to_zero_after_sweeping_floor_dock_and_windows(
     assert_eq!(stage.snow.params().debris, 0);
 
     // Pointer motion high in empty air above floor, Dock and windows triggers neither sweep nor
-    // gather, at both gather speed (500 pt/s) and fast sweep speed (1400 pt/s).
+    // gather, at both 500 pt/s and 1400 pt/s.
     for (x0, x1, y, dt) in [
-        (610.0, 660.0, 410.0, 0.1),  // 40 pt above floor (gather speed)
-        (595.0, 710.0, 410.0, 0.08), // 40 pt above floor (sweep speed)
-        (430.0, 480.0, 365.0, 0.1),  // 27 pt above Dock (gather speed)
-        (420.0, 560.0, 365.0, 0.1),  // 27 pt above Dock (sweep speed)
+        (610.0, 660.0, 410.0, 0.1),  // 40 pt above floor
+        (595.0, 710.0, 410.0, 0.08), // 40 pt above floor
+        (430.0, 480.0, 365.0, 0.1),  // 27 pt above Dock
+        (420.0, 560.0, 365.0, 0.1),  // 27 pt above Dock
         (40.0, 180.0, 252.0, 0.1),   // 28 pt above window 1
         (230.0, 370.0, 252.0, 0.1),  // 28 pt above window 2
     ] {
