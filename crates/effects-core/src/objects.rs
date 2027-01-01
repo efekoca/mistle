@@ -4,6 +4,7 @@
 mod cat;
 mod cozy_box;
 mod packing;
+mod pickup;
 mod placement;
 pub mod play;
 mod plow;
@@ -1430,23 +1431,8 @@ impl Desk {
                 kind: HitKind::Cat,
             }
         } else if let Some(b) = self.ball_at(at) {
-            let [rx, ry] = b.axes();
-            let y = b.center_y();
-            let (w, h) = if front {
-                // Inscribe the hit panel in the ellipse with room for the uneven rim.
-                let (rx, ry) = (rx * 0.955, ry * 0.955);
-                let dx = (at[0] - b.x) / rx;
-                let dy = (at[1] - y) / ry;
-                let spare = (1. - dx * dx - dy * dy) * 0.5;
-                if spare <= 0. {
-                    return None;
-                }
-                (rx * (dx * dx + spare).sqrt(), ry * (dy * dy + spare).sqrt())
-            } else {
-                (rx + 2., ry + 2.)
-            };
             HitArea {
-                rect: Rect::new(b.x - w, y - h, 2. * w, 2. * h),
+                rect: b.panel(at, front)?,
                 kind: HitKind::Object { front },
             }
         } else {

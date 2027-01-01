@@ -263,6 +263,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     let hover = desktop_hover(
         &desk,
         head,
+        None,
         &windows,
         Some(dock),
         ObjectLayer::Moving,

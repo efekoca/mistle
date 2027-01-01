@@ -372,6 +372,18 @@ impl Desk {
         self.tree_grip(at).map(|(band, _)| band)
     }
 
+    // The solid middle spans many rows. A vertical approach can cross several in one frame.
+    pub(super) fn tree_panel(&self, at: [f64; 2]) -> Option<Rect> {
+        let [x, y] = self.tree_base()?;
+        let s = self.tree_scale();
+        [(24., 136., 32.), (16., 160., 32.), (10., 168., 0.)]
+            .into_iter()
+            .map(|(half, top, bottom)| {
+                Rect::new(x - half * s, y - top * s, 2. * half * s, (top - bottom) * s)
+            })
+            .find(|r| r.contains(at))
+    }
+
     fn tree_grip(&self, at: [f64; 2]) -> Option<(Rect, [f64; 2])> {
         const HALF_WIDTHS: [u8; 50] = [
             1, 3, 5, 7, 9, 10, 12, 14, 13, 17, // y = 0..40

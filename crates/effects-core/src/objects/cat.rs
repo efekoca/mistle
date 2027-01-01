@@ -3,7 +3,7 @@ use super::{Desk, Hold, Rect};
 /// Cursor travel in screen points before a press on the cat becomes a carry.
 pub const CAT_DRAG_THRESHOLD: f64 = 4.0;
 /// Cap the shared hit panel to a small square around the pointer.
-const MAX_HIT_HALF: f64 = 6.0;
+const MAX_HIT_HALF: f64 = 11.0;
 /// As much room around the fur as around a ball: a click just beside her is meant for her.
 const SLACK: usize = 2;
 /// Velocity window and stillness cutoff for the carried pendulum, in seconds.
@@ -172,6 +172,9 @@ impl CatTarget {
         let mut open = [true; 4];
         while open.contains(&true) {
             for side in 0..4 {
+                if !open[side] {
+                    continue;
+                }
                 let next = edges[side] + if side < 2 { -1. } else { 1. };
                 let mut strip = edges;
                 strip[side] = next;
@@ -304,6 +307,11 @@ impl Desk {
         self.under(at)
             .is_some_and(|(i, _)| boxed || self.objects[i].near)
             || boxed && self.behind_box(at)
+    }
+
+    pub(super) fn cat_chest(&self) -> Option<[f64; 2]> {
+        let [x, y] = self.cat.target.as_ref()?.anchor;
+        Some([x, y - 20.])
     }
 
     pub fn cat_hit(&self, at: [f64; 2]) -> Option<Rect> {

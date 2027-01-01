@@ -542,6 +542,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Ove
             queue: rig.queue.clone(),
             screen: Cell::new(index),
             key: Arc::from(key.as_str()),
+            previous_pointer: Cell::default(),
             hover: Cell::new(None),
             target,
             ambient: RefCell::default(),

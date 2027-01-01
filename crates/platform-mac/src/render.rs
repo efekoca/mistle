@@ -121,6 +121,7 @@ pub(crate) struct ScreenRender {
     pub key: Arc<str>,
     /// The hit region under the pointer as last told to the main thread, and when.
     pub hover: Cell<Option<(Area, f64)>>,
+    pub previous_pointer: Cell<Option<[f64; 2]>>,
     /// The weather `snow` uses.
     pub weather: Cell<Weather>,
     pub reduce_motion: Cell<bool>,
@@ -365,7 +366,8 @@ impl Ticker {
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
                 desk.set_unseen(s.scene.unseen());
-                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, &snow))
+                let previous = s.previous_pointer.replace(pointer);
+                desktop_hover(desk, pointer?, previous, windows, dock, layer, &snow)
             });
             tell_hover(s, under, frame, now);
             if shared {
@@ -430,12 +432,14 @@ pub(crate) fn set_ambient(gate: Arc<AtomicBool>, frame: Option<crate::ambient::F
 fn desktop_hover(
     desk: &Desk,
     at: [f64; 2],
+    previous: Option<[f64; 2]>,
     windows: &[Window],
     dock: Option<Rect>,
     layer: ObjectLayer,
     snow: &Snow,
 ) -> Option<Area> {
-    let area = snow.desktop_hover(desk, at, windows, dock, layer)?;
+    let hit = |at| snow.desktop_hover(desk, at, windows, dock, layer);
+    let area = desk.prepare_hit(at, previous, dock, hit)?;
     Some(Area {
         rect: area.rect,
         kind: area.kind,
@@ -928,6 +932,7 @@ pub(crate) fn notice_return() {
 impl ScreenRender {
     pub(crate) fn stop(&self, concealed: bool) {
         self.snow.borrow_mut().hide_pointer();
+        self.previous_pointer.set(None);
         if self.scene.has_cat() {
             crate::purr::OUTPUT.stop();
             let size = self.snow.borrow().params().screen.map(f64::from);
@@ -1207,14 +1212,14 @@ mod tests {
                 .unwrap();
             assert_eq!(area.kind, HitKind::Object { front: true });
             assert!(area.rect.contains(at));
-            assert!(area.rect.width.hypot(area.rect.height) <= 2. * ball.r + 1e-8);
+            assert!(area.rect.width.hypot(area.rect.height) <= 2. * (ball.r + 2.) + 1e-8);
             assert!(
                 desk.hit_area(at, &[], Some(cover), ObjectLayer::Front, false)
                     .is_none()
             );
         }
         assert!(
-            desk.hit_area([406., 498.], &windows, None, ObjectLayer::Front, false)
+            desk.hit_area([408., 499.], &windows, None, ObjectLayer::Front, false)
                 .is_none()
         );
     }

@@ -65,6 +65,7 @@ impl Stage {
             paused: Arc::default(),
             pausing: Arc::default(),
             enabled: Arc::new(AtomicBool::new(true)),
+            previous_pointer: Cell::default(),
             hover: Cell::default(),
             weather: Cell::new(Chosen::DEFAULT.at(0., 1.)),
             reduce_motion: Cell::new(false),

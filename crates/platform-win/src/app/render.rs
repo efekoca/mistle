@@ -540,6 +540,7 @@ struct MonitorRender {
     plow: Plow,
     visit: Visit,
     hover: Option<(HitArea, f64)>,
+    previous_pointer: Option<[f64; 2]>,
     last_layer: ObjectLayer,
     applied_config: SnowConfig,
     applied_fps: f32,
@@ -1357,6 +1358,7 @@ impl RenderState {
                 plow: Plow::with_scale(plow::SCALE),
                 visit: Visit::default(),
                 hover: None,
+                previous_pointer: None,
                 last_layer: self.desktop.layer(),
                 applied_config: self.config,
                 applied_fps: effective_fps,
@@ -1936,14 +1938,19 @@ impl RenderState {
                                 });
                                 desk.set_cat(cat_target.flatten());
                                 desk.set_unseen(scene.unseen());
-                                let under = local_pointer.and_then(|at| {
+                                let previous =
+                                    std::mem::replace(&mut mon.previous_pointer, local_pointer);
+                                let hit = |p| {
                                     mon.snow.desktop_hover(
                                         desk,
-                                        at,
+                                        p,
                                         &mon.local.windows,
                                         mon.taskbar,
                                         layer,
                                     )
+                                };
+                                let under = local_pointer.and_then(|at| {
+                                    desk.prepare_hit(at, previous, mon.taskbar, hit)
                                 });
                                 (under, layer)
                             });
@@ -2071,6 +2078,7 @@ fn clear_monitor_hover(
     ui_window: UiWindow,
     msg_render_event: u32,
 ) {
+    mon.previous_pointer = None;
     if mon.hover.take().is_some() {
         emit_event(
             event_tx,

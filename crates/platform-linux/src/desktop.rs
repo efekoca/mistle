@@ -110,7 +110,8 @@ pub fn grips(desk: &Desk, cat: Option<&CatTarget>, layer: ObjectLayer) -> Vec<Re
     let hit = |at| Some(desk.hit_area(at, &[], None, layer, false)?.rect);
     let mut grips: Vec<Rect> = desk
         .balls()
-        .filter_map(|b| hit([b.x, b.center_y()]))
+        .filter(|b| hit([b.x, b.center_y()]).is_some())
+        .flat_map(|b| b.grip_bands(layer == ObjectLayer::Front))
         .collect();
     if let Some([x, base]) = desk.tree_base() {
         // Its shape is known in bands, here from the ground up.
