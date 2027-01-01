@@ -2,6 +2,7 @@
 //! has missed the way from her points to the screen's.
 use super::{nap::drowsy, rub::stroll, *};
 use crate::FIXED;
+use effects_core::visit::{Arrival, Plan};
 
 const SCREEN: [f64; 2] = [1000., 600.];
 const DOCK_RECT: Rect = Rect::new(150., 540., 700., 60.);
@@ -60,6 +61,10 @@ impl Stage {
     }
 
     fn step(&mut self) {
+        self.step_during(&Visit::default());
+    }
+
+    fn step_during(&mut self, visit: &Visit) {
         let depth = SNOW * self.size as u32 * FIXED as u32;
         self.snow.step(&self.windows, &[]);
         self.cat.set_bed(&[[depth; COLS]; 2], (&self.snow).into());
@@ -73,7 +78,7 @@ impl Stage {
             Some(Play {
                 cat: &mut self.cat,
                 idle: self.idle,
-                visit: &Visit::default(),
+                visit,
                 plow: &Plow::default(),
             }),
         );
@@ -284,6 +289,29 @@ fn to_sleep_in_the_box_and_out_again() {
             assert!(seen.contains(&state), "{state:?} {seen:?}");
         }
     }
+}
+
+#[test]
+fn hesper_strokes_her_at_one_size() {
+    let mut stage = Stage::new(1., None, CatTiming::default(), &[]);
+    let mut visit = Visit::default();
+    let mut strokes = 0;
+    for i in 0..1250 {
+        if i == 30 {
+            let plan = Plan::new(SCREEN, None, &[], None, Arrival::Invited).unwrap();
+            visit = plan.meet(stage.cat.place(), &[], None).start();
+        }
+        let hesper = visit.step(1. / 30., SCREEN, None, false);
+        stage.snow.set_visit(hesper.as_ref());
+        strokes += u32::from(visit.strokes());
+        if strokes == 14 {
+            stage.cat.set_size(2.);
+        }
+        stage.step_during(&visit);
+        assert!(!visit.reaches_for_cat() || stage.cat.size() == 1., "{i}");
+    }
+    assert!(strokes > 60, "{strokes}");
+    assert_eq!(stage.cat.size(), 2.);
 }
 
 #[test]

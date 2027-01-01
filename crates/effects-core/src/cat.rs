@@ -310,6 +310,7 @@ pub struct CatSchedule {
     timing: CatTiming,
     /// How many times as large as in her rig she is drawn. The world has to be that much smaller.
     size: f64,
+    resized: bool,
     seed: u64,
     rng: Random,
     local_hour: u8,
@@ -383,6 +384,7 @@ impl CatSchedule {
         Self {
             timing,
             size: 1.,
+            resized: false,
             seed,
             rng: Random(seed),
             local_hour: 12,
@@ -1043,14 +1045,30 @@ impl CatSchedule {
     pub fn resize(&mut self, size: f64) {
         let by = self.size / size;
         self.size = size;
-        self.x *= by;
+        let dx = self.walk_offset();
+        self.x = (self.x + dx) * by - dx;
         self.arrival = self.arrival.map(|x| x * by);
+        self.resized = true;
+    }
+
+    /// Brings a cat that has just grown away from the ends of her ground, along with the steps
+    /// that she still has to take.
+    fn fit_in(&mut self, [left, right]: [f64; 2]) {
+        let margin = self.timing.edge_margin;
+        let x = self.x + self.walk_offset();
+        let to = self.x + self.facing.sign() * self.way(self.steps_left());
+        let [low, high] = [left + margin - x.min(to), right - margin - x.max(to)];
+        if low <= high {
+            self.x += 0_f64.clamp(low, high);
+        }
     }
 
     /// Whether she may grow or shrink right now. A leap, a fall or a game is aimed at the world
     /// around her, so it ends first.
     pub fn resizable(&self) -> bool {
-        !self.over_rim()
+        let outside = self.arrival.is_some() && self.x + self.walk_offset() < REACH;
+        !outside
+            && !self.over_rim()
             && !matches!(
                 self.state,
                 Crouch
@@ -1080,12 +1098,7 @@ impl CatSchedule {
     /// A newly shortened edge must still fit the steps needed to plant the paws.
     pub fn follow_edge(&mut self, dx: f64, span: [f64; 2]) -> bool {
         let x = self.x + dx;
-        let stop = match self.state {
-            Start => 2. * self.timing.ramp_distance,
-            Walk => self.timing.cycle_distance + self.timing.ramp_distance,
-            Stop => self.timing.ramp_distance,
-            _ => 0.,
-        };
+        let stop = self.steps_left();
         let margin = self.timing.edge_margin.max(REACH);
         if !fits(span, x + self.walk_offset(), margin)
             || !fits(span, x + self.facing.sign() * self.way(stop), margin)
@@ -1095,6 +1108,16 @@ impl CatSchedule {
         self.x = x;
         self.span = span;
         true
+    }
+
+    /// From the start of the current stride to where her paws can rest.
+    fn steps_left(&self) -> f64 {
+        match self.state {
+            Start => 2. * self.timing.ramp_distance,
+            Walk => self.timing.cycle_distance + self.timing.ramp_distance,
+            Stop => self.timing.ramp_distance,
+            _ => 0.,
+        }
     }
 
     fn room(&self, distance: f64) -> bool {
@@ -1521,8 +1544,14 @@ impl CatSchedule {
             self.stay_out();
             self.x += aside;
         }
+        let (span, dock) = {
+            let x = self.x + self.walk_offset();
+            input.surface.span(x, self.timing.edge_margin)
+        };
+        if std::mem::take(&mut self.resized) && self.arrival.is_none() && !self.nap.inside {
+            self.fit_in(span);
+        }
         let x = self.x + self.walk_offset();
-        let (span, dock) = input.surface.span(x, self.timing.edge_margin);
         self.span = span;
         if self.misses_leap() {
             self.nap.inside = self.state != Hop;

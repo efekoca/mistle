@@ -108,10 +108,10 @@ impl Desk {
             }
         }
         if let Some([x, y]) = self.cozy_box_base() {
-            consider([x, y - 17.], 32.);
+            consider([x, y - 17. * self.cat_size], 32. * self.cat_size);
         }
         if let Some(chest) = self.cat_chest() {
-            consider(chest, 20.);
+            consider(chest, 20. * self.cat_size);
         }
         if let Some([x, y]) = self.tree_base() {
             let s = self.tree_scale();
@@ -128,6 +128,22 @@ mod tests {
         ObjectLayer,
         objects::{Saved, Unseen},
     };
+
+    #[test]
+    fn a_fast_approach_arms_the_middle_of_a_box_of_any_size() {
+        for size in [0.8, 1., 1.95, 2.] {
+            let mut desk = Desk::new(1000., 600., &[]);
+            desk.set_cozy_box(true);
+            desk.set_cat_size(size, &[]);
+            desk.step_on_desktop(1., None, &[]);
+            let [x, y] = desk.cozy_box_base().unwrap();
+            let middle = y - 17. * size;
+            let area = desk.prepare_hit([x, middle - 70.], Some([x, middle - 149.]), None, |at| {
+                desk.hit_area(at, &[], None, ObjectLayer::Front, false)
+            });
+            assert!(area.unwrap().rect.contains([x, middle]), "{size}");
+        }
+    }
 
     #[test]
     fn a_fast_approach_arms_only_the_ball_and_a_turn_disarms_it() {

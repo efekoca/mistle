@@ -1,4 +1,4 @@
-use super::{Desk, Hold, Rect};
+use super::{Desk, Hold, Rect, Window};
 
 /// Cursor travel in screen points before a press on the cat becomes a carry.
 pub const CAT_DRAG_THRESHOLD: f64 = 4.0;
@@ -337,10 +337,11 @@ impl Desk {
     }
 
     /// The Cozy Box grows along with her.
-    pub fn set_cat_size(&mut self, size: f64) {
+    pub fn set_cat_size(&mut self, size: f64, windows: &[Window]) {
         if self.cat_size != size {
             let shown = self.cozy_box_base();
             self.cat_size = size;
+            self.make_room_for_leaps(windows);
             self.box_after_dock(shown);
         }
     }

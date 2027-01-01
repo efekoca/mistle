@@ -36,6 +36,47 @@ fn snow_sit(duration: Ms) -> CatSchedule {
 }
 
 #[test]
+fn a_new_size_moves_her_only_away_from_the_ends_of_her_ground() {
+    const WIDTH: f64 = 1000.;
+    let at = |size: f64| {
+        let mut input = IDLE;
+        input.surface.floor = [0., WIDTH / size];
+        input
+    };
+    let mut walks = 0;
+    for (from, to) in [(0.8, 2.), (2., 0.8)] {
+        for x in [0., 250., 500., 750., WIDTH] {
+            for changed in (walk_at() - 4000..walk_at() + 16_000).step_by(450) {
+                let mut cat = CatSchedule::new(17, x / from, stroll_timing());
+                cat.size = from;
+                for now in (0..changed).step_by(50) {
+                    cat.update(now, at(from), &[]);
+                }
+                let before = cat.update(changed, at(from), &[]).x * from;
+                if !cat.resizable() {
+                    continue;
+                }
+                cat.resize(to);
+                let f = cat.update(changed, at(to), &[]);
+                let (after, walking) = (f.x * to, matches!(f.state, Start | Walk | Stop));
+                walks += u32::from(walking);
+                let steps = f64::from(walking) * 2. * cat.timing.cycle_distance * to;
+                let ends = [0., WIDTH].map(|end| (before - end).abs());
+                if ends[0].min(ends[1]) > REACH * to + steps {
+                    assert!((after - before).abs() < 1e-9, "{before} to {after}");
+                }
+                for now in (changed..changed + 9000).step_by(50) {
+                    let x = cat.update(now, at(to), &[]).x * to;
+                    let inside = REACH * to - 1e-9..=WIDTH - REACH * to + 1e-9;
+                    assert!(inside.contains(&x), "{from} to {to} at {changed}: {x}");
+                }
+            }
+        }
+    }
+    assert!(walks > 20, "{walks}");
+}
+
+#[test]
 fn catch_flake_requires_live_snow_a_free_paw_and_a_full_sitting_window() {
     let snow = &[Event::FallingSnow];
     let mut cat = snow_sit(45_000);

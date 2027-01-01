@@ -48,6 +48,38 @@ fn a_ball_in_front_of_the_occupied_box_takes_the_click() {
 }
 
 #[test]
+fn a_box_nobody_has_moved_makes_room_when_she_grows() {
+    for dock in [None, Some(Rect::new(50., 420., 700., 80.))] {
+        let mut d = Desk::new(800., 500., &[]);
+        let [x, _] = show(&mut d, dock);
+        d.set_cat_size(2., &[]);
+        // It glides there.
+        assert_eq!(d.cozy_box_base().unwrap()[0], x);
+        for _ in 0..120 {
+            d.step_on_desktop(DT, dock, &[]);
+        }
+        let [moved, y] = d.cozy_box_base().unwrap();
+        let fits = d.box_surfaces().any(|(ground, at)| {
+            let [before, after] = box_room(ground, dock, 500., 2.);
+            at == y && moved >= ground[0] + before && moved <= ground[1] - after
+        });
+        assert!(fits, "{dock:?}: {moved}");
+        assert!(moved < x);
+        d.set_cat_size(1., &[]);
+        d.step_on_desktop(DT, dock, &[]);
+        assert_eq!(d.cozy_box_base().unwrap()[0], moved);
+    }
+    let mut d = Desk::new(800., 500., &[]);
+    show(&mut d, None);
+    d.cozy_box.saved_x = Some(700.);
+    d.set_cat_size(2., &[]);
+    for _ in 0..120 {
+        d.step_on_desktop(DT, None, &[]);
+    }
+    assert_eq!(d.cozy_box_base().unwrap()[0], 700.);
+}
+
+#[test]
 fn free_spots_allow_both_leaps_on_one_level() {
     for dock in [
         None,

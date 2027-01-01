@@ -303,8 +303,13 @@ impl Play<'_> {
             plow,
         } = *self;
         let p = snow.params();
-        let size = cat.resize();
-        desk.set_cat_size(size);
+        // Under Hesper's hand she keeps her size.
+        let size = if visit.reaches_for_cat() {
+            cat.size()
+        } else {
+            cat.resize()
+        };
+        desk.set_cat_size(size, windows);
         let world = World::new(snow, size);
         cat.tree = desk.tree_flank().map(|flank| flank.scaled(1. / size));
         cat.see_box(desk, true);

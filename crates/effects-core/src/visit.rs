@@ -661,6 +661,12 @@ impl Visit {
         meeting.is_some_and(Meeting::strokes)
     }
 
+    /// Hesper's hand is on its way to the cat, on the fur or on its way back.
+    pub fn reaches_for_cat(&self) -> bool {
+        let meeting = self.0.as_ref().and_then(|t| t.meeting.as_ref());
+        meeting.is_some_and(|m| m.began() && !m.over())
+    }
+
     pub fn automatic(&self) -> bool {
         self.0.as_ref().is_some_and(|t| t.automatic)
     }

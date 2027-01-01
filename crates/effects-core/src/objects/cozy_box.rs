@@ -178,6 +178,25 @@ impl Desk {
             .or_else(|| self.box_support(preferred).map(|p| p[0]))
     }
 
+    /// Finds another place for a box that the user has not put anywhere, if the cat has grown too
+    /// large to leap in and out of it there.
+    pub(super) fn make_room_for_leaps(&mut self, windows: &[Window]) {
+        let x = self
+            .cozy_box
+            .initial_x
+            .filter(|_| self.cozy_box.saved_x.is_none());
+        let Some([x, y]) = x.and_then(|x| self.box_support(x)) else {
+            return;
+        };
+        let fits = self.box_surfaces().any(|(ground, at)| {
+            let [before, after] = box_room(ground, self.last_dock, self.floor, self.cat_size);
+            at == y && (ground[0] + before..=ground[1] - after).contains(&x)
+        });
+        if !fits {
+            self.cozy_box.initial_x = self.first_box_x(windows);
+        }
+    }
+
     fn box_target(&self) -> Option<[f64; 2]> {
         if let Some(Hold::CozyBox(drag)) = &self.hold {
             let [x, y] = drag.at;
