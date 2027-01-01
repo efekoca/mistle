@@ -60,7 +60,7 @@ jobs:
           apt-get update -q
           apt-get install -y -q --no-install-recommends build-essential ca-certificates curl dpkg-dev git \
             librsvg2-bin qt6-webengine-dev squashfs-tools >/dev/null
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl --retry 5 --retry-all-errors -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
