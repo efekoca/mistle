@@ -11,6 +11,7 @@ Snowballs are much easier to make, and dragging feels smoother.
 - Let go of a snowball gently just above another and it settles on top.
 - The tree, its gifts and the Cozy Box stand in the snow. Before, Kiri could look as if the cat were sitting on top of the tree when the snow was deep.
 - On the Mac, the snow stays on your windows when you swipe between desktops and full-screen apps.
+- On GNOME, you can take hold of snowballs, Kiri, the tree and the Cozy Box right away. Before, this could fail until the pointer had been over a window or the top bar. After the update, it works from your next login on.
 - On Linux, the library through which Mistle talks to the desktop is updated. A fault in it could make a program stop answering.
 - On Windows, the Microsoft Store installs this version once Microsoft has approved it.
 
