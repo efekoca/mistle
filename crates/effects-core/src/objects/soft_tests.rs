@@ -224,6 +224,7 @@ fn rolling_on_the_support_preserves_load_and_relief_but_turns_the_material() {
     assert_eq!(rolled.axes(), initial.axes());
     assert_eq!(rolled.seed(), initial.seed());
     assert_eq!(rolled.spin, 2.);
+    assert!(desk.take_scoop().is_some());
     desk.gain(800.);
     desk.step(1. / 30.);
     let grown = desk.balls().next().unwrap();

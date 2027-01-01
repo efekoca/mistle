@@ -1596,7 +1596,10 @@ impl Desk {
     }
 
     fn scoop(&mut self, id: u64, from: f64, to: f64, radius: f64, on_dock: bool) {
-        if from == to || radius >= MAX_RADIUS {
+        // Until the path of another ball is taken, this one rolls on without gathering.
+        let another = |s: &Scoop| (s.id, s.ball) != (id, 0);
+        let waits = self.scoop.iter().chain(&self.dock_scoop).any(another);
+        if from == to || radius >= MAX_RADIUS || waits {
             return;
         }
         let reach = CONTACT * radius;
@@ -1616,7 +1619,6 @@ impl Desk {
             id,
             ball: 0,
         });
-        self.roller = *scoop;
     }
 
     fn cross_corner(&mut self, dt: f64) {
@@ -1670,6 +1672,8 @@ impl Desk {
     }
 
     fn finish_drag(&mut self, seen: f64, user: bool) {
+        // A ball on its way around a corner of the Dock is let go where the hand is.
+        self.cross_corner(f64::INFINITY);
         let (id, trail, source, origin_x) = match self.hold.take() {
             Some(Hold::Balls {
                 id,
@@ -1747,11 +1751,13 @@ impl Desk {
 
     /// Where a ball rolled along the floor since the last call: from x to x.
     pub fn take_scoop(&mut self) -> Option<[f64; 2]> {
+        self.roller = self.scoop.or(self.roller);
         self.scoop.take().map(|s| s.path)
     }
 
     /// The corresponding path on the Dock, in screen coordinates.
     pub fn take_dock_scoop(&mut self) -> Option<[f64; 2]> {
+        self.roller = self.dock_scoop.or(self.roller);
         self.dock_scoop.take().map(|s| s.path)
     }
 
@@ -2811,7 +2817,7 @@ mod tests {
     }
 
     #[test]
-    fn simultaneous_scoops_follow_their_own_ball_even_after_stacking() {
+    fn a_scoop_follows_its_own_ball_even_after_stacking() {
         let mut desk = desk();
         for x in [100.0, 150.0, 300.0] {
             desk.add(x);
@@ -2822,16 +2828,39 @@ mod tests {
         desk.drag([130.0, 492.0], 0.1);
         desk.drag([150.0, 476.0], 0.2);
         desk.release(0.5);
-        assert!(desk.grab([300.0, 412.0], 0.0));
-        desk.drag([360.0, 412.0], 0.2);
-        desk.release(0.3);
         assert!(desk.step_on_desktop(DT, dock, &[]));
         assert_eq!(desk.saved()[1].radii, [NEW_RADIUS; 2]);
-        assert_eq!(desk.foreground_balls(), 0b101);
-        assert!(desk.take_dock_scoop().is_some());
         assert_eq!(desk.foreground_balls(), 0b100);
         assert!(desk.take_scoop().is_some());
         assert_eq!(desk.foreground_balls(), 0);
+    }
+
+    #[test]
+    fn a_cut_feeds_the_ball_that_made_it_while_another_one_rolls() {
+        let mut desk = Desk::new(
+            800.,
+            500.,
+            &[100., 300.].map(|x| Saved { x, radii: vec![8.] }),
+        );
+        let radii = |desk: &Desk| [0, 1].map(|i| desk.saved()[i].radii[0]);
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([130., 492.], 0.1);
+        desk.release(0.5);
+        assert!(desk.grab([300., 492.], 1.));
+        // The first path has not been taken yet, so the two don't merge.
+        desk.drag([330., 492.], 1.1);
+        let first = desk.take_scoop().unwrap();
+        assert!(first[1] < 140., "{first:?}");
+        desk.drag([360., 492.], 1.2);
+        desk.gain(100.);
+        desk.release(1.5);
+        let (packed, mut now) = (packed_radius(8., 100.), radii(&desk));
+        now.sort_by(f64::total_cmp);
+        assert_eq!(now, [8., packed]);
+        let second = desk.take_scoop().unwrap();
+        assert!(second[0] > 320., "{second:?}");
+        desk.gain(100.);
+        assert_eq!(radii(&desk), [packed; 2]);
     }
 
     #[test]

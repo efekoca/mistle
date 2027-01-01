@@ -279,6 +279,29 @@ mod tests {
     }
 
     #[test]
+    fn a_ball_let_go_while_it_turns_the_corner_ends_where_the_hand_left_it() {
+        for frames in [0, 2, 5, 24] {
+            let saved = Saved {
+                x: 408.,
+                radii: vec![12.],
+            };
+            let mut d = Desk::new(1512., 982., &[saved]);
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            assert!(d.grab([408., 970.], 0.));
+            d.drag([419., 970.], 0.1);
+            d.drag([421., 970.], 0.1 + DT);
+            for _ in 0..frames {
+                d.step_on_desktop(DT, Some(DOCK), &[]);
+            }
+            d.release(1.);
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            let b = d.balls().next().unwrap();
+            assert_eq!(b.x, 421., "{frames}");
+            assert!((b.y + b.r - DOCK.y).abs() < 1., "{frames}: {}", b.y);
+        }
+    }
+
+    #[test]
     fn a_box_released_above_the_corner_slows_down_before_it_drops_past_the_glass() {
         let mut d = Desk::new(1512., 982., &[]);
         d.set_cozy_box(true);
