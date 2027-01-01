@@ -29,19 +29,19 @@ let previews = app.appendingPathComponent("Contents/Helpers/Home.app/Contents/Re
 // ImageIO can accept truncated files. Pin the approved bytes in copy order:
 // cat "$dir"/{16x9.heic,21x9.heic,preview-day.jpg,preview-night.jpg} | shasum -a 256
 let approved = [
-    "alpine-village": "7fcf725ee4d76098d5daf841456734f5d8de5365e7a078881aa9c941d4e841a5",
-    "pine-valley": "71999d1bd5132d26cc1e8363139a9e1cfeb4f992a7a81adf49c936a8cf29da00",
-    "aurora-fjord": "1c8a6c5a867c4a8d9d24bb3e8e913807eed3d830e6e0e06494e7725b2c22389c",
-    "lantern-bridge": "b113a91b14b14f3a58e42490b4bbac1eb2d8b55371d3050f9508d1ef47117d11",
+    "alpine-village": "87479abc65c7a12f9425574fc098aefc0eff752f7c8f6b460318053158ab3103",
+    "pine-valley": "6ef9d1ae78b623eb86254acbb9890f6861b753b6951c82b3d26fc4b115f4de42",
+    "aurora-fjord": "ba7da1e7841ce4dfabd4ce0c1ff114f66cd57de5f84e03119f04085dbb656df2",
+    "lantern-bridge": "4727e42f23811dd9fd55fa75a2e30f30cacf49ab9e5f40e0ddd881d48e5d36ec",
 ]
 
 // Pin each 16:10 file separately to keep the original checksums stable.
 // shasum -a 256 "$dir/16x10.heic"
 let approvedLaptop = [
-    "alpine-village": "72d4af35dc3b6a4a61c61cf09cf7c014a021a9735ad9fea69f8382b0985cf890",
-    "pine-valley": "4da91a07f698b3795747bcfd2a96848075a1bbd5f6ba3dff874dcb30052d0296",
-    "aurora-fjord": "4cc0638bc8a07894b9a7c023d1baacb661f9c5848ad90e9c929dee5a554e3b44",
-    "lantern-bridge": "769d84305002092246ab0dfff495b7b4ae867d2863dc48b73c120c5d32b887d5",
+    "alpine-village": "492a6d59ba1415ad9508a37b4b6e07284eefce7926295c30cb3c5074c78f97a5",
+    "pine-valley": "1b802f752706a5caad1b3508ddfbc56150d52ea45442ff534ff6af7bca718839",
+    "aurora-fjord": "d870a97e52e94082677b7469b2bea26e624dd358e900075d50cf771b076c5340",
+    "lantern-bridge": "18f7555a807e0417688a3f646d807a4460f6beb84f4815ed43df24802e4dcbb2",
 ]
 
 func install(_ scene: Manifest.Scene, _ key: String, _ file: String, width: Int, height: Int, preview: String? = nil) throws -> URL {

@@ -47,7 +47,7 @@ public struct DynamicHEICError: LocalizedError, Equatable, Sendable {
     public init(_ message: String) { self.message = message }
 }
 
-public func write(manifestAt manifestURL: URL, to outputURL: URL, quality: Double = 0.9) throws {
+public func write(manifestAt manifestURL: URL, to outputURL: URL, quality: Double = 0.8) throws {
     let manifest: Manifest
     do {
         manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
@@ -57,7 +57,7 @@ public func write(manifestAt manifestURL: URL, to outputURL: URL, quality: Doubl
     try write(manifest: manifest, baseDirectory: manifestURL.deletingLastPathComponent(), to: outputURL, quality: quality)
 }
 
-public func write(manifest: Manifest, baseDirectory: URL, to outputURL: URL, quality: Double = 0.9) throws {
+public func write(manifest: Manifest, baseDirectory: URL, to outputURL: URL, quality: Double = 0.8) throws {
     let minutesList = try validate(manifest)
     let h24 = H24Metadata(
         ap: Appearance(l: manifest.light, d: manifest.dark),
