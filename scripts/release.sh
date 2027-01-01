@@ -43,9 +43,10 @@ signed="$work/signed/Mistle.dmg"
 [[ ! -e "$dmg" || "$dmg" -ef "$signed" ]] || fail "$dmg already exists."
 
 if [[ ! -f "$signed" ]]; then
-    # Test the captures going into this bundle, including in the event smoke test.
+    # Test the captures going into this bundle, including in the event smoke test. Metal says
+    # when a buffer is missing or too short.
     unset MISTLE_CAT_CAPTURES
-    MISTLE_REQUIRE_CAT=1 cargo test --workspace --locked
+    MTL_DEBUG_LAYER=1 MISTLE_REQUIRE_CAT=1 cargo test --workspace --locked
     rm -rf "$work"
     VERSION="$version" scripts/bundle.sh --output "$work/build/Mistle.app"
     scripts/test-bundle-updates.sh "$work/build/Mistle.app"

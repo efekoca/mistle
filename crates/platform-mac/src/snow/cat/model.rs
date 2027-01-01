@@ -1,6 +1,8 @@
 //! Draws the cat herself, a new picture for each pose: the key light's shadow, then what it falls on.
 use super::*;
-use effects_render::cat::model::{Cull, Frame, Mesh, Pen, Pigment, Posed, SHADE, Stroke, pixels};
+use effects_render::cat::model::{
+    Blend, Cull, Frame, Mesh, Pen, Pigment, Posed, SHADE, Stroke, pixels,
+};
 use objc2_metal::{
     MTLCompareFunction, MTLCullMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLGPUFamily,
     MTLIndexType, MTLOrigin, MTLPixelFormat, MTLRegion, MTLScissorRect, MTLStorageMode, MTLTexture,
@@ -253,7 +255,10 @@ impl Drawer {
             unsafe { enc.setVertexBuffer_offset_atIndex(Some(buffer), 0, slot) };
         }
         bytes(enc, std::slice::from_ref(frame), 0);
-        bytes(enc, &posed.blends, 4);
+        // Metal wants a buffer there even when no part changes its shape.
+        let none = [Blend::default()];
+        let blends = Some(&*posed.blends).filter(|blends| !blends.is_empty());
+        bytes(enc, blends.unwrap_or(&none), 4);
         bytes(enc, &posed.bones, 5);
         bytes(enc, &posed.pads, 9);
         bytes(enc, &posed.moves, 10);

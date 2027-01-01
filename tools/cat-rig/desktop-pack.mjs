@@ -151,8 +151,9 @@ function geometry(parts, lighter) {
       const uv = [0, 1].map((k) => Math.round(65535 * Math.max(0, Math.min(1, part.uv[2 * i + k]))));
       const bones = part.skinned ? [0, 1, 2, 3].map((k) => part.bones[4 * i + k]) : [part.bone, 0, 0, 0];
       const w = part.skinned ? [0, 1, 2].map((k) => Math.round(1023 * part.weights[4 * i + k])) : [1023, 0, 0];
-      // The fourth bone takes what is left. Without one, nothing may be.
-      if (!part.skinned || part.weights[4 * i + 3] === 0) w[w.indexOf(Math.max(...w))] += 1023 - w[0] - w[1] - w[2];
+      // The fourth bone takes what is left. Without one, nothing may be, and never less than nothing.
+      const left = 1023 - w[0] - w[1] - w[2];
+      if (!part.skinned || part.weights[4 * i + 3] === 0 || left < 0) w[w.indexOf(Math.max(...w))] += left;
       const held = w[0] | (w[1] << 10) | (w[2] << 20), ink = [0, 1, 2, 3].map((k) => Math.round(255 * Math.max(0, Math.min(1, part.ink[4 * i + k]))));
       vertices.push(...at, p, ...nor, ...uv, bones[0] | (bones[1] << 8), bones[2] | (bones[3] << 8), held & 65535, held >>> 16, ink[0] | (ink[1] << 8), ink[2] | (ink[3] << 8));
     }

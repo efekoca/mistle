@@ -179,7 +179,7 @@ pub struct Part {
 
 /// `Blend` in kiri.wgsl.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Blend {
     shape: u32,
     weight: f32,
@@ -465,6 +465,7 @@ impl Model {
         let mut table = table.as_slice();
         let mut parts = Vec::with_capacity(PARTS.len());
         let mut spans = [Vec::new(), Vec::new()];
+        let mut shaped = 0;
         for name in PARTS {
             let label = take(&mut table, 16)?;
             if !label.starts_with(name.as_bytes()) || label[name.len()..].iter().any(|&b| b != 0) {
@@ -476,7 +477,8 @@ impl Model {
                 let start = number()?;
                 spans.push(start..start.checked_add(number()?)?);
             }
-            let [shapes, _, kind] = [number()?, number()?, number()?];
+            let [shapes, ways, kind] = [number()?, number()?, number()?];
+            shaped = shaped.max(shapes.checked_add(ways.checked_mul(count)?)?);
             let [roughness, metalness] = floats(&mut table)?;
             let emissive = floats(&mut table)?;
             parts.push(Part {
@@ -506,6 +508,9 @@ impl Model {
         let points = words(&unpacked(14)?);
         let mut indices: Vec<u32> = unpacked(3)?.into_iter().map(u32::from).collect();
         let shapes = words(&unpacked(10)?);
+        if shapes.len() / 5 < shaped as usize {
+            return None;
+        }
         let count = (points.len() / 7) as u32;
         for (part, span) in spans.iter().flat_map(|spans| parts.iter().zip(spans)) {
             let run = indices.get_mut(span.start as usize..span.end as usize)?;
@@ -1028,6 +1033,19 @@ mod tests {
                 "Ball",
             ]
         );
+    }
+
+    #[test]
+    fn the_bones_of_a_point_share_it_and_no_more() {
+        let set = crate::cat::testing::ginger_or_fixture();
+        for point in set.mesh.as_ref().unwrap().points.chunks_exact(7) {
+            let shares = [0, 10, 20].map(|at| point[5] >> at & 1023);
+            assert!(shares.iter().sum::<u32>() <= 1023, "{shares:?}");
+        }
+    }
+
+    #[test]
+    fn whiskers_come_before_what_casts_a_shadow() {
         assert_eq!(PARTS[HAIRS], "WhiskerR0");
         assert_eq!(PARTS[SHADOWLESS], "Inner");
     }

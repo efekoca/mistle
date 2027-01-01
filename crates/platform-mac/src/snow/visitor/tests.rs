@@ -103,11 +103,12 @@ impl Canvas {
 
     /// Lays snow this many points deep on the floor before every frame.
     fn bury(&mut self, depth: u32) {
-        let heights = [depth * 256; COLS];
+        let mut heights = vec![0; effects_render::BED_SIZE];
+        heights[..COLS].fill(depth * 256);
         let pile = unsafe {
             self.queue.device().newBufferWithBytes_length_options(
-                NonNull::from(&heights).cast(),
-                size_of_val(&heights),
+                NonNull::from(heights.as_slice()).cast(),
+                size_of_val(heights.as_slice()),
                 MTLResourceOptions::StorageModeShared,
             )
         };

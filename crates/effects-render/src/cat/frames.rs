@@ -2880,6 +2880,15 @@ pub(super) mod tests {
         for n in [0, 7, first, data.len() - 1] {
             assert!(parse(data[..n].to_vec()).is_none());
         }
+        // A part must not look for its shapes beyond the last one.
+        let (table, after) = (sections[7], sections[8]);
+        let parts = miniz_oxide::inflate::decompress_to_vec_zlib(&data[table + 8..after]);
+        let mut parts = parts.unwrap();
+        for part in parts.chunks_exact_mut(128) {
+            part[44..48].copy_from_slice(&9999_u32.to_le_bytes());
+        }
+        let bad = [&data[..table], &testing::section(&parts), &data[after..]].concat();
+        assert!(parse(bad).is_none());
         // Any number of a pose that could carry her off the picture.
         let end = sections[2];
         let metadata = miniz_oxide::inflate::decompress_to_vec_zlib(&data[sections[1] + 8..end]);
