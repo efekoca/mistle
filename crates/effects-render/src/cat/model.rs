@@ -110,6 +110,8 @@ const FLAKE: usize = 43;
 const ICE: usize = 44;
 const BEAD: usize = 45;
 const BALL: usize = 46;
+/// The first of the four whiskers.
+const HAIRS: usize = 6;
 /// The eyes, the smile and the whiskers throw no shadow.
 const SHADOWLESS: usize = 10;
 /// How many shapes the throat and the tongue open through.
@@ -670,6 +672,7 @@ impl Model {
         out.blends.clear();
         out.moves.clear();
         out.moves.resize(PARTS.len(), [0; 2]);
+        let lighter = out.lighter;
         let Posed { blends, moves, .. } = &mut *out;
         let mut bend = |part: usize, weights: &[f32]| {
             let first = blends.len() as u32;
@@ -693,6 +696,8 @@ impl Model {
 
         let mut shown = [true; PARTS.len()];
         shown[FOLDED..].fill(false);
+        // At fewer pixels a point, one sample a pixel leaves only dots of something so thin.
+        shown[HAIRS..SHADOWLESS].fill(!lighter || density >= 8.);
         for (i, [set, ..]) in cuffs.iter().enumerate() {
             if *set > 0.5 {
                 shown[CUFFS + i + 2 * (set.round() as usize - 1).min(1)] = true;
@@ -876,7 +881,7 @@ impl Model {
                 .extend(if i < BONES { rows } else { node.turns() });
         }
 
-        let spans = &self.spans[usize::from(out.lighter)];
+        let spans = &self.spans[usize::from(lighter)];
         let runs = |list: &mut Vec<Range<u32>>, parts: &mut dyn Iterator<Item = usize>| {
             list.clear();
             for part in parts {
@@ -1023,6 +1028,7 @@ mod tests {
                 "Ball",
             ]
         );
+        assert_eq!(PARTS[HAIRS], "WhiskerR0");
         assert_eq!(PARTS[SHADOWLESS], "Inner");
     }
 }

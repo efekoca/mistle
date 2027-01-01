@@ -1041,9 +1041,13 @@ mod sys {
         unsafe { CreateDXGIFactory2(flags) }
     }
 
+    /// Microsoft's Basic Render Driver. Where it serves the screen itself, its flags do not say so.
+    const BASIC_RENDER: (u32, u32) = (0x1414, 0x8c);
+
     fn draws_on_cpu(adapter: &IDXGIAdapter1) -> windows::core::Result<bool> {
         let desc = unsafe { adapter.GetDesc1() }?;
-        Ok(desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0)
+        Ok(desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0
+            || (desc.VendorId, desc.DeviceId) == BASIC_RENDER)
     }
 
     /// Whether the CPU draws, for want of a graphics card. Windows calls that one hardware too.

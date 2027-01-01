@@ -111,7 +111,7 @@ pub enum Stroke {
 }
 
 impl Posed {
-    /// `software` takes fewer triangles, for a machine without a graphics card.
+    /// `software` takes fewer triangles and leaves out thin whiskers, for a machine without a graphics card.
     pub fn new(software: bool) -> Self {
         Self {
             lighter: software,
