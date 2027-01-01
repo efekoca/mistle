@@ -3,6 +3,7 @@
 
 mod cat;
 mod cozy_box;
+mod drop;
 mod packing;
 mod pickup;
 mod placement;
@@ -387,6 +388,7 @@ struct Flight {
     origin_x: f64,
     /// A dragged head returned to its own base is still the same snowman.
     dragged_from: Option<u64>,
+    aim: Option<u64>,
     touching_cat: bool,
     /// Rolling only to make way.
     nudged: bool,
@@ -1646,6 +1648,11 @@ impl Desk {
             [v[0] * scale, v[1] * scale]
         };
         let floor = self.floor;
+        let aim = if user && trail.len() > 1 {
+            self.drop_target(id, vel)
+        } else {
+            None
+        };
         if let Some(object) = self.objects.iter_mut().find(|o| o.id == id) {
             let b = object.bottom();
             let base = surface_at(shelf(self.last_dock, floor), floor, b.x);
@@ -1664,6 +1671,7 @@ impl Desk {
                 user_released: user,
                 origin_x,
                 dragged_from: (user && trail.len() > 1).then_some(source),
+                aim,
                 ..Flight::default()
             });
         }
@@ -2012,7 +2020,7 @@ impl Desk {
         &mut self,
         i: usize,
         dt: f64,
-        flight: Flight,
+        mut flight: Flight,
         windows: &[Window],
         mut cat: Option<&mut CatBody>,
     ) -> bool {
@@ -2020,6 +2028,9 @@ impl Desk {
         let ledge = shelf(self.last_dock, floor);
         if flight.rolling {
             return self.roll(i, dt, flight, ledge, cat);
+        }
+        if flight.aim.is_some() {
+            self.guide_drop(i, &mut flight, dt);
         }
         if flight.user_released
             && let Some(impact) = self.breaking_impact(i, dt, flight, ledge, windows)
