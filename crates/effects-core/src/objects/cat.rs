@@ -295,12 +295,18 @@ pub(super) struct Placement {
     target: Option<CatTarget>,
     pending: Option<CatCommand>,
     pub(super) dropped: bool,
+    landing: bool,
 }
 
 impl Desk {
     pub fn set_cat(&mut self, target: Option<CatTarget>) {
-        self.cat.dropped &= target.as_ref().is_some_and(|t| t.falling);
+        self.cat.dropped &= std::mem::take(&mut self.cat.landing);
         self.cat.target = target;
+    }
+
+    /// The last part of a drop still moves, but no longer accepts a catch.
+    pub fn cat_landing(&mut self) {
+        self.cat.landing = true;
     }
 
     /// Whether something else is before the cat at `at`.

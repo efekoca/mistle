@@ -13,6 +13,7 @@ const PENDULUM_OMEGA: [f64; 2] = [16.0, 12.0];
 const PENDULUM_ZETA: [f64; 2] = [0.45, 1.0];
 /// Tolerance for `f32` anchor rounding when detecting vertical drag direction.
 const CARRY_Y_EPS: f64 = 1e-3;
+const PAW_CLEARANCE: f64 = 8.;
 
 /// How far the snow can lift her at most. A shattered snowman can lift either end of a leap above
 /// the ambient pile.
@@ -146,7 +147,8 @@ impl Cat {
         let margin = self.schedule.timing().edge_margin.min(width * 0.5);
         let x = anchor[0].clamp(margin, width - margin);
         self.hold_over_box([x, anchor[1]]);
-        let dock = ledge(snow).filter(|d| (d.x..=d.x + d.width).contains(&x));
+        let shelf = ledge(snow);
+        let dock = shelf.filter(|d| (d.x..=d.x + d.width).contains(&x));
         let (slot, base) = match self.nest.filter(|_| self.over_box) {
             Some(nest) => (SLOTS, nest.seat()),
             None => dock.map_or((0, floor), |d| (DOCK, d.y)),
@@ -173,8 +175,18 @@ impl Cat {
                 .flatten()
                 .copied()
                 .any(touches);
-        let grounded = self.carry_grounded(starting, prev_y, anchor[1], base, contact);
-        let y = anchor[1].clamp(52.0_f64.min(base), base);
+        let mut grounded = self.carry_grounded(starting, prev_y, anchor[1], base, contact);
+        let mut y = anchor[1];
+        // A sideways sweep can meet a higher ledge without the hand lowering her.
+        if let Some(d) = shelf.filter(|d| !self.over_box && y > d.y - PAW_CLEARANCE) {
+            let outside = (x - x.clamp(d.x, d.x + d.width)).abs();
+            let t = (1. - outside / REACH).max(0.);
+            y -= (y - d.y + PAW_CLEARANCE) * t * t * (3. - 2. * t);
+            if dock.is_some() && !starting && anchor[1] <= prev_y + CARRY_Y_EPS {
+                grounded = false;
+            }
+        }
+        let y = y.clamp(52.0_f64.min(base), base);
         self.drawing.uniforms.anchor = [x as f32, y as f32];
         self.drawing.uniforms.slot = SLOTS as u32;
         grounded
@@ -192,12 +204,18 @@ impl Cat {
         if self.drawing.count() == 0 {
             return None;
         }
+        if self.state == State::Land && self.drawing.uniforms.land_t < 1.
+            || matches!(command, Some(CatCommand::Drop { .. }))
+        {
+            desk.cat_landing();
+        }
         if let Some(carry) = desk.cat_carry(now) {
             self.perch = None;
             let starting = command == Some(CatCommand::PickUp)
                 || !matches!(self.state, State::Carried | State::Dangle);
             if self.carry_to(snow, carry.anchor, starting) {
                 desk.ground_cat();
+                desk.cat_landing();
                 self.pendulum.reset();
                 return Some(Event::Dropped { x: carry.anchor[0] });
             }
@@ -387,6 +405,53 @@ mod tests {
                 self.cat.elapsed_ms / 1000.,
             );
         }
+    }
+
+    #[test]
+    fn a_drop_keeps_the_display_active_until_the_paws_land() {
+        let mut rig = Rig::new(Some(testing::fixture_frames()), 0, None);
+        let (_, offset) = rig.press();
+        rig.drag(offset, [140., 100.]);
+        rig.step();
+        rig.desk.release(0.1);
+        let mut falling = 0;
+        for _ in 0..60 {
+            let state = rig.step();
+            let hit = rig
+                .cat
+                .hit_target(&rig.snow, &[], &Visit::default(), &Plow::default(), None);
+            rig.desk.set_cat(hit);
+            if state == State::Land && rig.cat.drawing.uniforms.land_t < 1. {
+                assert!(rig.desk.following_hand());
+                falling += 1;
+            }
+        }
+        assert!(falling > 1);
+        assert!(!rig.desk.following_hand());
+    }
+
+    #[test]
+    fn a_level_hand_lifts_over_the_dock_without_dropping_her() {
+        let dock = Rect::new(200., 260., 276., 64.);
+        let mut rig = Rig::new(Some(testing::fixture_frames()), 0, Some(dock));
+        let (_, offset) = rig.press();
+        rig.drag(offset, [110., 200.]);
+        rig.step();
+        let mut was = 282.;
+        for x in 110..250 {
+            rig.drag(offset, [f64::from(x), 282.]);
+            rig.step();
+            let y = f64::from(rig.cat.drawing.uniforms.anchor[1]);
+            assert!(rig.desk.holding_cat(), "{x}");
+            assert!((y - was).abs() < 2., "{x}: {was} -> {y}");
+            if x >= 200 {
+                assert!(y <= 260.);
+            }
+            was = y;
+        }
+        rig.drag(offset, [250., 286.]);
+        rig.step();
+        assert!(!rig.desk.holding_cat());
     }
 
     #[test]
