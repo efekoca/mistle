@@ -9,6 +9,7 @@ import { withCanvas } from './runtime.mjs';
 import { flightTracks, floor, height, tracks, width } from './desktop.js';
 import { fallTracks } from './desktop-fall.js';
 import { desktopSnow } from './desktop-snow.js';
+import { thin } from './desktop-thin.mjs';
 
 const coats = ['ginger', 'grey', 'black', 'white'];
 const workers = 4;
@@ -137,7 +138,7 @@ function octahedral([x, y, z]) {
   return z >= 0 ? [a, b] : [(1 - Math.abs(b)) * (a < 0 ? -1 : 1), (1 - Math.abs(a)) * (b < 0 ? -1 : 1)];
 }
 
-function geometry(parts) {
+function geometry(parts, lighter) {
   const vertices = [], indices = [], shapes = [], table = [];
   for (const [p, part] of parts.entries()) {
     const n = part.pos.length / 3, low = [0, 1, 2].map((k) => Infinity), high = [0, 1, 2].map((k) => -Infinity);
@@ -158,6 +159,10 @@ function geometry(parts) {
     for (const i of part.index) indices.push(i);
     for (const [pos, nor, ink] of part.shapes) for (let i = 0; i < n; i++)
       shapes.push(...[0, 1, 2].map((k) => halves(pos[3 * i + k])), halves(ink[3 * i] ?? 0), ...[0, 1, 2].map((k) => halves(nor[3 * i + k])), halves(ink[3 * i + 1] ?? 0), halves(ink[3 * i + 2] ?? 0), 0);
+  }
+  for (const [p, kept] of lighter.entries()) {
+    table[p].light = [indices.length, kept.length];
+    for (const i of kept) indices.push(i);
   }
   return { vertices, indices, shapes, table };
 }
@@ -206,13 +211,13 @@ for (const list of [recorded, ...['wash', 'scratch', 'flake'].map((id) => record
   lengths.push(to - from);
   for (const { frames } of list) motion.push(columns(frames.flatMap(({ row }) => row.slice(from, to).map((n, c) => (most[c] ? Math.round((n / most[c]) * 32767) : 0))), to - from));
 }
-const { vertices, indices, shapes, table } = geometry(model.parts);
+const { vertices, indices, shapes, table } = geometry(model.parts, model.parts.map((part) => thin(part, part.kind & 16, recorded, model.bones)));
 const names = (text, size) => { const b = Buffer.alloc(size); b.write(text); return b; };
 const all = (key) => recorded.flatMap(({ frames }) => frames.map((f) => f[key]));
 const snow = recorded.flatMap((t) => t.snow);
 const { places } = paints[0];
 const file = Buffer.concat([
-  Buffer.from('MCAT3D20'),
+  Buffer.from('MCAT3D21'),
   section(Buffer.concat(recorded.flatMap(({ id, frames }) => [names(id, 12), u32(frames.length)]))),
   section(f32(all('metadata').flat())),
   section(Buffer.from(all('runs').flat())),
@@ -220,7 +225,7 @@ const file = Buffer.concat([
   section(Buffer.concat([u32(...lengths), f32(scales)])),
   section(Buffer.concat(motion)),
   section(Buffer.concat([u32(model.damp), f32([...model.wet, ...model.bones, ...model.pivots.flat()])])),
-  section(Buffer.concat(table.flatMap((p) => [names(p.name, 16), u32(p.first, p.count, p.start, p.length, p.shapesAt, p.shapes.length, p.kind),
+  section(Buffer.concat(table.flatMap((p) => [names(p.name, 16), u32(p.first, p.count, p.start, p.length, ...p.light, p.shapesAt, p.shapes.length, p.kind),
     f32([p.roughness, p.metalness, ...p.emissive, ...p.socket, ...p.low, ...p.size]), f32(p.map ? places[p.map] : [0, 0, 0, 0])]))),
   section(columns(vertices, 14)),
   section(columns(indices, 3)),

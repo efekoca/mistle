@@ -515,13 +515,13 @@ mod sys {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
     #[cfg(any(debug_assertions, test))]
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_DEBUG,
-        DXGI_CREATE_FACTORY_FLAGS, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_NOT_FOUND, IDXGIFactory4,
+        CreateDXGIFactory2, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,
+        DXGI_ERROR_INVALID_CALL, DXGI_ERROR_NOT_FOUND, IDXGIFactory4,
     };
     use windows::Win32::Graphics::Dxgi::{
-        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
-        DXGI_ERROR_DRIVER_INTERNAL_ERROR, DXGI_ERROR_SDK_COMPONENT_MISSING, IDXGIAdapter,
-        IDXGIDevice, IDXGIFactory2,
+        DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
+        DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+        DXGI_ERROR_SDK_COMPONENT_MISSING, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory2,
     };
     use windows::core::{HRESULT, Interface};
 
@@ -1041,12 +1041,26 @@ mod sys {
         unsafe { CreateDXGIFactory2(flags) }
     }
 
+    fn draws_on_cpu(adapter: &IDXGIAdapter1) -> windows::core::Result<bool> {
+        let desc = unsafe { adapter.GetDesc1() }?;
+        Ok(desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0)
+    }
+
+    /// Whether the CPU draws, for want of a graphics card. Windows calls that one hardware too.
+    pub fn is_software(device: &ID3D11Device) -> bool {
+        let adapter = device
+            .cast::<IDXGIDevice>()
+            .and_then(|device| unsafe { device.GetAdapter() });
+        adapter
+            .and_then(|adapter| draws_on_cpu(&adapter.cast()?))
+            .unwrap_or(false)
+    }
+
     #[cfg(any(debug_assertions, test))]
     fn find_hardware_adapter(factory: &IDXGIFactory2) -> windows::core::Result<IDXGIAdapter> {
         for index in 0..u32::MAX {
             let adapter1 = unsafe { factory.EnumAdapters1(index) }?;
-            let desc = unsafe { adapter1.GetDesc1() }?;
-            if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0 {
+            if !draws_on_cpu(&adapter1)? {
                 return adapter1.cast();
             }
         }
@@ -1379,6 +1393,7 @@ mod sys {
                 return;
             };
             assert_eq!(gpu.info().driver, Driver::Warp);
+            assert!(super::is_software(gpu.device()));
             assert!(matches!(
                 gpu.info().feature_level,
                 FeatureLevel::D3d11_1 | FeatureLevel::D3d11_0
@@ -1440,7 +1455,7 @@ mod sys {
 #[cfg(all(test, windows))]
 pub(crate) use sys::test_support;
 #[cfg(windows)]
-pub use sys::{DCompDevice, Error, Gpu, readback_bgra};
+pub use sys::{DCompDevice, Error, Gpu, is_software, readback_bgra};
 
 #[cfg(test)]
 mod tests {

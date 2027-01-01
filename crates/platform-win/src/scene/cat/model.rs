@@ -51,9 +51,13 @@ fn storage<T: Copy>(device: &ID3D11Device, data: &[T]) -> Result<ID3D11ShaderRes
     raw_srv(device, &buffer, size_of_val(data), "cat mesh")
 }
 
-fn sampler(device: &ID3D11Device) -> Result<ID3D11SamplerState, String> {
+fn sampler(device: &ID3D11Device, software: bool) -> Result<ID3D11SamplerState, String> {
     let desc = D3D11_SAMPLER_DESC {
-        Filter: D3D11_FILTER_ANISOTROPIC,
+        Filter: if software {
+            D3D11_FILTER_MIN_MAG_MIP_LINEAR
+        } else {
+            D3D11_FILTER_ANISOTROPIC
+        },
         AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
         AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
         AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -131,6 +135,7 @@ pub(super) struct Drawer {
     sampler: ID3D11SamplerState,
     shadow: Shadow,
     canvas: Option<Canvas>,
+    software: bool,
 }
 
 impl BindResources<u32> for Drawer {
@@ -162,7 +167,7 @@ impl BindResources<u32> for Drawer {
 }
 
 impl Drawer {
-    pub(super) fn new(shared: &mut Shared, mesh: &Mesh) -> Result<Self, String> {
+    pub(super) fn new(shared: &mut Shared, mesh: &Mesh, software: bool) -> Result<Self, String> {
         let pens = Pen::ALL
             .into_iter()
             .map(|pen| Pipeline::new(shared, pen))
@@ -188,9 +193,10 @@ impl Drawer {
             turns: Motion::default(),
             sheet: pigment(device, &mesh.sheet)?,
             face: pigment(device, &mesh.face)?,
-            sampler: sampler(device)?,
+            sampler: sampler(device, software)?,
             shadow: Shadow::new(device)?,
             canvas: None,
+            software,
         })
     }
 
@@ -211,7 +217,7 @@ impl Drawer {
             .as_ref()
             .is_none_or(|canvas| canvas.density != density)
         {
-            self.canvas = Some(Canvas::new(&shared.device, density)?);
+            self.canvas = Some(Canvas::new(&shared.device, density, self.software)?);
         }
         if posed.view(true).is_some() {
             self.canvas.as_mut().unwrap().need_front(&shared.device)?;

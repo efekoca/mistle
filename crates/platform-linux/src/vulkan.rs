@@ -40,6 +40,8 @@ pub struct Gpu {
     instance: ash::Instance,
     physical: vk::PhysicalDevice,
     anisotropy: bool,
+    /// Whether the CPU draws, for want of a graphics card.
+    pub software: bool,
     /// How long one picture may take, in nanoseconds.
     limit: u64,
     memory: vk::PhysicalDeviceMemoryProperties,
@@ -304,6 +306,7 @@ impl Gpu {
             instance,
             physical,
             anisotropy,
+            software,
             limit: if software { u64::MAX } else { LIMIT },
             memory,
             name,

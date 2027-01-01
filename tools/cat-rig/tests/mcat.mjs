@@ -72,7 +72,7 @@ function columns(bytes, stride, count) {
 
 // Every track with its frames: what the app knows of the picture, the numbers that move the model and the cover of snow.
 export function read(data) {
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D20');
+  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D21');
   let offset = 8;
   const section = () => {
     const [packed, size] = [data.readUInt32LE(offset), data.readUInt32LE(offset + 4)];

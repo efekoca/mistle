@@ -747,7 +747,7 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
         r#"Join-Path $Dir "kiri.mcat""#,
         "return $null",
         "-PathType Leaf",
-        r#""MCAT3D20""#,
+        r#""MCAT3D21""#,
         "[System.IO.File]::OpenRead",
         "-cne $expectedMagic",
     ] {
@@ -804,6 +804,6 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
         let mut magic = [0u8; 8];
         file.read_exact(&mut magic)
             .unwrap_or_else(|e| panic!("read header of {}: {e}", path.display()));
-        assert_eq!(&magic, b"MCAT3D20", "{}", path.display());
+        assert_eq!(&magic, b"MCAT3D21", "{}", path.display());
     }
 }

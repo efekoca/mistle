@@ -264,6 +264,30 @@ fn the_cheek_reaches_the_snow_without_burying_the_face_or_ear() {
 }
 
 #[test]
+fn a_machine_without_a_graphics_card_draws_a_fifth_of_the_triangles() {
+    use crate::cat::model::{Posed, Stroke};
+    testing::require_cat_frames!();
+    let set = testing::load_coat(CatCoat::Ginger);
+    for pose in [("rest", 0.), ("walk", 0.3), ("yawn", 0.5), ("cradle", 0.5)] {
+        let [all, lighter] = [false, true].map(|software| {
+            let mut posed = Posed::new(software);
+            set.model
+                .pose(set.index(pose), 2., false, false, &mut posed);
+            let drawn = posed.strokes(false).filter_map(|(_, stroke)| match stroke {
+                Stroke::Run(run) => Some(run),
+                Stroke::Quads(_) => None,
+            });
+            drawn
+                .chain(posed.casters().iter().cloned())
+                .map(|r| r.len())
+                .sum::<usize>()
+                / 3
+        });
+        assert!(lighter * 5 < all, "{pose:?}: {lighter} of {all}");
+    }
+}
+
+#[test]
 fn every_frame_can_be_handed_to_the_gpu() {
     use crate::cat::model::{Posed, TABLE_BYTES};
     use bytemuck::cast_slice;

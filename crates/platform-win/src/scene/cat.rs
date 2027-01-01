@@ -409,6 +409,7 @@ mod sys {
         vertices_srv: ID3D11ShaderResourceView,
         quads: ID3D11Buffer,
         drawer: LazyPass<Box<Drawer>>,
+        software: bool,
         sitting: Sitting,
         covers: Covers,
         bed_staging: [ID3D11Buffer; BED_RING],
@@ -463,6 +464,7 @@ mod sys {
                 create_dynamic_raw_srv_buffer(device, VERTEX_BUFFER_BYTES, "cat vertices")?;
             // SV_VertexID starts at zero for each non-indexed strip, even with a start offset.
             let ids: [u16; super::CAT_MAX_VERTICES] = std::array::from_fn(|i| i as u16);
+            let software = crate::gpu::is_software(device);
             let quads = immutable(device, &ids, D3D11_BIND_INDEX_BUFFER)?;
             let bed_staging = [
                 create_staging_buffer(device, BED_BUFFER_BYTES, "cat bed")?,
@@ -479,7 +481,8 @@ mod sys {
                 vertices_srv,
                 quads,
                 drawer: LazyPass::Empty,
-                sitting: Sitting::default(),
+                software,
+                sitting: Sitting::new(software),
                 covers: Covers::default(),
                 bed_staging,
                 bed_ring: BedRing::new(),
@@ -513,7 +516,9 @@ mod sys {
                 };
                 if self
                     .drawer
-                    .get_or_init("cat model", || Drawer::new(shared, mesh).map(Box::new))
+                    .get_or_init("cat model", || {
+                        Drawer::new(shared, mesh, self.software).map(Box::new)
+                    })
                     .is_none()
                 {
                     return;
@@ -701,8 +706,10 @@ mod sys {
         use effects_core::visit::Visit;
         use effects_core::{CatCoat, DENSITIES, ObjectLayer};
         use effects_render::Snow;
+        use effects_render::cat::model::{Pen, Posed};
         use effects_render::cat::{Cat, Play, testing};
 
+        use super::{Drawer, Shared};
         use crate::scene::gpu::test_support::{
             create_offscreen_target, create_seed_pile_buffer, create_warp_device, readback_bgra,
         };
@@ -717,14 +724,17 @@ mod sys {
 
         #[test]
         fn she_looks_the_same_on_every_system() {
-            use super::Drawer;
-            use effects_render::cat::model::{Pen, Posed};
-
             testing::require_cat_frames!();
             let (device, context, _debug) = create_warp_device();
             let mut scene = Scene::new(&device, &context).unwrap();
             let shared = scene.cat_studio();
-            let mut posed = Posed::default();
+            for (system, software) in [("windows", false), ("windows-software", true)] {
+                look_alike(system, shared, software);
+            }
+        }
+
+        fn look_alike(system: &str, shared: &mut Shared, software: bool) {
+            let mut posed = Posed::new(software);
             let mut unused = Pen::ALL.to_vec();
             let mut studio: Option<(CatCoat, effects_render::cat::FrameSet, Drawer)> = None;
             for likeness in testing::likenesses() {
@@ -734,7 +744,7 @@ mod sys {
                 }
                 let (_, frames, drawer) = studio.get_or_insert_with(|| {
                     let frames = testing::load_coat(coat);
-                    let drawer = Drawer::new(shared, frames.mesh().unwrap()).unwrap();
+                    let drawer = Drawer::new(shared, frames.mesh().unwrap(), software).unwrap();
                     (coat, frames, drawer)
                 });
                 frames.still(likeness.pose, likeness.density, &mut posed);
@@ -746,7 +756,7 @@ mod sys {
                     picture
                 };
                 let (bytes, size) = shown.read(shared);
-                likeness.check("windows", &bytes, size, true);
+                likeness.check(system, &bytes, size, true, software);
                 for (pen, _) in posed.strokes(likeness.before_ball) {
                     unused.retain(|&p| p != pen);
                 }

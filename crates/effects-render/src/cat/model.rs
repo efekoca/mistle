@@ -201,8 +201,8 @@ pub struct Pigment {
 }
 
 pub struct Model {
-    /// The run of indices that draws each part.
-    spans: Vec<Range<u32>>,
+    /// The run of indices that draws each part, then the one of a machine without a graphics card.
+    spans: [Vec<Range<u32>>; 2],
     flank: [f32; 4],
     dyes: [[f32; 4]; 4],
     tones: [f32; 2],
@@ -220,6 +220,7 @@ pub struct Model {
 /// Everything that one pose sends to the GPU.
 #[derive(Default, PartialEq)]
 pub struct Posed {
+    lighter: bool,
     pub(in crate::cat) frame: Option<Box<Frame>>,
     /// The same, but it ends before the middle of the ball in the lap.
     pub(in crate::cat) front: Option<Box<Frame>>,
@@ -461,25 +462,21 @@ impl Model {
         let table = inflate(input, LIMIT)?;
         let mut table = table.as_slice();
         let mut parts = Vec::with_capacity(PARTS.len());
-        let mut spans = Vec::with_capacity(PARTS.len());
+        let mut spans = [Vec::new(), Vec::new()];
         for name in PARTS {
             let label = take(&mut table, 16)?;
             if !label.starts_with(name.as_bytes()) || label[name.len()..].iter().any(|&b| b != 0) {
                 return None;
             }
             let mut number = || uint(&mut table).and_then(|n| u32::try_from(n).ok());
-            let [first, count, start, length, shapes, _, kind] = [
-                number()?,
-                number()?,
-                number()?,
-                number()?,
-                number()?,
-                number()?,
-                number()?,
-            ];
+            let [first, count] = [number()?, number()?];
+            for spans in &mut spans {
+                let start = number()?;
+                spans.push(start..start.checked_add(number()?)?);
+            }
+            let [shapes, _, kind] = [number()?, number()?, number()?];
             let [roughness, metalness] = floats(&mut table)?;
             let emissive = floats(&mut table)?;
-            spans.push(start..start.checked_add(length)?);
             parts.push(Part {
                 first,
                 count,
@@ -508,7 +505,7 @@ impl Model {
         let mut indices: Vec<u32> = unpacked(3)?.into_iter().map(u32::from).collect();
         let shapes = words(&unpacked(10)?);
         let count = (points.len() / 7) as u32;
-        for (part, span) in parts.iter().zip(&spans) {
+        for (part, span) in spans.iter().flat_map(|spans| parts.iter().zip(spans)) {
             let run = indices.get_mut(span.start as usize..span.end as usize)?;
             if part.first.checked_add(part.count)? > count || run.iter().any(|&i| i >= part.count) {
                 return None;
@@ -879,10 +876,11 @@ impl Model {
                 .extend(if i < BONES { rows } else { node.turns() });
         }
 
+        let spans = &self.spans[usize::from(out.lighter)];
         let runs = |list: &mut Vec<Range<u32>>, parts: &mut dyn Iterator<Item = usize>| {
             list.clear();
             for part in parts {
-                let span = self.spans[part].clone();
+                let span = spans[part].clone();
                 match list.last_mut() {
                     Some(last) if last.end == span.start => last.end = span.end,
                     _ => list.push(span),
@@ -901,11 +899,11 @@ impl Model {
             &mut out.solid,
             &mut (0..BEAD).filter(|&p| shown[p] && !matches!(p, FUR | COAT)),
         );
-        out.face = self.spans[FUR].clone();
-        out.coat = self.spans[COAT].clone();
-        out.damp = wet.damp.then(|| self.spans[SLEEVE_R].clone());
-        out.bead = shown[BEAD].then(|| self.spans[BEAD].clone());
-        out.ball = self.spans[BALL].clone();
+        out.face = spans[FUR].clone();
+        out.coat = spans[COAT].clone();
+        out.damp = wet.damp.then(|| spans[SLEEVE_R].clone());
+        out.bead = shown[BEAD].then(|| spans[BEAD].clone());
+        out.ball = spans[BALL].clone();
         let [x, y, z] = eye.sees(sub(ball, eye.at()));
         out.lap = [SIZE[0] / 2. + SCALE * x, SIZE[1] / 2. - SCALE * y];
         frame.ice[3] = out.shadows as f32;

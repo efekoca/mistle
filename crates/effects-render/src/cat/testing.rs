@@ -206,8 +206,9 @@ impl Likeness {
     }
 
     /// Keeps what `system` drew, premultiplied BGRA, in `target/stills/kiri` and holds it against
-    /// the Mac's picture, if `MISTLE_KIRI_LIKENESS` names the folder that has those.
-    pub fn check(&self, system: &str, pixels: &[u8], size: [usize; 2], srgb: bool) {
+    /// the Mac's picture, if `MISTLE_KIRI_LIKENESS` names the folder that has those. What a machine without a
+    /// graphics card draws, `software`, is coarser. It is judged as the screen shows it.
+    pub fn check(&self, system: &str, pixels: &[u8], size: [usize; 2], srgb: bool, software: bool) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/stills/kiri");
         let folder = root.join(system);
         std::fs::create_dir_all(&folder).unwrap();
@@ -225,6 +226,11 @@ impl Likeness {
         if srgb {
             model.chunks_exact_mut(4).for_each(to_srgb);
         }
+        let halves = software.then(|| [pixels, &model].map(|p| half(p, size[0])));
+        let (pixels, model) = match &halves {
+            Some([pixels, model]) => (pixels.as_slice(), model.as_slice()),
+            None => (pixels, model.as_slice()),
+        };
         let [mut sum, mut shown, mut far] = [0u32; 3];
         for (a, b) in pixels.chunks_exact(4).zip(model.chunks_exact(4)) {
             let off = (0..4).map(|i| u32::from(a[i].abs_diff(b[i])));
@@ -236,12 +242,31 @@ impl Likeness {
         let mean = f64::from(sum) / f64::from(4 * shown.max(1));
         let far = f64::from(far) / f64::from(shown.max(1));
         println!(
-            "{}: mean {mean:.2}, {:.2}% far off",
+            "{system} {}: mean {mean:.2}, {:.2}% far off",
             self.file(),
             100. * far
         );
-        assert!(mean < 1.5 && far < 0.01, "{self:?}: {mean:.2}, {far:.4}");
+        let most = if software { (6., 0.05) } else { (1.5, 0.01) };
+        assert!(
+            mean < most.0 && far < most.1,
+            "{self:?}: {mean:.2}, {far:.4}"
+        );
     }
+}
+
+/// The mean of each two by two pixels.
+fn half(pixels: &[u8], width: usize) -> Vec<u8> {
+    let rows: Vec<_> = pixels.chunks_exact(4 * width).collect();
+    let mut out = Vec::with_capacity(pixels.len() / 4);
+    for pair in rows.chunks_exact(2) {
+        for (a, b) in pair[0].chunks_exact(8).zip(pair[1].chunks_exact(8)) {
+            out.extend((0..4).map(|i| {
+                let sum = [a[i], a[i + 4], b[i], b[i + 4]].map(u32::from);
+                (sum.iter().sum::<u32>() / 4) as u8
+            }));
+        }
+    }
+    out
 }
 
 /// A premultiplied Display P3 pixel, B, G, R, A, in sRGB.

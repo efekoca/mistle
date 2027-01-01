@@ -264,7 +264,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize = 4 << 10;
     /// The cover of snow in pixels.
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D20";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D21";
 
     pub fn parse(bytes: impl Deref<Target = [u8]> + Send + 'static, coat: CatCoat) -> Option<Self> {
         Self::open(Box::new(bytes), coat)

@@ -52,8 +52,15 @@ fn she_looks_the_same_on_every_system() {
     let Some(painter) = painter("Kiri") else {
         return;
     };
+    for (system, software) in [("linux", false), ("linux-software", true)] {
+        let pens = Rc::new(Pens::new(&painter.gpu, software).unwrap());
+        look_alike(system, &pens, software);
+    }
+}
+
+fn look_alike(system: &str, pens: &Rc<Pens>, software: bool) {
     let mut studio: Option<(effects_core::CatCoat, FrameSet, Drawer)> = None;
-    let mut posed = Posed::default();
+    let mut posed = Posed::new(software);
     let mut unused = Pen::ALL.to_vec();
     for likeness in testing::likenesses() {
         let coat = likeness.coat;
@@ -61,7 +68,7 @@ fn she_looks_the_same_on_every_system() {
             Some(s) if s.0 == coat => s,
             slot => {
                 let frames = testing::load_coat(coat);
-                let drawer = Drawer::new(&painter, frames.mesh().unwrap()).unwrap();
+                let drawer = Drawer::new(pens, frames.mesh().unwrap()).unwrap();
                 slot.insert((coat, frames, drawer))
             }
         };
@@ -69,7 +76,7 @@ fn she_looks_the_same_on_every_system() {
         drawer.prepare(likeness.density, &posed).unwrap();
         let picture = still(drawer, likeness.before_ball);
         let size = pixels(likeness.density).map(|n| n as usize);
-        likeness.check("linux", &picture, size, false);
+        likeness.check(system, &picture, size, false, software);
         for (pen, _) in posed.strokes(likeness.before_ball) {
             unused.retain(|&p| p != pen);
         }

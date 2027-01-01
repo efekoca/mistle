@@ -193,11 +193,14 @@ pub(super) struct Canvas {
 }
 
 impl Canvas {
-    pub fn new(device: &ID3D11Device, density: f32) -> Result<Self, String> {
+    /// Without a graphics card each sample costs as much as a pixel, and a picture has four pixels for each one of
+    /// the screen already.
+    pub fn new(device: &ID3D11Device, density: f32, software: bool) -> Result<Self, String> {
         let size = pixels(density);
-        let four = [COLOR, DEPTH].into_iter().all(|format| {
-            unsafe { device.CheckMultisampleQualityLevels(format, 4) }.is_ok_and(|n| n > 0)
-        });
+        let four = !software
+            && [COLOR, DEPTH].into_iter().all(|format| {
+                unsafe { device.CheckMultisampleQualityLevels(format, 4) }.is_ok_and(|n| n > 0)
+            });
         let count = if four { 4 } else { 1 };
         let depth_texture = texture(device, &desc(size, DEPTH, D3D11_BIND_DEPTH_STENCIL, count))?;
         let mut depth = None;

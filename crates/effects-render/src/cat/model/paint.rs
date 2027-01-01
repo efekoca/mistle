@@ -111,6 +111,14 @@ pub enum Stroke {
 }
 
 impl Posed {
+    /// `software` takes fewer triangles, for a machine without a graphics card.
+    pub fn new(software: bool) -> Self {
+        Self {
+            lighter: software,
+            ..Self::default()
+        }
+    }
+
     /// The picture of all of her, or of what lies before the ball in the lap.
     pub fn view(&self, front: bool) -> Option<&Frame> {
         if front { &self.front } else { &self.frame }.as_deref()
@@ -170,6 +178,13 @@ pub struct Sitting {
 }
 
 impl Sitting {
+    pub fn new(software: bool) -> Self {
+        Self {
+            posed: Posed::new(software),
+            ..Self::default()
+        }
+    }
+
     /// Works out a pose whose picture is still to be drawn, with its pixels per point. `scale` is the
     /// display's.
     pub fn pose(&mut self, cat: &Cat, scale: f32) -> Option<(f32, &Posed)> {

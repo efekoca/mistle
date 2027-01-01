@@ -91,7 +91,7 @@ fn she_looks_the_same_on_every_system() {
             s => s.insert((coat, Studio::new(coat))),
         };
         let (pixels, size, _) = studio.still(likeness.pose, likeness.density, likeness.before_ball);
-        likeness.check("mac", &pixels, size, false);
+        likeness.check("mac", &pixels, size, false, false);
         let strokes = studio.posed.strokes(likeness.before_ball);
         strokes.for_each(|(pen, _)| unused.retain(|&p| p != pen));
     }

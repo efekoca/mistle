@@ -1,4 +1,4 @@
-// The cover of snow on each frame, as MCAT3D20 holds it. Each stream names a key within a block of 256 frames
+// The cover of snow on each frame, as MCAT3D21 holds it. Each stream names a key within a block of 256 frames
 // (itself for an independent frame), then four interleaved prefix streams. Deltas never refer to another delta.
 import { width } from './desktop.js';
 

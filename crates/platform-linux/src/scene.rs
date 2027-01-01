@@ -199,7 +199,9 @@ impl Painter {
     }
 
     fn pens(&self) -> Result<&Rc<kiri::Pens>> {
-        once(&self.pens, || kiri::Pens::new(&self.gpu).map(Rc::new))
+        once(&self.pens, || {
+            kiri::Pens::new(&self.gpu, self.gpu.software).map(Rc::new)
+        })
     }
 
     fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {

@@ -38,11 +38,11 @@ pub(super) struct Portrait {
 impl Portrait {
     pub(super) fn new(painter: &Painter, mesh: &Mesh) -> Result<Self> {
         let gpu = &painter.gpu;
-        let drawer = Drawer::new(painter, mesh)?;
+        let drawer = Drawer::new(painter.pens()?, mesh)?;
         let bytes = FrameSet::SIZE[0] * FrameSet::SIZE[1] * 4;
         Ok(Self {
             drawer,
-            sitting: Sitting::default(),
+            sitting: Sitting::new(gpu.software),
             cover: gpu.image(COVER, 1, 1, FORMAT, Usage::SAMPLED | Usage::TRANSFER_DST)?,
             staging: gpu.buffer(bytes, vk::BufferUsageFlags::TRANSFER_SRC)?,
             snow: None,
@@ -132,7 +132,8 @@ struct Picture {
 struct Canvas {
     gpu: Rc<Gpu>,
     density: f32,
-    colour: Image,
+    /// The samples, if a pixel has more than one.
+    colour: Option<Image>,
     depth: Image,
     picture: Picture,
     front: Option<Picture>,
@@ -141,12 +142,15 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn new(gpu: &Rc<Gpu>, pass: vk::RenderPass, density: f32) -> Result<Self> {
+    fn new(pens: &Pens, density: f32) -> Result<Self> {
+        let gpu = &pens.gpu;
         let size = pixels(density);
-        let colour = gpu.image_with_samples(size, 1, 1, FORMAT, Usage::COLOR_ATTACHMENT, FOUR)?;
-        let depth =
-            gpu.image_with_samples(size, 1, 1, DEPTH, Usage::DEPTH_STENCIL_ATTACHMENT, FOUR)?;
-        let picture = Self::picture(gpu, pass, size, &colour, &depth)?;
+        let image = |format, usage| gpu.image_with_samples(size, 1, 1, format, usage, pens.samples);
+        let colour = (pens.samples != ONE)
+            .then(|| image(FORMAT, Usage::COLOR_ATTACHMENT))
+            .transpose()?;
+        let depth = image(DEPTH, Usage::DEPTH_STENCIL_ATTACHMENT)?;
+        let picture = Self::picture(pens, size, colour.as_ref(), &depth)?;
         Ok(Self {
             gpu: gpu.clone(),
             density,
@@ -160,18 +164,20 @@ impl Canvas {
     }
 
     fn picture(
-        gpu: &Gpu,
-        pass: vk::RenderPass,
+        pens: &Pens,
         size: [u32; 2],
-        colour: &Image,
+        colour: Option<&Image>,
         depth: &Image,
     ) -> Result<Picture> {
-        let image = gpu.image(size, 1, 1, FORMAT, RESOLVED)?;
-        let views = [colour.view, depth.view, image.view];
-        let framebuffer = gpu.framebuffer_with(pass, &views, size)?;
+        let image = pens.gpu.image(size, 1, 1, FORMAT, RESOLVED)?;
+        let views = match colour {
+            Some(colour) => vec![colour.view, depth.view, image.view],
+            None => vec![image.view, depth.view],
+        };
+        let framebuffer = pens.gpu.framebuffer_with(pens.picture, &views, size)?;
         Ok(Picture {
             target: Target {
-                pass,
+                pass: pens.picture,
                 framebuffer,
                 size,
                 between: None,
@@ -194,7 +200,9 @@ impl Drop for Canvas {
             }
         }
         self.gpu.destroy_image(&self.depth);
-        self.gpu.destroy_image(&self.colour);
+        if let Some(colour) = &self.colour {
+            self.gpu.destroy_image(colour);
+        }
     }
 }
 
@@ -236,9 +244,8 @@ struct Drawer {
 }
 
 impl Drawer {
-    fn new(painter: &Painter, mesh: &Mesh) -> Result<Self> {
-        let pens = painter.pens()?;
-        let gpu = &painter.gpu;
+    fn new(pens: &Rc<Pens>, mesh: &Mesh) -> Result<Self> {
+        let gpu = &pens.gpu;
         let usage = Usage::DEPTH_STENCIL_ATTACHMENT | Usage::SAMPLED;
         let image = gpu.image(SHADOW, 1, 1, DEPTH, usage)?;
         let shadow = Picture {
@@ -382,9 +389,8 @@ impl Drawer {
     }
 
     fn prepare(&mut self, density: f32, posed: &Posed) -> Result<()> {
-        let pass = self.pens.picture;
         if self.canvas.as_ref().is_none_or(|c| c.density != density) {
-            self.canvas = Some(Canvas::new(&self.gpu, pass, density)?);
+            self.canvas = Some(Canvas::new(&self.pens, density)?);
         }
         let canvas = self.canvas.as_mut().expect("made above");
         let motion = [
@@ -416,10 +422,9 @@ impl Drawer {
             if canvas.front.is_none() {
                 let size = pixels(density);
                 canvas.front = Some(Canvas::picture(
-                    &self.gpu,
-                    pass,
+                    &self.pens,
                     size,
-                    &canvas.colour,
+                    canvas.colour.as_ref(),
                     &canvas.depth,
                 )?);
             }

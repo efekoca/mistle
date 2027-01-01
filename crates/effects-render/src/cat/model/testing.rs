@@ -40,8 +40,8 @@ pub(in crate::cat) fn block(tracks: &[(&str, usize)], [across, down]: [[f32; 2];
         table.extend(label);
         let drawn = i == STEM;
         let [points, run] = if drawn { [4, 6] } else { [0, 0] };
-        let first = if i > STEM { [4, 6] } else { [0, 0] };
-        let numbers = [first[0], points, first[1], run, 0, 0, 0u32];
+        let [first, start] = if i > STEM { [4, 6] } else { [0, 0] };
+        let numbers = [first, points, start, run, 6 + start, run, 0, 0, 0u32];
         table.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
         let low = [x[0], y[0], 0.];
         let size = [x[1] - x[0], y[1] - y[0], 1.];
@@ -66,7 +66,7 @@ pub(in crate::cat) fn block(tracks: &[(&str, usize)], [across, down]: [[f32; 2];
         skeleton,
         table,
         columns(&points.concat(), 14),
-        columns(&[0, 1, 2, 2, 1, 3], 3),
+        columns(&[0, 1, 2, 2, 1, 3].repeat(2), 3),
         Vec::new(),
         paints,
     ]

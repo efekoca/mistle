@@ -1,4 +1,4 @@
-//! The covers of snow in MCAT3D20, produced by desktop-codec.mjs.
+//! The covers of snow in MCAT3D21, produced by desktop-codec.mjs.
 use super::{BYTES, Capture, WIDTH, take, uint};
 
 // Reference byte, four lengths, four padded lanes, Adler-32.
