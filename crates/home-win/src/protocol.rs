@@ -631,6 +631,7 @@ mod tests {
             "js/dom.js",
             "js/tree-render.js",
             "js/postcard-render.js",
+            "js/size-row.js",
             "js/aurora-gl.js",
             "js/views/tour.js",
             "js/views/snow-tab.js",
@@ -806,6 +807,7 @@ mod tests {
                 && emitted_commands.contains("set_cozy_box")
                 && emitted_commands.contains("set_cat_purr")
                 && emitted_commands.contains("set_cat_coat")
+                && emitted_commands.contains("set_cat_size")
                 && emitted_commands.contains("set_cat_name")
         );
         assert!(

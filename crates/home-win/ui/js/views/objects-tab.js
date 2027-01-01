@@ -63,6 +63,7 @@ import {
   renderPostcardPngBase64,
   startPostcardMp4Export,
 } from "../postcard-render.js";
+import { createSizeRow, sizeShown } from "../size-row.js";
 import { openTreeEditorModal, renderTreeThumbnail } from "../tree-render.js";
 
 function looksLikeRecipeCodeFormat(code) {
@@ -614,7 +615,7 @@ export function renderObjectsTab({
   // 4. Cat
   const cat = computeCatControls(state);
   if (cat) {
-    objectCards.push(renderCatCard({ cat, uiState, send }));
+    objectCards.push(renderCatCard({ cat, uiState, send, requestRender }));
   }
 
   // 5. Hesper
@@ -1046,31 +1047,24 @@ function renderTreeCard({
 }) {
   const tree = state.tree;
   const savedSize = state.tree_size;
-  if (
-    uiState.treeSizeDraft != null &&
-    (savedSize === uiState.treeSizeDraft ||
-      (uiState.treeSizeDraftBase != null && savedSize !== uiState.treeSizeDraftBase))
-  ) {
-    uiState.treeSizeDraft = null;
-    uiState.treeSizeDraftBase = null;
-  }
-  const percent = uiState.treeSizeDraft != null ? uiState.treeSizeDraft : (savedSize ?? 100);
+  const percent = sizeShown(uiState.sizeDrafts, "tree", savedSize) ?? 100;
   const padForGifts = Boolean(treeGifts.enabled && treeGifts.items.length > 0);
 
   const thumbCanvas = h("canvas", {
     className: "tree-thumb-canvas",
     "aria-hidden": "true",
   });
-  const thumbScale = computeTreeThumbScale(percent);
-  renderTreeThumbnail(thumbCanvas, tree, {
-    width: 96,
-    height: 160,
-    scale: thumbScale,
-    winterSky: true,
-    dimmed: !tree.enabled,
-    treeGifts,
-    padForGifts,
-  });
+  const drawThumb = (size) =>
+    renderTreeThumbnail(thumbCanvas, tree, {
+      width: 96,
+      height: 160,
+      scale: computeTreeThumbScale(size),
+      winterSky: true,
+      dimmed: !tree.enabled,
+      treeGifts,
+      padForGifts,
+    });
+  drawThumb(percent);
 
   const thumbWrap = h("div", { className: "tree-thumb-wrap" }, thumbCanvas);
 
@@ -1165,85 +1159,22 @@ function renderTreeCard({
   ];
 
   if (savedSize != null) {
-    const valSpan = h("span", {
-      className: "tree-size-val tabular",
-      text: tr("{0}%", percent),
-      "aria-hidden": "true",
-    });
-
-    const resetBtn = createButton(null, {
-      ghost: true,
-      disabled: percent === 100,
-      className: "icon-only",
-      ariaLabel: tr("Reset tree size to 100%"),
-      title: tr("Reset tree size to 100%."),
-      focusId: "tree-size-reset",
-      icon: iconMask("revert", 16, 16),
-      onClick: () => {
-        if (savedSize === 100) {
-          uiState.treeSizeDraft = null;
-          uiState.treeSizeDraftBase = null;
-          requestRender();
-        } else {
-          uiState.treeSizeDraftBase = savedSize;
-          uiState.treeSizeDraft = 100;
-          send({ type: "set_tree_size", percent: 100 });
-          requestRender();
-        }
-      },
-    });
-
-    const slider = h("input", {
-      type: "range",
-      className: "slider-input",
-      min: 60,
-      max: 150,
-      step: 5,
-      value: percent,
-      "aria-label": tr("Tree size"),
-      "aria-valuetext": tr("{0} percent", percent),
-      title: tr("Resize the tree on every display from 60% to 150%."),
-      dataset: { focusId: "tree-size-slider" },
-      onInput: (e) => {
-        const next = Number.parseInt(e.target.value, 10);
-        uiState.treeSizeDraftBase = savedSize;
-        uiState.treeSizeDraft = next;
-        valSpan.textContent = tr("{0}%", next);
-        resetBtn.disabled = next === 100;
-        e.target.setAttribute("aria-valuetext", tr("{0} percent", next));
-        renderTreeThumbnail(thumbCanvas, tree, {
-          width: 96,
-          height: 160,
-          scale: computeTreeThumbScale(next),
-          winterSky: true,
-          dimmed: !tree.enabled,
-          treeGifts,
-          padForGifts,
-        });
-      },
-      onChange: (e) => {
-        const next = Number.parseInt(e.target.value, 10);
-        if (next !== savedSize) {
-          uiState.treeSizeDraftBase = savedSize;
-          uiState.treeSizeDraft = next;
-          send({ type: "set_tree_size", percent: next });
-        } else {
-          uiState.treeSizeDraft = null;
-          uiState.treeSizeDraftBase = null;
-          requestRender();
-        }
-      },
-    });
-
     controls.push(
-      h(
-        "div",
-        { className: "tree-control-row" },
-        h("span", { text: tr("Size"), style: { fontSize: "12.5px" } }),
-        slider,
-        valSpan,
-        resetBtn
-      )
+      createSizeRow({
+        id: "tree",
+        sizes: [60, 150],
+        saved: savedSize,
+        drafts: uiState.sizeDrafts,
+        words: {
+          name: tr("Tree size"),
+          hint: tr("Resize the tree on every display from 60% to 150%."),
+          reset: tr("Reset tree size to 100%"),
+          resetHint: tr("Reset tree size to 100%."),
+        },
+        onDraft: drawThumb,
+        onSave: (size) => send({ type: "set_tree_size", percent: size }),
+        requestRender,
+      })
     );
   }
 
@@ -1883,7 +1814,7 @@ function renderCatName(cat, uiState, send) {
   );
 }
 
-function renderCatCard({ cat, uiState, send }) {
+function renderCatCard({ cat, uiState, send, requestRender }) {
   const children = [
     h(
       "div",
@@ -1928,6 +1859,34 @@ function renderCatCard({ cat, uiState, send }) {
       })
     ),
   ];
+
+  if (cat.size != null) {
+    children.push(
+      h(
+        "div",
+        { className: "top-rule" },
+        createSizeRow({
+          id: "cat",
+          sizes: [80, 200],
+          saved: cat.size,
+          drafts: uiState.sizeDrafts,
+          disabled: !cat.enabled,
+          words: {
+            name: tr("Cat size"),
+            hint: tr(
+              "Resize the cat and the Cozy Box on every display from {0} to {1}.",
+              tr("{0}%", 80),
+              tr("{0}%", 200)
+            ),
+            reset: tr("Reset cat size to {0}", tr("{0}%", 100)),
+            resetHint: tr("Reset cat size to {0}.", tr("{0}%", 100)),
+          },
+          onSave: (size) => send({ type: "set_cat_size", percent: size }),
+          requestRender,
+        })
+      )
+    );
+  }
 
   if (cat.cozyBox != null) {
     const note = createNote(

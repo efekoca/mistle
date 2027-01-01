@@ -72,7 +72,7 @@ const store = {
     memoryTrying: false,
     lastMemoryPreviewing: false,
     lastMemoryKey: null,
-    treeSizeDraft: null,
+    sizeDrafts: {},
     windowSnowDraft: null,
     windowSnowTimer: null,
     treePositionReset: false,
@@ -846,7 +846,7 @@ onHostMessage((msg) => {
         }
         store.uiState.recipeCopied = false;
         hideTreeReset();
-        store.uiState.treeSizeDraft = null;
+        store.uiState.sizeDrafts = {};
         store.uiState.windowSnowDraft = null;
         store.uiState.catNameDraft = null;
         store.uiState.pendingRecipeTryUntil = 0;

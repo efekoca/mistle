@@ -167,7 +167,7 @@ test("composition keys belong to the input method in custom breaks and recipes",
   const code = "1234567890123456";
   const props = {
     state: { ...example, recipe: code, recipe_trial: null, break_max_minutes: 60, break_until_ms: null },
-    uiState: { customBreakOpen: true, customBreakInput: "15", recipeInput: code },
+    uiState: { customBreakOpen: true, customBreakInput: "15", recipeInput: code, sizeDrafts: {} },
     visible: false, postcard: new PostcardController(() => {}),
     requestRender() {}, send: (command) => commands.push(command),
   };

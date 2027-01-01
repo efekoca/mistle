@@ -477,6 +477,7 @@ export function computeCatControls(state) {
   return {
     enabled,
     coat: state.cat_coat,
+    size: state.cat_size,
     cozyBox: state.cozy_box,
     purr: state.cat_purr,
     name: state.cat_name,
