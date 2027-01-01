@@ -21,14 +21,14 @@
 | A new pose, CPU | | 20 to 23 µs |
 | A new pose, GPU, at 2 to 8 pixels a point | | 0.53 to 0.71 ms |
 
-Without a graphics card, a new pose at 2 pixels a point, on GitHub's machines with four processors:
+Without a graphics card, a new pose at 2 pixels a point, on GitHub's machines with four processors. The Linux ones had an AMD EPYC 9V45. An older EPYC 7763 took two to three times as long.
 
 | | As a graphics card draws it | With the lighter list |
 |---|---|---|
-| Debian 12 | 189 ms | 27 ms |
-| Ubuntu 24.04 | 56 ms | 9 ms |
-| Ubuntu 26.04 | 330 ms | 11 ms |
-| Windows | 46 ms | 8 ms |
+| Debian 12 | 76 to 88 ms | 9 to 12 ms |
+| Ubuntu 24.04 | 43 to 44 ms | 7 to 8 ms |
+| Ubuntu 26.04 | 172 to 176 ms | 6 ms |
+| Windows | 46 to 64 ms | 8 to 12 ms |
 
 The live picture differs from the old one by 0.65 to 0.73 levels on average. The Windows pictures differ from the Mac's by 0.20 to 0.29, the Linux ones by 0.08 to 0.24.
 
@@ -36,5 +36,5 @@ The live picture differs from the old one by 0.65 to 0.73 levels on average. The
 
 - The GPU works for each new pose, where it used to copy a picture. While the pose stays the same, nothing is drawn.
 - Three renderers have a depth buffer, multisampling and a shadow map for the cat alone.
-- Windows and Linux were compared on software renderers only. A real graphics card may round differently.
+- Windows was compared on a software renderer only, Linux on one and on an Apple graphics card. Others may round differently.
 - A new movement still means running the rig. The file is still too large for Git, so a source build has no cat until you make it.
