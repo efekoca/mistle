@@ -1493,6 +1493,9 @@ impl App {
             None
         };
         if lives.is_some() && home != lives {
+            if let Some(fall) = lives.and_then(|id| self.falls.get_mut(&id)) {
+                fall.scene.forget_pose();
+            }
             self.resident = None;
             self.desktop.cancel_cat();
             purr::OUTPUT.stop();
@@ -1518,14 +1521,16 @@ impl App {
         now: f64,
     ) -> Result<(), String> {
         if self.falls.get(&id).is_none_or(|f| f.points != size.points) {
-            let fall = Fall::new(&self.painter, size, weather, settings, self.around)?;
-            if let Some(old) = self.falls.insert(id, fall) {
-                self.forget_piles();
+            let mut fall = Fall::new(&self.painter, size, weather, settings, self.around)?;
+            if let Some(old) = self.falls.get_mut(&id) {
                 if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
                     let [from, to] = [old.points, size.points].map(|p| f64::from(p[0]));
                     resident.cat.rebind_display(from, to);
+                    fall.scene.take_cat(&mut old.scene)?;
                 }
+                self.forget_piles();
             }
+            self.falls.insert(id, fall);
         }
         let shared = self.falls.len() > 1;
         let fall = self.falls.get_mut(&id).expect("made above");
@@ -1629,8 +1634,9 @@ impl App {
         }
         let next = pass.and_then(|pass| pass.stage).or_else(|| visit.stage());
         *stage = snow.transition(*stage, next);
+        let cat_size = f64::from(settings.cat_size()) / 100.0;
         if at_home && self.resident.is_none() {
-            self.resident = Some(Resident::new(id, now.to_bits(), snow));
+            self.resident = Some(Resident::new(id, now.to_bits(), snow, cat_size));
         }
         let mut resident = self.resident.as_mut().filter(|r| r.output == id);
         if let Some(resident) = &mut resident {
@@ -1640,6 +1646,7 @@ impl App {
             let hour = || (local_minutes() / 60.0).rem_euclid(24.0) as u8;
             resident.cat.set_local_hour(self.hour.hour(now, hour));
             resident.cat.set_purr(settings.cat_purr());
+            resident.cat.set_size(cat_size);
         }
         match pointer.filter(|&at| *stays && frame.contains(at)) {
             Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
@@ -1668,7 +1675,7 @@ impl App {
             let inside = resident.as_ref().is_some_and(|r| r.cat.behind_box());
             let front = desk.cozy_box_front(layer, inside);
             let cozy_box = desk.cozy_box_base();
-            let cozy_box = cozy_box.map(|base| CozyBox::new(base, inside, front));
+            let cozy_box = cozy_box.map(|base| CozyBox::new(base, desk.cat_size(), inside, front));
             (edited, formed, desk.snowman_heads(), stand, cozy_box)
         });
         if let Some(balls) = formed {
@@ -1706,13 +1713,15 @@ impl App {
                 self.look.changed();
             }
         }
-        let cat = resident.as_ref().map(|r| &r.cat);
-        let drawing = cat.and_then(|cat| cat.visible());
-        let drawing = drawing.filter(|drawing| drawing.preview_frame().is_some());
+        let cat = resident
+            .as_mut()
+            .map(|r| &mut r.cat)
+            .filter(|cat| cat.visible().and_then(|d| d.preview_frame()).is_some());
+        let seen_cat = cat.is_some();
         let bed = cat
-            .filter(|cat| drawing.is_some() && cat.wants_bed())
+            .as_ref()
+            .filter(|cat| cat.wants_bed())
             .map(|cat| cat.bed_frame(snow.params(), snow.frame()));
-        let seen_cat = drawing.is_some();
         *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
         let step = Frame {
@@ -1722,8 +1731,8 @@ impl App {
             outfit: outfit(heads, settings.snowman_style()),
             tree: &tree,
             cozy_box,
-            cat: drawing.map(|drawing| Look {
-                drawing,
+            cat: cat.map(|cat| Look {
+                cat,
                 bed: bed.map(|bed| bed.upper_slot()),
             }),
             plow: pass.map(|pass| pass.pose),

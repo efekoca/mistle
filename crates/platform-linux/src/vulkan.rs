@@ -38,6 +38,8 @@ pub struct Gpu {
     // Kept so the loader stays mapped while `instance` uses it.
     _entry: ash::Entry,
     instance: ash::Instance,
+    physical: vk::PhysicalDevice,
+    anisotropy: bool,
     /// How long one picture may take, in nanoseconds.
     limit: u64,
     memory: vk::PhysicalDeviceMemoryProperties,
@@ -70,6 +72,20 @@ pub struct Pipeline {
     sets: Vec<vk::DescriptorSetLayout>,
     /// Each binding by its group, with the stages that use it.
     bindings: Vec<(Binding, vk::ShaderStageFlags)>,
+}
+
+pub struct Graphics<'a> {
+    pub vs: &'a str,
+    pub fs: Option<&'a str>,
+    pub topology: vk::PrimitiveTopology,
+    pub samples: vk::SampleCountFlags,
+    pub cull: vk::CullModeFlags,
+    pub nearer: bool,
+    /// None for a pass without depth, otherwise whether the test also writes it.
+    pub depth: Option<bool>,
+    pub colour: vk::ColorComponentFlags,
+    pub blend: bool,
+    pub source: vk::BlendFactor,
 }
 
 /// What a binding is bound to.
@@ -235,20 +251,25 @@ impl Gpu {
                     .queue_priorities(&[1.0])];
                 let names = [khr::swapchain::NAME.as_ptr()];
                 let names = if presents { &names[..] } else { &[] };
+                // SAFETY: `physical` came from this instance.
+                let available = unsafe { instance.get_physical_device_features(physical) };
+                let anisotropy = available.sampler_anisotropy == vk::TRUE;
+                let features = vk::PhysicalDeviceFeatures::default().sampler_anisotropy(anisotropy);
                 // SAFETY: the create info outlives the call; `physical` belongs to `instance`.
                 let device = check("open the GPU", unsafe {
                     instance.create_device(
                         physical,
                         &vk::DeviceCreateInfo::default()
+                            .enabled_features(&features)
                             .queue_create_infos(&queues)
                             .enabled_extension_names(names),
                         None,
                     )
                 });
                 let device = device.map_err(|e| why = e).ok()?;
-                Some((physical, family, p, presents, device))
+                Some((physical, family, p, presents, device, anisotropy))
             });
-        let Some((physical, family, properties, presents, device)) = opened else {
+        let Some((physical, family, properties, presents, device, anisotropy)) = opened else {
             // SAFETY: nothing made from `instance` is left.
             unsafe { instance.destroy_instance(None) };
             return Err(why);
@@ -281,6 +302,8 @@ impl Gpu {
         Ok(Self {
             _entry: entry,
             instance,
+            physical,
+            anisotropy,
             limit: if software { u64::MAX } else { LIMIT },
             memory,
             name,
@@ -439,11 +462,57 @@ impl Gpu {
     /// A device-local 2D image, an array when `layers` is above one.
     pub fn image(
         &self,
+        size: [u32; 2],
+        layers: u32,
+        levels: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+    ) -> Result<Image> {
+        self.image_with_samples(
+            size,
+            layers,
+            levels,
+            format,
+            usage,
+            vk::SampleCountFlags::TYPE_1,
+        )
+    }
+
+    pub fn require_image(
+        &self,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        samples: vk::SampleCountFlags,
+    ) -> Result<()> {
+        // SAFETY: the physical device belongs to this instance.
+        let properties = unsafe {
+            self.instance.get_physical_device_image_format_properties(
+                self.physical,
+                format,
+                vk::ImageType::TYPE_2D,
+                vk::ImageTiling::OPTIMAL,
+                usage,
+                vk::ImageCreateFlags::empty(),
+            )
+        };
+        if properties.is_ok_and(|p| p.sample_counts.contains(samples)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} cannot draw Kiri with {format:?}, {usage:?}, {samples:?} samples",
+                self.name
+            ))
+        }
+    }
+
+    pub fn image_with_samples(
+        &self,
         [width, height]: [u32; 2],
         layers: u32,
         levels: u32,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
+        samples: vk::SampleCountFlags,
     ) -> Result<Image> {
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
@@ -455,7 +524,7 @@ impl Gpu {
             })
             .mip_levels(levels)
             .array_layers(layers)
-            .samples(vk::SampleCountFlags::TYPE_1)
+            .samples(samples)
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .initial_layout(vk::ImageLayout::UNDEFINED);
@@ -489,11 +558,15 @@ impl Gpu {
         } else {
             vk::ImageViewType::TYPE_2D
         };
+        let mut range = colour_range(layers, 0..levels);
+        if format == vk::Format::D32_SFLOAT {
+            range.aspect_mask = vk::ImageAspectFlags::DEPTH;
+        }
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
             .view_type(view_type)
             .format(format)
-            .subresource_range(colour_range(layers, 0..levels));
+            .subresource_range(range);
         // SAFETY: the create info outlives the call, and `image` belongs to this device.
         check("make an image view", unsafe {
             self.device.create_image_view(&info, None)
@@ -501,7 +574,13 @@ impl Gpu {
     }
 
     pub fn linear_sampler(&self) -> Result<vk::Sampler> {
+        self.sampler(false)
+    }
+
+    pub fn sampler(&self, anisotropic: bool) -> Result<vk::Sampler> {
         let info = vk::SamplerCreateInfo::default()
+            .anisotropy_enable(anisotropic && self.anisotropy)
+            .max_anisotropy(4.0)
             .mag_filter(vk::Filter::LINEAR)
             .min_filter(vk::Filter::LINEAR)
             .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
@@ -619,42 +698,77 @@ impl Gpu {
         pass: vk::RenderPass,
         source: vk::BlendFactor,
     ) -> Result<Pipeline> {
-        let find = |n: &str| shaders::entry(n).ok_or_else(|| format!("no entry point {n}"));
-        let (vs_entry, fs_entry) = (find(vs)?, find(fs)?);
-        let mut made = self.layout(&[vs_entry, fs_entry], vk::PipelineBindPoint::GRAPHICS)?;
-        let modules = [self.module(vs_entry)?, self.module(fs_entry)?];
-        let names = [vs, fs].map(|n| CString::new(n).expect("an entry point name"));
-        let stages = [vk::ShaderStageFlags::VERTEX, vk::ShaderStageFlags::FRAGMENT];
-        let stage_infos: Vec<_> = (0..2)
-            .map(|i| {
+        self.render_pipeline(
+            pass,
+            &Graphics {
+                vs,
+                fs: Some(fs),
+                topology: vk::PrimitiveTopology::TRIANGLE_STRIP,
+                samples: vk::SampleCountFlags::TYPE_1,
+                cull: vk::CullModeFlags::NONE,
+                nearer: false,
+                depth: None,
+                colour: vk::ColorComponentFlags::RGBA,
+                blend: true,
+                source,
+            },
+        )
+    }
+
+    pub fn render_pipeline(&self, pass: vk::RenderPass, state: &Graphics<'_>) -> Result<Pipeline> {
+        let names = std::iter::once(state.vs).chain(state.fs);
+        let entries = names
+            .map(|n| shaders::entry(n).ok_or_else(|| format!("no entry point {n}")))
+            .collect::<Result<Vec<_>>>()?;
+        let mut made = self.layout(&entries, vk::PipelineBindPoint::GRAPHICS)?;
+        let modules = entries
+            .iter()
+            .map(|entry| self.module(entry))
+            .collect::<Result<Vec<_>>>()?;
+        let names: Vec<_> = entries
+            .iter()
+            .map(|e| CString::new(e.name).expect("an entry point name"))
+            .collect();
+        let stage_infos: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
                 vk::PipelineShaderStageCreateInfo::default()
-                    .stage(stages[i])
+                    .stage(stage_flags(entry.stage))
                     .module(modules[i])
                     .name(&names[i])
             })
             .collect();
         let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_STRIP);
+        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(state.topology);
         let viewport = vk::PipelineViewportStateCreateInfo::default()
             .viewport_count(1)
             .scissor_count(1);
         let raster = vk::PipelineRasterizationStateCreateInfo::default()
             .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::NONE)
+            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .cull_mode(state.cull)
+            .depth_bias_enable(state.nearer)
+            .depth_bias_constant_factor(-1.0)
+            .depth_bias_slope_factor(-1.0)
             .line_width(1.0);
-        let multisample = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let multisample =
+            vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(state.samples);
+        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(state.depth.is_some())
+            .depth_write_enable(state.depth == Some(true))
+            .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
         let blend = [vk::PipelineColorBlendAttachmentState::default()
-            .blend_enable(true)
-            .src_color_blend_factor(source)
+            .blend_enable(state.blend)
+            .src_color_blend_factor(state.source)
             .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(source)
+            .src_alpha_blend_factor(state.source)
             .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .alpha_blend_op(vk::BlendOp::ADD)
-            .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let blending = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
+            .color_write_mask(state.colour)];
+        let blend = if state.fs.is_some() { &blend[..] } else { &[] };
+        let blending = vk::PipelineColorBlendStateCreateInfo::default().attachments(blend);
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&[
             vk::DynamicState::VIEWPORT,
             vk::DynamicState::SCISSOR,
@@ -667,6 +781,7 @@ impl Gpu {
             .viewport_state(&viewport)
             .rasterization_state(&raster)
             .multisample_state(&multisample)
+            .depth_stencil_state(&depth)
             .color_blend_state(&blending)
             .dynamic_state(&dynamic)
             .layout(made.layout)
@@ -681,7 +796,7 @@ impl Gpu {
             // SAFETY: the pipeline no longer needs its modules once made.
             unsafe { self.device.destroy_shader_module(module, None) };
         }
-        made.pipeline = pipelines.map_err(|(_, e)| failed(&format!("{vs}/{fs}"), e))?[0];
+        made.pipeline = pipelines.map_err(|(_, e)| failed(state.vs, e))?[0];
         Ok(made)
     }
 
@@ -744,12 +859,20 @@ impl Gpu {
         &self,
         pass: vk::RenderPass,
         view: vk::ImageView,
+        size: [u32; 2],
+    ) -> Result<vk::Framebuffer> {
+        self.framebuffer_with(pass, &[view], size)
+    }
+
+    pub fn framebuffer_with(
+        &self,
+        pass: vk::RenderPass,
+        views: &[vk::ImageView],
         [width, height]: [u32; 2],
     ) -> Result<vk::Framebuffer> {
-        let views = [view];
         let info = vk::FramebufferCreateInfo::default()
             .render_pass(pass)
-            .attachments(&views)
+            .attachments(views)
             .width(width)
             .height(height)
             .layers(1);

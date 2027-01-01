@@ -1,6 +1,8 @@
 //! Draws `effects_render`'s snow with Vulkan: what every screen shares, and one screen's
 //! simulation with the picture it makes.
 
+mod kiri;
+
 use std::cell::OnceCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -8,7 +10,7 @@ use std::rc::Rc;
 use ash::vk;
 use effects_core::star_path::Stage;
 use effects_core::{SnowmanStyle, plow::Pose as PlowPose, visit::Frame as VisitFrame};
-use effects_render::cat::{self, CAT_MAX_VERTICES, FrameSet};
+use effects_render::cat::{self, CAT_MAX_VERTICES};
 use effects_render::character::{Joints, Layer};
 use effects_render::shatter::{
     ShatterAccessories, ShatterClumps, ShatterDeposits, ShatterFrame, ShatterPowders,
@@ -142,6 +144,7 @@ pub struct Painter {
     fir: OnceCell<Image>,
     visitor: OnceCell<Image>,
     cozy_box: OnceCell<Image>,
+    pens: OnceCell<Rc<kiri::Pens>>,
     sampler: vk::Sampler,
 }
 
@@ -165,6 +168,7 @@ impl Painter {
             fir: OnceCell::new(),
             visitor: OnceCell::new(),
             cozy_box: OnceCell::new(),
+            pens: OnceCell::new(),
             sampler: gpu.linear_sampler()?,
             layer_pass: gpu.render_pass(FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?,
             pass,
@@ -192,6 +196,10 @@ impl Painter {
         let bytes = self.gpu.read(&canvas.picture).to_vec();
         canvas.destroy(&self.gpu);
         Ok(bytes)
+    }
+
+    fn pens(&self) -> Result<&Rc<kiri::Pens>> {
+        once(&self.pens, || kiri::Pens::new(&self.gpu).map(Rc::new))
     }
 
     fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {
@@ -405,7 +413,6 @@ impl Canvas {
 }
 
 /// One step of the snow, and what lies in it.
-#[derive(Clone, Copy)]
 pub struct Frame<'a> {
     pub params: &'a Params,
     /// Piles to take over: a buffer, the slot there and the slot here.
@@ -424,9 +431,8 @@ pub struct Frame<'a> {
 }
 
 /// The cat as a frame shows her.
-#[derive(Clone, Copy)]
 pub struct Look<'a> {
-    pub drawing: &'a cat::Drawing,
+    pub cat: &'a mut cat::Cat,
     /// The slot whose snow she wants to know about besides the floor's, if any.
     pub bed: Option<usize>,
 }
@@ -454,41 +460,6 @@ pub fn outfit(heads: u32, style: SnowmanStyle) -> [u32; 2] {
         SnowmanStyle::Plain => [0, 0],
         SnowmanStyle::TopHat => [heads, 0],
         SnowmanStyle::Beanie => [heads, 1],
-    }
-}
-
-/// The picture of the cat, on the GPU and on its way there.
-struct Pose {
-    image: Image,
-    staging: Buffer,
-    /// Which of her frames it is.
-    shown: Option<usize>,
-}
-
-impl Pose {
-    const SIZE: [u32; 2] = [FrameSet::SIZE[0] as u32, FrameSet::SIZE[1] as u32];
-
-    fn new(gpu: &Gpu) -> Result<Self> {
-        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
-        let bytes = FrameSet::SIZE[0] * FrameSet::SIZE[1] * 4;
-        Ok(Self {
-            image: gpu.image(Self::SIZE, 1, 1, FORMAT, usage)?,
-            staging: gpu.buffer(bytes, vk::BufferUsageFlags::TRANSFER_SRC)?,
-            shown: None,
-        })
-    }
-
-    /// Whether frame `index` with its `pixels` has to be uploaded; then they wait in `staging`.
-    fn change(&mut self, gpu: &Gpu, index: usize, pixels: &[u8]) -> bool {
-        if self.shown.replace(index) == Some(index) {
-            return false;
-        }
-        gpu.write(&self.staging, 0, pixels);
-        // Some frames are shorter than others, and the shader looks a little past their edge.
-        let margin = 2 * FrameSet::SIZE[0] * 4;
-        let below = pixels.len()..(pixels.len() + margin).min(self.staging.size);
-        gpu.write(&self.staging, below.start, &vec![0; below.len()]);
-        true
     }
 }
 
@@ -663,7 +634,7 @@ pub struct Scene {
     /// The snow under the cat: the floor's row, then the one she asked for.
     bed: Buffer,
     /// Once there has been a cat.
-    pose: Option<Pose>,
+    portrait: Option<kiri::Portrait>,
     /// The grains the snowplow pushes and a map of them, once there has been a plow.
     grains: Option<[Buffer; 2]>,
     /// While Hesper fades.
@@ -704,7 +675,7 @@ impl Scene {
             peaks,
             tracks,
             bed,
-            pose: None,
+            portrait: None,
             grains: None,
             alone: None,
             loose,
@@ -716,7 +687,7 @@ impl Scene {
     }
 
     /// `pass` with what it reads, settling from the height buffer `current`.
-    fn bound(&self, pass: Pass, current: usize) -> Result<Bound<'_>> {
+    fn bound(&self, pass: Pass, current: usize, vertex: usize) -> Result<Bound<'_>> {
         let painter = &self.painter;
         let pipeline = painter.pipeline(pass)?;
         let laid = match pass {
@@ -724,15 +695,19 @@ impl Scene {
             Pass::Faded => self.alone.as_ref().map(|alone| (alone, 1)),
             _ => None,
         };
-        let (pool, made) = match laid {
-            Some((alone, half)) => (alone.pool, &alone.sets[half]),
-            None => (self.pool, &self.sets[current][pass as usize]),
+        let (pool, made, image) = if pass == Pass::Cat {
+            let portrait = self.portrait.as_ref().expect("a visible cat");
+            let (pool, sets, image) = portrait.layer(current, vertex);
+            (pool, sets, Some(image))
+        } else if let Some((alone, half)) = laid {
+            (alone.pool, &alone.sets[half], Some(&alone.image))
+        } else {
+            (self.pool, &self.sets[current][pass as usize], None)
         };
         let sets = once(made, || {
-            let art = match pass {
-                Pass::Cat => self.pose.as_ref().map(|pose| &pose.image),
-                Pass::FadedBehind | Pass::Faded => laid.map(|(alone, _)| &alone.image),
-                _ => painter.art(pass)?,
+            let art = match image {
+                None => painter.art(pass)?,
+                some => some,
             };
             let loose = &self.loose;
             let grains = |i: usize| self.grains.as_ref().expect("the pass has grains")[i].buffer;
@@ -792,11 +767,17 @@ impl Scene {
         bytemuck::pod_read_unaligned(self.painter.gpu.read(&self.bed))
     }
 
-    /// The cat has other frames under the same numbers.
     pub fn forget_pose(&mut self) {
-        if let Some(pose) = &mut self.pose {
-            pose.shown = None;
+        self.portrait = None;
+    }
+
+    pub(crate) fn take_cat(&mut self, old: &mut Scene) -> Result<()> {
+        assert!(Rc::ptr_eq(&self.painter, &old.painter));
+        self.portrait = old.portrait.take();
+        if let Some(portrait) = &mut self.portrait {
+            portrait.rebind()?;
         }
+        Ok(())
     }
 
     /// The peaks of the last frame, if any pile was packed then.
@@ -854,10 +835,11 @@ impl Scene {
             gpu.write(&loose.tree, 0, bytemuck::cast_slice(frame.tree));
             strokes.push(Stroke::new(Pass::Tree, 0..frame.tree.len()));
         }
-        let grasp = frame.cat.and_then(|cat| cat.drawing.ball_layer());
+        let drawing = frame.cat.as_ref().and_then(|look| look.cat.visible());
+        let grasp = drawing.and_then(|d| d.ball_layer());
         let grasp = grasp.map(|(ball, _)| ball);
-        let cat = frame.cat.map(|Look { drawing, .. }| {
-            gpu.write(&loose.cat, 0, bytemuck::bytes_of(&drawing.uniforms));
+        let cat = drawing.map(|drawing| {
+            gpu.write(&loose.cat, 0, bytemuck::bytes_of(&drawing.uniforms()));
             let vertices = drawing.vertices();
             gpu.write(&loose.cat_vertices, 0, bytemuck::cast_slice(vertices));
             let layer = |vertex| Stroke {
@@ -947,17 +929,20 @@ impl Scene {
         target: &Target,
         read: Option<(vk::Image, vk::Buffer)>,
     ) -> Result<()> {
-        // Until her frames are loaded there is nothing to show.
-        let picture = frame.cat.and_then(|cat| cat.drawing.preview_frame());
-        frame.cat = frame.cat.filter(|_| picture.is_some());
-        let mut posed = false;
-        if let Some((index, pixels)) = picture {
-            let gpu = &self.painter.gpu;
-            if self.pose.is_none() {
-                self.pose = Some(Pose::new(gpu)?);
+        if let Some(look) = &mut frame.cat {
+            let cat = &mut *look.cat;
+            if let Some(mesh) = cat.visible().and_then(|drawing| drawing.mesh()) {
+                self.portrait = Some(kiri::Portrait::new(&self.painter, mesh)?);
+                cat.release_mesh();
             }
-            let pose = self.pose.as_mut().expect("made above");
-            posed = pose.change(gpu, index, pixels);
+            let scale = target.size[0] as f32 / frame.params.screen[0];
+            let ready = match &mut self.portrait {
+                Some(portrait) => portrait.prepare(cat, scale)?,
+                None => false,
+            };
+            if !ready {
+                frame.cat = None;
+            }
         }
         let Frame { params, copies, .. } = frame;
         if plows(params) && self.grains.is_none() {
@@ -979,11 +964,11 @@ impl Scene {
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
-        let bound = |pass| self.bound(pass, current);
+        let bound = |pass| self.bound(pass, current, 0);
         let strokes = self
             .strokes(&frame, figure.as_ref())
             .into_iter()
-            .map(|stroke| Ok((bound(stroke.pass)?, stroke)))
+            .map(|stroke| Ok((self.bound(stroke.pass, current, stroke.vertex)?, stroke)))
             .collect::<Result<Vec<_>>>()?;
         let mut apart = Vec::new();
         if let (Some(layer), Some(figure)) = (layer, &figure) {
@@ -1056,8 +1041,8 @@ impl Scene {
                 unsafe { d.cmd_copy_buffer(c, from, self.peaks.buffer, &peaks) };
                 barrier(d, c, Work::Copy, Work::Host);
             }
-            if let Some(pose) = self.pose.as_ref().filter(|_| posed) {
-                upload(d, c, &pose.staging, &pose.image, Pose::SIZE);
+            if let Some(portrait) = self.portrait.as_ref().filter(|_| frame.cat.is_some()) {
+                portrait.record(d, c);
             }
             if let Some(alone) = &self.alone {
                 let paper = Target {
@@ -1076,7 +1061,7 @@ impl Scene {
             }
             let solid = frame.plow.map_or(1.0, |pose| pose.opacity);
             paint(d, c, target, &strokes, solid.clamp(0.0, 1.0));
-            if let Some(upper) = frame.cat.and_then(|cat| cat.bed) {
+            if let Some(upper) = frame.cat.as_ref().and_then(|cat| cat.bed) {
                 let row = |to: usize, from: usize| {
                     vk::BufferCopy::default()
                         .src_offset((from * ROW) as u64)
@@ -1092,6 +1077,9 @@ impl Scene {
                 read_back(d, c, image, picture, target.size);
             }
         })?;
+        if let Some(portrait) = self.portrait.as_mut().filter(|_| frame.cat.is_some()) {
+            portrait.submitted();
+        }
         self.seeded = true;
         self.current = current;
         Ok(())
@@ -1107,13 +1095,16 @@ type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
 /// Starts drawing on all of a clear `target`.
 pub fn begin(d: &ash::Device, c: vk::CommandBuffer, target: &Target) {
+    begin_with(d, c, target, &[vk::ClearValue::default()]);
+}
+
+fn begin_with(d: &ash::Device, c: vk::CommandBuffer, target: &Target, clear: &[vk::ClearValue]) {
     let area = vk::Rect2D::default().extent(extent(target.size));
-    let clear = [vk::ClearValue::default()];
     let begin = vk::RenderPassBeginInfo::default()
         .render_pass(target.pass)
         .framebuffer(target.framebuffer)
         .render_area(area)
-        .clear_values(&clear);
+        .clear_values(clear);
     // SAFETY: `c` is recording and every handle belongs to this device.
     unsafe {
         d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
@@ -1169,7 +1160,13 @@ fn paint(
 }
 
 /// Replaces the whole of `image` with what `staging` holds.
-fn upload(d: &ash::Device, c: vk::CommandBuffer, staging: &Buffer, image: &Image, size: [u32; 2]) {
+fn upload(
+    d: &ash::Device,
+    c: vk::CommandBuffer,
+    staging: &Buffer,
+    image: &Image,
+    copy: &[vk::BufferImageCopy],
+) {
     use vk::{AccessFlags as Access, ImageLayout as Layout, PipelineStageFlags as Stage};
     let turn = |[old, new]: [Layout; 2], from: (Stage, Access), to: (Stage, Access)| {
         let turned = [vk::ImageMemoryBarrier::default()
@@ -1180,7 +1177,7 @@ fn upload(d: &ash::Device, c: vk::CommandBuffer, staging: &Buffer, image: &Image
             .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .image(image.image)
-            .subresource_range(colour_range(1, 0..1))];
+            .subresource_range(colour_range(1, 0..copy.len() as u32))];
         let none = vk::DependencyFlags::empty();
         // SAFETY: `c` is recording and the image belongs to this device.
         unsafe { d.cmd_pipeline_barrier(c, from.0, to.0, none, &[], &[], &turned) };
@@ -1190,15 +1187,8 @@ fn upload(d: &ash::Device, c: vk::CommandBuffer, staging: &Buffer, image: &Image
     let read = (Stage::FRAGMENT_SHADER, Access::SHADER_READ);
     const READY: Layout = Layout::TRANSFER_DST_OPTIMAL;
     turn([Layout::UNDEFINED, READY], nothing, written);
-    let copy = [vk::BufferImageCopy::default()
-        .image_subresource(
-            vk::ImageSubresourceLayers::default()
-                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                .layer_count(1),
-        )
-        .image_extent(extent(size).into())];
     // SAFETY: as above, and `staging` holds the whole image.
-    unsafe { d.cmd_copy_buffer_to_image(c, staging.buffer, image.image, READY, &copy) };
+    unsafe { d.cmd_copy_buffer_to_image(c, staging.buffer, image.image, READY, copy) };
     turn([READY, Layout::SHADER_READ_ONLY_OPTIMAL], written, read);
 }
 
@@ -1250,10 +1240,6 @@ impl Drop for Scene {
         }
         if let Some(alone) = &self.alone {
             alone.destroy(gpu);
-        }
-        if let Some(pose) = &self.pose {
-            gpu.destroy_image(&pose.image);
-            gpu.destroy_buffer(&pose.staging);
         }
         let [a, b] = &self.heights;
         for buffer in [

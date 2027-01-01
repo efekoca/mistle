@@ -570,15 +570,17 @@ fn the_cat_sits_between_the_back_and_the_front_of_her_box() {
     let base = [space.x + 0.5 * space.width, f64::from(SIZE[1])];
     let params = *snow.params();
     let mut show = |cozy_box, with_cat: bool| {
-        let drawing = cat.visible().filter(|_| with_cat);
         let frame = Frame {
             cozy_box,
-            cat: drawing.map(|drawing| Look { drawing, bed: None }),
+            cat: with_cat.then_some(Look {
+                cat: &mut cat,
+                bed: None,
+            }),
             ..Frame::from(&params)
         };
         scene.picture(SIZE, frame).unwrap().to_vec()
     };
-    let boxed = |inside| Some(atlas::CozyBox::new(base, inside, false));
+    let boxed = |inside| Some(atlas::CozyBox::new(base, 1.0, inside, false));
     let bare = show(None, false);
     let empty = show(boxed(false), false);
     assert_ne!(empty, bare);
@@ -605,13 +607,12 @@ fn the_cat_sits_between_the_back_and_the_front_of_her_box() {
         differs(&within, &empty)
     );
     assert_eq!(differs(&within, &empty), 0);
-    if captures_path().join("ginger.mcat").is_file() {
+    if captures_path().is_file() {
         assert!(differs(&out, &empty) > 70);
     }
     assert!(show(None, false) == bare, "nothing is left of it");
 }
 
-/// Without her rendered frames, only a dot of the cat is drawn.
 #[test]
 fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
     let Some(painter) = painter("cat") else {
@@ -636,15 +637,15 @@ fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
         snow.step(&[], &[]);
         cat.sync_window_surface(&snow);
         let bed = cat.bed_frame(snow.params(), snow.frame());
-        let look = cat.visible().map(|drawing| Look {
-            drawing,
+        let drawn = cat.visible().and_then(|d| d.preview_frame()).is_some();
+        let look = drawn.then_some(Look {
+            cat: &mut cat,
             bed: Some(bed.upper_slot()),
         });
         let frame = Frame {
             cat: look,
             ..Frame::from(snow.params())
         };
-        let drawn = look.is_some_and(|look| look.drawing.preview_frame().is_some());
         picture = scene.picture(SIZE, frame).unwrap().to_vec();
         if drawn {
             told += 1;
@@ -657,7 +658,7 @@ fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
     let floor = scene.bed()[0];
     // The floor has a column every two points.
     assert!(floor[..240].iter().filter(|&&h| h > 0).count() > 120);
-    if captures_path().join("ginger.mcat").is_file() {
+    if captures_path().is_file() {
         let space = cat.place().space;
         let body = Rect::new(space.x + 24.0, space.y + 16.0, space.width - 48.0, 30.0);
         let fur = cover(&picture, body);

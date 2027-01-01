@@ -365,6 +365,7 @@ impl Control {
             cat_enabled: self.cats.then(|| s.cat_enabled()),
             cozy_box: self.cats.then(|| s.cozy_box()),
             cat_purr: (self.cats && self.purrs).then(|| s.cat_purr()),
+            cat_size: self.cats.then(|| s.cat_size()),
             cat_coat: self.cats.then(|| s.cat_coat()),
             cat_name: self.cats.then(|| s.cat_name().to_owned()),
             cat_default_name: self.cats.then(|| DEFAULT_CAT_NAME.to_owned()),
@@ -534,6 +535,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetCatName { .. }
             | Command::SetCozyBox { .. }
             | Command::SetCatPurr { .. }
+            | Command::SetCatSize { .. }
             | Command::SetWallpaperMotion { .. }
             | Command::SetWallpaperMotionLevel { .. }
             | Command::SetWallpaperMotionDetails { .. }
@@ -589,6 +591,31 @@ mod tests {
                 saved.dock_support,
                 "snow lies on the panel unless told not to"
             );
+        });
+    }
+
+    #[test]
+    fn her_size_is_saved_and_shown_where_she_is_available() {
+        in_folder("cat-size", |path| {
+            let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
+            let size = |c: &Control| {
+                c.state(&screens([false; 2]), &SnowballState::default())
+                    .cat_size
+            };
+            assert_eq!(size(&c), None);
+            c.cats = true;
+            assert_eq!(size(&c), Some(100));
+            for percent in [80, 155, 200] {
+                c.apply(Command::SetCatSize { percent }, None, clock(0), 0.0)
+                    .unwrap();
+                assert_eq!(size(&c), Some(percent));
+                assert_eq!(Settings::recover(path).unwrap().cat_size(), percent);
+            }
+            assert!(
+                c.apply(Command::SetCatSize { percent: 205 }, None, clock(0), 0.0)
+                    .is_err()
+            );
+            assert_eq!(size(&c), Some(200));
         });
     }
 

@@ -1,4 +1,4 @@
-//! Kiri, on one screen: the frames of the coat and the cat that wears it.
+//! Kiri, on one screen: the model and the coat she wears.
 
 mod map;
 
@@ -19,7 +19,7 @@ static CAPTURES: LazyLock<Captures> = LazyLock::new(|| {
     .mapped(map::map)
 });
 
-/// Where a package puts the frames: `share/mistle/cat-3d` beside the `bin` the program is in.
+/// Where a package puts the model: `share/mistle/cat-3d` beside the `bin` the program is in.
 fn packaged() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     let prefix = exe.parent().and_then(|bin| bin.parent());
@@ -29,7 +29,7 @@ fn packaged() -> PathBuf {
         .join("share/mistle/cat-3d")
 }
 
-/// Whether there are frames to draw her from.
+/// Whether her model is available.
 pub fn available() -> bool {
     CAPTURES.available()
 }
@@ -48,8 +48,8 @@ pub struct Resident {
 
 impl Resident {
     /// Lets her in on `output`, where `snow` lies.
-    pub fn new(output: u32, seed: u64, snow: &Snow) -> Self {
-        let mut cat = Cat::new(seed, snow, CatTiming::default()).arriving(snow);
+    pub fn new(output: u32, seed: u64, snow: &Snow, size: f64) -> Self {
+        let mut cat = Cat::sized(seed, snow, CatTiming::default(), size).arriving(snow);
         cat.enable_window_perches();
         Self {
             output,
