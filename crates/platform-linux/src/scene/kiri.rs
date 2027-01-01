@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use ash::vk::{self, ImageUsageFlags as Usage};
 use effects_render::cat::model::{
-    Frame, Mesh, Pen, Pigment, Posed, SHADE, Sitting, Stroke, pixels,
+    Frame, Mesh, Pen, Pigment, Posed, SHADE, Sitting, Stroke, TABLE_BYTES, pixels,
 };
 use effects_render::cat::{Cat, FrameSet};
 
@@ -262,8 +262,7 @@ impl Drawer {
         };
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let frame = || gpu.buffer(size_of::<Frame>(), vk::BufferUsageFlags::UNIFORM_BUFFER);
-        // The largest tables are three vec4s for each of 61 bones and pivots.
-        let motion = || gpu.buffer(4096, storage);
+        let motion = || gpu.buffer(TABLE_BYTES, storage);
         let mut drawer = Self {
             pens: pens.clone(),
             gpu: gpu.clone(),

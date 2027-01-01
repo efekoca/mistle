@@ -13,6 +13,8 @@ use space::*;
 pub const WGSL: &str = include_str!("../../../../shaders/kiri.wgsl");
 /// The pixels of the shadow that the key light throws, each way.
 pub const SHADE: usize = 1536;
+/// No table of a pose is larger. Metal takes this many bytes without a buffer.
+pub const TABLE_BYTES: usize = 4096;
 /// The sheet of pigment and its smaller copies. Its borders keep no more of them clean.
 const LEVELS: usize = 5;
 /// The picture in points, and where its floor lies.

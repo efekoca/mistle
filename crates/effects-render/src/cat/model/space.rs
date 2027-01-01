@@ -77,7 +77,8 @@ impl Place {
 
     pub fn turns(self) -> Rows {
         let [x, y, w] = self.axes();
-        let [a, b, c] = self.size;
+        // The flake has no size left once it has melted.
+        let [a, b, c] = self.size.map(|s| s.max(1e-6));
         std::array::from_fn(|i| [x[i] / a, y[i] / b, w[i] / c, 0.])
     }
 

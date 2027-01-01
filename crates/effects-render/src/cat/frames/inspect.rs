@@ -262,3 +262,39 @@ fn the_cheek_reaches_the_snow_without_burying_the_face_or_ear() {
         }
     }
 }
+
+#[test]
+fn every_frame_can_be_handed_to_the_gpu() {
+    use crate::cat::model::{Posed, TABLE_BYTES};
+    use bytemuck::cast_slice;
+    testing::require_cat_frames!();
+    let set = testing::load_coat(CatCoat::Ginger);
+    let mut posed = Posed::default();
+    for index in 0..set.poses.len() {
+        for raised in [false, true] {
+            set.model.pose(index, 4., raised, raised, &mut posed);
+            let tables: [&[u8]; 5] = [
+                cast_slice(&posed.moves),
+                cast_slice(&posed.blends),
+                cast_slice(&posed.bones),
+                cast_slice(&posed.turns),
+                cast_slice(&posed.pads),
+            ];
+            let largest = tables.iter().map(|t| t.len()).max().unwrap();
+            assert!(largest <= TABLE_BYTES, "frame {index}: {largest} bytes");
+            let frames = [false, true]
+                .into_iter()
+                .filter_map(|front| posed.view(front));
+            let numbers: [&[f32]; 3] = [
+                cast_slice(&posed.bones),
+                cast_slice(&posed.turns),
+                cast_slice(&posed.pads),
+            ];
+            let mut numbers = frames
+                .map(|f| cast_slice(std::slice::from_ref(f)))
+                .chain(numbers)
+                .flatten();
+            assert!(numbers.all(|n: &f32| n.is_finite()), "frame {index}");
+        }
+    }
+}
