@@ -376,6 +376,8 @@ struct Flight {
     vel: [f64; 2],
     /// True while sliding/rolling horizontally along the floor or Dock under snow friction.
     rolling: bool,
+    /// A sweep still drives this ball, so it picks up snow instead of pressing a groove.
+    pushed: bool,
     /// Set on pointer release, even for a drop from rest.
     released: bool,
     /// Only a real user release (not `cancel_drag` or Dock retraction) can shatter.
@@ -1565,28 +1567,40 @@ impl Desk {
         if let Some(d) = ledge {
             Self::round_corner(d, b, r, width, &mut [0.; 2]);
         }
-        if pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT {
+        let rolling =
+            pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT;
+        if rolling {
             b.spin += (b.x - before.x) / b.r;
-            let reach = CONTACT * b.r;
-            let path = [before.x.min(b.x) - reach, before.x.max(b.x) + reach];
-            let scoop = if base < floor {
-                &mut self.dock_scoop
-            } else {
-                &mut self.scoop
-            };
-            let path = match scoop {
-                Some(Scoop { path: s, .. }) => [s[0].min(path[0]), s[1].max(path[1])],
-                None => path,
-            };
-            *scoop = Some(Scoop {
-                path,
-                radius: b.r,
-                id,
-                ball: 0,
-            });
-            self.roller = *scoop;
         }
         object.stack();
+        if rolling {
+            let x = object.bottom().x;
+            self.scoop(id, before.x, x, before.r, base < floor);
+        }
+    }
+
+    fn scoop(&mut self, id: u64, from: f64, to: f64, radius: f64, on_dock: bool) {
+        if from == to || radius >= MAX_RADIUS {
+            return;
+        }
+        let reach = CONTACT * radius;
+        let path = [from.min(to) - reach, from.max(to) + reach];
+        let scoop = if on_dock {
+            &mut self.dock_scoop
+        } else {
+            &mut self.scoop
+        };
+        let path = match scoop {
+            Some(Scoop { path: s, .. }) => [s[0].min(path[0]), s[1].max(path[1])],
+            None => path,
+        };
+        *scoop = Some(Scoop {
+            path,
+            radius,
+            id,
+            ball: 0,
+        });
+        self.roller = *scoop;
     }
 
     /// Only balls fly on at the pointer's speed when released.
