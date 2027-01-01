@@ -62,12 +62,12 @@ Kar GPU’da hesaplanır ve çizilir. Aynı WGSL shader’ları Mac’te Metal, 
 | [`crates/effects-render`](crates/effects-render) | her karede nelerin çizileceği ve kar kalınlığı |
 | [`crates/platform-mac`](crates/platform-mac) | AppKit, Metal ve pencerelerin izlenmesi |
 | [`crates/platform-win`](crates/platform-win) | Win32, Direct3D 11 ve DirectComposition |
-| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan ve KWin pencere konumları |
+| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan, KWin pencere konumları ve GNOME eklentisi |
 | [`crates/agent`](crates/agent) | hepsini bir araya getiren uygulama |
 | [`crates/home-win`](crates/home-win) | Windows için Home |
 | [`crates/home-linux`](crates/home-linux) | aynı arayüzün Linux penceresi |
 | [`apps/home`](apps/home) | Mac için Home |
-| [`shaders`](shaders) | derleme sırasında Metal ve HLSL’e çevrilen WGSL shader’ları |
+| [`shaders`](shaders) | derleme sırasında Metal, HLSL ve SPIR-V’e çevrilen WGSL shader’ları |
 | [`tools/cat-rig`](tools/cat-rig) | Kiri’nin bedeninin ve hareketlerinin yapıldığı 3B rig |
 | [`site`](site) | web sitesi ([getmistle.app](https://getmistle.app/tr/)) |
 

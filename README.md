@@ -62,12 +62,12 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac, Direct3D 11 o
 | [`crates/effects-render`](crates/effects-render) | what each frame contains, and how deep the snow lies |
 | [`crates/platform-mac`](crates/platform-mac) | AppKit, Metal and window tracking |
 | [`crates/platform-win`](crates/platform-win) | Win32, Direct3D 11 and DirectComposition |
-| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan and KWin's window positions |
+| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan, KWin's window positions and the GNOME extension |
 | [`crates/agent`](crates/agent) | the program that puts them together |
 | [`crates/home-win`](crates/home-win) | Home for Windows |
 | [`crates/home-linux`](crates/home-linux) | the same page in a Linux window |
 | [`apps/home`](apps/home) | Home for the Mac |
-| [`shaders`](shaders) | WGSL, compiled to Metal and HLSL at build time |
+| [`shaders`](shaders) | WGSL, compiled to Metal, HLSL and SPIR-V at build time |
 | [`tools/cat-rig`](tools/cat-rig) | the 3D rig where Kiri's body and movements are made |
 | [`site`](site) | the website, [getmistle.app](https://getmistle.app) |
 
