@@ -48,6 +48,11 @@ export function createSizeRow({ id, sizes, saved, drafts, disabled, words, onDra
   const [low, high] = sizes;
   const within = (size) => Math.min(high, Math.max(low, size));
   let held = false;
+  // The change that ends a drag comes right after this.
+  const letGo = () =>
+    setTimeout(() => {
+      held = false;
+    });
   let last = percent;
 
   const draft = (next) => {
@@ -107,12 +112,13 @@ export function createSizeRow({ id, sizes, saved, drafts, disabled, words, onDra
     onPointerdown: () => {
       held = true;
     },
+    onPointerup: letGo,
+    onPointercancel: letGo,
     onInput: (e) => draft(sizeAt(Number(e.target.value), sizes)),
     onChange: (e) => {
       const place = Number(e.target.value);
       const moved = place - sizePlace(last, sizes);
       const nudged = !held && Math.abs(moved) < NUDGE + 0.001;
-      held = false;
       save(nudged ? within(last + STEP * Math.sign(moved)) : sizeAt(place, sizes));
     },
     onKeydown: (e) => {

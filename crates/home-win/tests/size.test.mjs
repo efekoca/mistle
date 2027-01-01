@@ -103,6 +103,18 @@ test("a drag that ends near its start stays there", () => {
   assert.equal(sent.length, before);
 });
 
+test("a screen reader moves it after a click that did not", async () => {
+  open();
+  slider("cat").listeners.pointerdown();
+  slider("cat").listeners.pointerup();
+  await new Promise((done) => setTimeout(done));
+  move("cat", 0.02);
+  move("cat", 0.02, "change");
+  tick();
+  assert.equal(shown("cat"), "105 percent");
+  open({ cat_size: 105 });
+});
+
 test("a late answer does not move it back, and a refusal does", () => {
   open();
   press("cat", "ArrowRight");

@@ -70,7 +70,9 @@ struct SizeRow: View {
                     if let size = edit.set(place, on: scale, saved: saved) { send(size) }
                 }
             ), in: -1...1) { editing in
-                if let size = edit.editingChanged(editing, on: scale, saved: saved) { send(size) }
+                // Before macOS 27 a key starts and ends a drag of its own.
+                let dragging = editing && NSApp.currentEvent?.type != .keyDown
+                if let size = edit.editingChanged(dragging, on: scale, saved: saved) { send(size) }
             }
             .labelsHidden()
             .controlSize(.small)
