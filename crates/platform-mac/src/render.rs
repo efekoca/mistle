@@ -345,8 +345,7 @@ impl Ticker {
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
             s.scene.set_tree(tree, base, tree_scale, now, reduce);
-            snow.track(trail.make_contiguous());
-            snow.step(windows, held);
+            snow.step_tracked(windows, held, trail.make_contiguous());
             s.scene.set_shatter(snow.shatter_frame());
             s.scene.set_heap_generation(snow.heap_generation());
             s.scene.sync_cat_window(&snow);

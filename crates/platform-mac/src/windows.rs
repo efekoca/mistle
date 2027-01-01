@@ -472,6 +472,11 @@ impl Press {
         (self.follows % FULL_EVERY != 0).then_some(id)
     }
 
+    /// A later move must not restart a drag whose release has already settled.
+    fn followed(&self) -> Option<u32> {
+        self.target.filter(|_| self.at.is_some() || self.fast())
+    }
+
     /// The window closed; the rest of the press polls normally.
     fn lost(&mut self) {
         self.target = None;
@@ -660,9 +665,9 @@ pub(crate) fn poll(
             let changed = !same_list(&list, &read);
             cadence.saw(changed);
             list = read;
-            let followed = list
-                .iter()
-                .find(|w| Some(w.window.id) == press.target)
+            let followed = press
+                .followed()
+                .and_then(|id| list.iter().find(|w| w.window.id == id))
                 .map(|w| w.window);
             if let Some(w) = followed {
                 press.saw(w.frame);
@@ -1496,6 +1501,7 @@ mod tests {
             press.saw(moved);
         }
         assert!(!press.fast());
+        assert_eq!(press.followed(), None);
         assert_eq!(press.next(None, &list), None);
         // Nor does a window that keeps changing after the release keep the fast rate.
         press.next(Some((50.0, 200.0)), &list);
@@ -1537,6 +1543,7 @@ mod tests {
         }
         assert_eq!(press.next(at, &list), None);
         assert!(!press.fast());
+        assert_eq!(press.followed(), Some(2));
         press.saw(Rect::new(10.0, 100.0, 400.0, 300.0));
         assert!(press.fast());
         assert_eq!(press.next(at, &list), Some(2));

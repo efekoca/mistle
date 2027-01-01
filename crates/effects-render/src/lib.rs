@@ -100,7 +100,7 @@ const FADE_MARGIN: f32 = 24.0;
 
 /// A window that stops short, brakes hard or turns back throws part of its pile. Provisional, not yet tuned on
 /// screen. Readings further apart than `GAP` seconds can't tell a throw from a jump, so they
-/// restart a window's track; polls between presses are further apart than that.
+/// restart a window's track.
 const GAP: f64 = 0.09;
 /// Speed is averaged over at least `SPAN`; a window that has not moved for `STILL` has stopped.
 const SPAN: f64 = 0.06;
@@ -1006,6 +1006,17 @@ impl Snow {
     /// either; a newly assigned slot starts empty, and a held one is given up only when a visible
     /// window needs it. A window that closes on screen drops its pile from where it was.
     pub fn step(&mut self, windows: &[Window], held: &[u32]) -> &Params {
+        self.advance(windows, held, true)
+    }
+
+    /// Like `step`, but only the drag readings in `trail` can shake snow loose. The window
+    /// list may include the motion of the whole desktop.
+    pub fn step_tracked(&mut self, windows: &[Window], held: &[u32], trail: &[Window]) -> &Params {
+        self.track(trail);
+        self.advance(windows, held, false)
+    }
+
+    fn advance(&mut self, windows: &[Window], held: &[u32], track_list: bool) -> &Params {
         let frame = self.frame;
         self.frame += 1;
         let now = self.elapsed;
@@ -1165,7 +1176,7 @@ impl Snow {
                 self.placement[slot] = Placement::default();
                 self.piled |= 1 << slot;
             }
-            let now = self.motion[slot].sample(w.seen, f);
+            let now = self.motion[slot].sample(w, track_list);
             let mut dropped = false;
             if let Some((shift, had)) = self.placement[slot].place(f.x, &p.surface[slot]) {
                 dropped = p.surface[slot].resize(shift, had, &mut self.ring);
@@ -1385,7 +1396,7 @@ impl Snow {
                 .iter()
                 .position(|o| o.is_some_and(|o| o.id == w.id));
             if let Some(slot) = owned
-                && let Some(throw) = self.motion[slot].sample(w.seen, w.frame)
+                && let Some(throw) = self.motion[slot].sample(w, true)
             {
                 self.pending[slot] = Some(throw);
             }
@@ -1440,18 +1451,19 @@ struct Motion {
 
 impl Motion {
     /// Takes a reading of the window; returns the snow it throws, if any.
-    fn sample(&mut self, seen: f64, frame: Rect) -> Option<Throw> {
+    fn sample(&mut self, w: &Window, track: bool) -> Option<Throw> {
+        let (seen, frame) = (w.seen, w.frame);
         let size = |r: Rect| (r.width, r.height);
         let previous = self.track.back().map(|&(t, _)| t);
         match self.track.back() {
             Some(&(t, _)) if seen <= t => return None,
-            Some(&(t, last)) if seen - t <= GAP && size(last) == size(frame) => {
+            Some(&(t, last)) if track && seen - t <= GAP && size(last) == size(frame) => {
                 if (last.x, last.y) != (frame.x, frame.y) {
                     self.arrived = seen;
                     self.stopped = false;
                 }
             }
-            // Read too far apart, or resized: start over.
+            // A passive reading still lets a previous slide coast to a stop.
             _ => {
                 self.track.clear();
                 self.arrived = seen;
@@ -1651,8 +1663,8 @@ mod tests {
                     next += 1;
                 }
                 let between: Vec<Window> = polls[first..next].iter().map(|&p| read(p)).collect();
-                snow.track(&between);
-                snow.step(&[read(polls[next - 1])], &[]).surface[1]
+                snow.step_tracked(&[read(polls[next - 1])], &[], &between)
+                    .surface[1]
             })
             .collect()
     }
@@ -1942,28 +1954,43 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_sliding_under_the_pointer_carries_its_piles() {
+    fn a_desktop_slide_moves_every_window_but_only_a_drag_can_shake_snow_loose() {
         let mut snow = snow();
-        let at = |i, x| Window {
-            seen: 1.0 + f64::from(i) * 0.04,
-            ..window(7, x)
-        };
-        snow.adopt(7);
-        snow.step(&[at(0, 0.)], &[]);
-        snow.raise(7, 7.);
-        let heap = snow.params().heap;
-        for (i, x) in [0., 90., 306., 580., 881., 580., 306., 90., 0., 0., 0.]
-            .into_iter()
-            .enumerate()
-        {
-            let w = at(i as i32, x);
-            snow.track(&[]);
-            let p = snow.step(&[w], &[]);
+        let mut trail = Vec::new();
+        // Measured while switching desktops. A second window is dragged at the same speed.
+        let path = [
+            (0, 105.),
+            (137, 14.),
+            (187, -167.),
+            (265, -348.),
+            (320, -439.),
+        ];
+        for (ms, x) in path {
+            let seen = f64::from(ms) / 1000.;
+            let moved = Window {
+                seen,
+                ..sized_window(x, 500.)
+            };
+            let dragged = Window { id: 8, ..moved };
+            trail.push(dragged);
+            let p = snow.step_tracked(&[moved, dragged], &[], &trail);
             let s = p.surface[1];
-            assert_eq!((s.shed, s.had, s.shift), (0., 0, 0), "at {x}");
-            assert_eq!((p.clear_mask, p.heap), (0, heap));
+            assert_eq!((s.shed, s.had, s.shift), (0., 0, 0), "at {ms} ms");
+            if ms == 265 {
+                assert_ne!(p.surface[2].shift, 0);
+            }
         }
-        assert_eq!(snow.piles().collect::<Vec<_>>(), [(7, 1, true)]);
+        snow.step_tracked(&[], &[7, 8], &trail);
+        let back = Window {
+            seen: 1.5,
+            ..sized_window(105., 500.)
+        };
+        let p = snow.step_tracked(&[back], &[8], &trail);
+        assert_eq!(
+            (p.clear_mask, p.surface[1].shed, p.surface[1].had),
+            (0, 0., 0)
+        );
+        assert_eq!(snow.piles().next(), Some((7, 1, true)));
     }
 
     #[test]

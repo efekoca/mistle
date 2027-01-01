@@ -11,7 +11,7 @@ const SLACK: f64 = 4.0;
 const MARGIN: f64 = 30.0;
 /// Farthest past the edge the window comes to rest. The next Space's window lies beyond.
 const GAP: f64 = 200.0;
-/// Fastest the slide may still be, in points per second. Windows any faster shake their snow off.
+/// Fastest the slide may still be, in points per second.
 const SETTLING: f64 = 200.0;
 /// Polls closer together can't tell the speed; ones farther apart missed the slide.
 const APART: Range<Duration> = Duration::from_millis(20)..Duration::from_millis(200);
