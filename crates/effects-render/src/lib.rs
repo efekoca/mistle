@@ -1319,7 +1319,7 @@ impl Snow {
     fn sweep(&mut self, last: &[Surface; SLOTS]) -> Option<([f64; 2], [f64; 2])> {
         let p = &mut self.params;
         p.sweep_mask = 0;
-        if self.gather.waiting {
+        if self.gather.waiting_for_clump() {
             return None;
         }
         let (Some((t0, a)), Some((t1, b))) = (self.pointer_last, self.pointer) else {

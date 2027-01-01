@@ -1728,6 +1728,17 @@ impl Desk {
         b.r = r;
         b.x = b.x.clamp(r, (self.width - r).max(r));
         object.stack();
+        // A delayed readback can leave another path waiting for this ball.
+        for path in [&mut self.scoop, &mut self.dock_scoop] {
+            if let Some(s) = path
+                && (s.id, s.ball) == (roller.id, roller.ball)
+            {
+                s.radius = r;
+                if r == limit {
+                    *path = None;
+                }
+            }
+        }
         self.check_support |= roller.ball == 0 && !self.holding_balls(roller.id);
         self.unsaved = true;
     }

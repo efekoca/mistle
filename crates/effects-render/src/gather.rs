@@ -47,7 +47,7 @@ fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_doc
 pub(super) struct Gather {
     stroke: Option<Stroke>,
     crumble: Option<Crumble>,
-    pub waiting: bool,
+    waiting: bool,
     pub quiet: bool,
 }
 
@@ -119,6 +119,14 @@ fn smooth(t: f64) -> f64 {
 }
 
 impl Gather {
+    pub fn waiting_for_clump(&self) -> bool {
+        self.waiting
+            && self
+                .stroke
+                .as_ref()
+                .is_some_and(|s| s.phase == Phase::Packing)
+    }
+
     pub fn cancel(&mut self) {
         if let Some(s) = &mut self.stroke {
             s.cancelled = true;
@@ -294,8 +302,8 @@ impl Snow {
             ObjectLayer::Front => (u32::MAX, true),
         };
         let radii = desk.scoop_radii();
-        // A drag can start while the last pointer cut is in flight. Leave its paths
-        // on the desk until that delta has been consumed.
+        // Keep rolling, but merge paths until the previous cut is known. Otherwise
+        // two frames could spend the same remaining room in the ball.
         let (floor, dock) = if self.gather.waiting {
             (None, None)
         } else {
@@ -343,7 +351,7 @@ impl Snow {
         p.gather_slot = SLOTS as u32;
         p.return_units = 0;
         let state = &mut self.gather;
-        state.waiting = false;
+        state.waiting = scooped.is_none();
         state.quiet = false;
         let pending = state.stroke.as_ref().is_some_and(|s| s.pending);
         if !pending && let Some(units) = scooped {
@@ -372,7 +380,7 @@ impl Snow {
                 && !self.dock.is_some_and(|d| d.contains(at))
                 && !windows.iter().any(|w| w.frame.contains(at))
         };
-        let allowed = self.pointer.is_some() && desk.scoop_radii() == [0.; 2];
+        let packing_allowed = desk.scoop_radii() == [0.; 2] && desk.count() < BALLS;
         let motion = path.filter(|((t, a), (seen, b))| {
             let span = seen - t;
             span > 0. && span <= PAUSE && (b[0] - a[0]).abs() >= STIR
@@ -384,13 +392,12 @@ impl Snow {
             if here {
                 s.last_in_band = now;
             }
-            s.cancelled |= !allowed
+            s.cancelled |= self.pointer.is_none()
                 || s.slot == DOCK && !stable_dock
-                || s.phase == Phase::Packing && (desk.count() >= BALLS || !clear(s.slot, s.x()))
+                || s.phase == Phase::Packing && (!packing_allowed || !clear(s.slot, s.x()))
                 || now - s.last_in_band > OUT_OF_BAND;
             if s.pending {
                 let Some(delta) = scooped else {
-                    state.waiting = true;
                     return;
                 };
                 s.pending = false;
@@ -473,7 +480,7 @@ impl Snow {
             s.slot
         } else {
             // A diagonal arrival at a corner or a Dock icon is not a sweep.
-            if !allowed || desk.count() >= BALLS || dx.abs() <= dy.abs() || dx.abs() <= 12. * dy {
+            if !packing_allowed || dx.abs() <= dy.abs() || dx.abs() <= 12. * dy {
                 return;
             }
             let Some(slot) = [DOCK, 0]
@@ -484,8 +491,7 @@ impl Snow {
             };
             slot
         };
-        if scooped.is_none() {
-            state.waiting = state.stroke.is_some();
+        if state.waiting {
             return;
         }
         let surf = p.surface[slot];
@@ -756,6 +762,37 @@ mod tests {
     }
 
     #[test]
+    fn a_late_cut_does_not_stop_the_ball_or_spend_its_capacity_twice() {
+        let (mut snow, mut desk) = setup();
+        let cut = sample(&mut snow, &mut desk, 0.03, 150., 499., Some(0));
+        let first = sample(
+            &mut snow,
+            &mut desk,
+            0.06,
+            158.,
+            499.,
+            Some(1 + cut.gather_limit),
+        );
+        let late = sample(&mut snow, &mut desk, 0.09, 166., 499., None);
+        assert!(late.balls[0][0] > first.balls[0][0]);
+        assert_eq!(late.scoop, [0.; 2]);
+        let next = sample(&mut snow, &mut desk, 0.12, 174., 499., Some(1024));
+        assert!(next.scoop[0] < first.balls[0][0] && next.scoop[1] > next.balls[0][0]);
+        assert_eq!(next.scoop_limit, first.scoop_limit - 2048);
+        sample(&mut snow, &mut desk, 0.15, 182., 499., None);
+        let full = sample(
+            &mut snow,
+            &mut desk,
+            0.18,
+            190.,
+            499.,
+            Some(next.scoop_limit.div_ceil(2)),
+        );
+        assert_eq!(full.balls[0][2], MAX_RADIUS as f32);
+        assert_eq!(full.scoop, [0.; 2]);
+    }
+
+    #[test]
     fn grabbing_another_object_releases_the_rolling_scoop() {
         let (mut snow, mut desk) = setup();
         assert!(desk.add(600.));
@@ -937,7 +974,7 @@ mod tests {
         let path: &[(f64, f64)] = &[
             (115.0, 493.0), // 153 pt/s, -3 pt
             (116.5, 493.0), // 15 pt/s
-            (118.5, 496.0), // +3 pt vertical jitter (neutral)
+            (118.5, 496.0), // +3 pt vertical jitter
             (138.5, 493.0), // 202 pt/s, -3 pt
             (138.5, 493.0), // hesitation 0.1 s
             (138.5, 493.0), // 0.2 s
@@ -948,9 +985,9 @@ mod tests {
             (153.5, 496.0), // resume after hesitation, +3 pt
             (148.5, 493.0), // 5 pt back-step
             (178.5, 493.0), // 300 pt/s
-            (188.5, 470.0), // drift up to 30 pt above floor (neutral vertical)
+            (188.5, 470.0), // drift up to 30 pt above floor
             (203.5, 470.0), // horizontal at 30 pt above floor (in 36 pt band, above snow -> delta 0)
-            (213.5, 496.0), // dip back into snow (neutral vertical)
+            (213.5, 496.0), // dip back into snow
             (233.5, 493.0), // 202 pt/s, -3 pt
             (253.5, 496.0), // 202 pt/s, +3 pt
             (273.5, 493.0), // finish & continue sweeping
@@ -1215,17 +1252,17 @@ mod tests {
         assert_eq!(desk.count(), 0);
         assert_eq!(cut, returned);
 
-        // Neutral jitter, small back-steps, and holds followed by hold expiry return every unit.
+        // Jitter, small back-steps and a long hold return every unit.
         let (mut snow, mut desk) = setup();
         let mut delta = 0u32;
         let mut cut = 0u32;
         let mut returned = 0u32;
         for (i, &(x, y)) in [
-            (120., 499.), // cut
-            (122., 495.), // vertical jitter (neutral)
-            (114., 495.), // 6 pt back-step from far=120 (neutral)
-            (118., 495.), // catching up, still <= far=120 (neutral)
-            (130., 495.), // advances past far=120 (cut)
+            (120., 499.),
+            (122., 495.),
+            (114., 495.),
+            (118., 495.),
+            (130., 495.),
         ]
         .iter()
         .enumerate()
