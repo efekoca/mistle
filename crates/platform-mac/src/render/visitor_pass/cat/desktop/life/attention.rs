@@ -228,7 +228,7 @@ fn format_offset(pointer: Option<[f64; 2]>, head: [f64; 2]) -> String {
 #[test]
 #[ignore = "manual Metal capture of ginger cat pointer attention (Merak), requires MISTLE_ATTENTION_DIR"]
 fn merak_pointer_attention_film() {
-    let captures_dir = testing::require_cat_frames!(true);
+    testing::require_cat_frames!(true);
 
     let out_dir = std::env::var_os("MISTLE_ATTENTION_DIR")
         .filter(|v| !v.is_empty())
@@ -330,7 +330,7 @@ fn merak_pointer_attention_film() {
                 "Mistle Merak pointer-attention capture: {FRAMES} frames ({SECONDS}.0s @ {FPS}fps), crop {CROP_W}x{CROP_H} (Metal {STAGE_W}x{STAGE_H} @{ATTN_SCALE}x)"
             )
             .unwrap();
-            writeln!(timeline, "captures: {}", captures_dir.display()).unwrap();
+            writeln!(timeline, "captures: {}", testing::captures_path().display()).unwrap();
             writeln!(
                 timeline,
                 "mode: CatTiming::desktop() (random idle intervals extended), idle=Some(IdleSample{{idle_ms:0,stale:false}})"

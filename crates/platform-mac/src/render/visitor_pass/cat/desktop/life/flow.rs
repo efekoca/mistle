@@ -267,7 +267,7 @@ fn record_scene(spec: &SceneSpec, frames: usize, out_dir: &Path) -> SceneSummary
 #[test]
 #[ignore = "manual Metal capture of two cat schedules, requires MISTLE_FLOW_DIR and about 1.2 GB"]
 fn natural_desktop_flow_film() {
-    let captures_dir = testing::require_cat_frames!(true);
+    testing::require_cat_frames!(true);
 
     let out_dir = std::env::var_os("MISTLE_FLOW_DIR")
         .filter(|v| !v.is_empty())
@@ -314,7 +314,7 @@ fn natural_desktop_flow_film() {
         "Mistle natural desktop flow capture: {frames} frames ({seconds}.0s @ {FPS}fps), crop {CROP_W}x{CROP_H} (Metal {STAGE_W}x{STAGE_H} @{FLOW_SCALE}x)"
     )
     .unwrap();
-    writeln!(timeline, "captures: {}", captures_dir.display()).unwrap();
+    writeln!(timeline, "captures: {}", testing::captures_path().display()).unwrap();
 
     let mut total_seated = 0usize;
     let mut total_glances = 0usize;

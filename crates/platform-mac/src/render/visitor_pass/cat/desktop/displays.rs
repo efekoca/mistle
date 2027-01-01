@@ -13,7 +13,7 @@ struct FrameMetrics {
 }
 
 fn attach_black(screen: &ScreenRender, bytes: &[u8]) {
-    let captures = FrameSet::parse(bytes.to_vec()).expect("valid black.mcat");
+    let captures = FrameSet::parse(bytes.to_vec(), CatCoat::Ginger).expect("valid black.mcat");
     screen.scene.with_cat(|resident| {
         resident
             .expect("expected resident before attaching 3D frames")
@@ -388,8 +388,8 @@ fn verify_mixed_scale_pair(scales: [usize; 2], black_mcat: &[u8]) {
 
 #[test]
 fn mixed_scale_displays_and_dock_transitions_keep_single_3d_black_cat() {
-    let dir = testing::require_cat_frames!();
-    let black_mcat = testing::read_coat(&dir, CatCoat::Black);
+    testing::require_cat_frames!();
+    let black_mcat = testing::captured();
     for scales in [[1, 2], [2, 1]] {
         verify_mixed_scale_pair(scales, &black_mcat);
     }

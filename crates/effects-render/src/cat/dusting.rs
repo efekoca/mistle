@@ -205,7 +205,7 @@ impl Cat {
         let d = &self.drawing;
         if dt > 0.
             && after < before
-            && let Some((_, pixels)) = d.preview_frame()
+            && let Some((_, mask)) = d.preview_frame()
         {
             let mut origin = anchor;
             origin[1] -= self.bed.cat_lift(&d.uniforms, snow);
@@ -220,7 +220,7 @@ impl Cat {
             // Carry sub-grain losses between ticks so a walk at high refresh
             // sheds the same amount as a sequence of larger steps.
             let mut last = None;
-            d.lost_snow(pixels, origin, before, after, |at, area, crown| {
+            d.lost_snow(mask, origin, before, after, |at, area, crown| {
                 let speed = release.speed * if crown { 1. } else { 0.52 };
                 last = Some((at, speed));
                 self.dusting.loose += area;
@@ -254,7 +254,7 @@ impl Cat {
 impl Drawing {
     fn lost_snow(
         &self,
-        pixels: &[u8],
+        mask: &[u8],
         origin: [f32; 2],
         before: f32,
         after: f32,
@@ -262,9 +262,7 @@ impl Drawing {
     ) {
         let [hi, lo] = [before, after].map(front);
         let quad = &self.vertices[4..8];
-        let [w, height] = FrameSet::SIZE;
-        let h = height / 3;
-        let mask = &pixels[w * h * 4..];
+        let [w, h] = FrameSet::SIZE;
         // Two joint-local strips bound the crown and spine, even when the
         // whole capture is mirrored or swinging around the grip.
         let [[hx, hy], [bx, by]] = self.release.centers.map(|p| p.map(|v| v.round() as i32));

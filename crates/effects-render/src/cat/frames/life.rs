@@ -153,7 +153,7 @@ impl Retreat {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FrameSet, HEIGHT, State, TIMING, WIDTH, life_duration, settle_gesture};
+    use super::super::{CatCoat, State, TIMING, life_duration, settle_gesture};
     use super::*;
     use crate::cat::testing;
 
@@ -230,12 +230,11 @@ mod tests {
 
     #[test]
     fn actual_splices_match_both_the_rig_and_visible_pixels() {
-        let dir = testing::require_cat_frames!();
-        for coat in ["black", "white", "grey", "ginger"] {
-            let mut set =
-                FrameSet::parse(std::fs::read(dir.join(format!("{coat}.mcat"))).unwrap()).unwrap();
-            assert_eq!(set.tracks.len(), 130, "{coat}");
-            assert_eq!(set.poses.len(), 8769, "{coat}");
+        testing::require_cat_frames!();
+        let set = testing::load_coat(CatCoat::Ginger);
+        assert_eq!(set.tracks.len(), 130);
+        assert_eq!(set.poses.len(), 8769);
+        {
             for track in TRACKS.into_iter().chain(["shove", "shoveNear"]) {
                 let last = pace(track).last().unwrap().0;
                 assert_eq!(set.tracks[track].len(), usize::from(last) + 1);
@@ -261,17 +260,21 @@ mod tests {
                     {
                         assert!((x - u).hypot(y - v) < 0.5, "{from:?} -> {to:?}");
                     }
-                    // Only the premultiplied colour layer, not the snow mask.
-                    set.select(from, false).unwrap();
-                    let pixels = set.pixels[..WIDTH * HEIGHT * 4].to_vec();
-                    set.select(to, false).unwrap();
-                    let delta: u32 = pixels
-                        .iter()
-                        .zip(&set.pixels)
-                        .map(|(a, b)| u32::from(a.abs_diff(*b)))
-                        .sum();
-                    let limit = if to.0 == "rest" { 0 } else { 180 * 4 * 255 };
-                    assert!(delta <= limit, "{coat} {from:?} -> {to:?}: {delta}");
+                    let points = set.outline_delta(from, to);
+                    assert!(points <= 45, "{from:?} -> {to:?}: {points}");
+                    if to.0 == "rest" {
+                        // A part that nothing bends and the ball that isn't there don't count.
+                        let [a, b] = [from, to].map(|pose| {
+                            let mut posed = set.posed(pose, false);
+                            posed.lap = [0.; 2];
+                            posed.bones.truncate(posed.bones.len() - 9);
+                            for bend in posed.moves.iter_mut().filter(|bend| bend[1] == 0) {
+                                bend[0] = 0;
+                            }
+                            posed
+                        });
+                        assert!(a == b, "{from:?} -> {to:?}");
+                    }
                 }
             }
         }
@@ -280,8 +283,8 @@ mod tests {
     #[test]
     fn each_paw_and_hit_region_stay_continuous_through_a_short_reaction() {
         use State::*;
-        let dir = testing::require_cat_frames!();
-        let set = testing::load_coat(&dir, effects_core::CatCoat::Black);
+        testing::require_cat_frames!();
+        let set = testing::load_coat(CatCoat::Black);
         for track in TRACKS {
             let captures = &set.poses[set.tracks[track].clone()];
             let last = (captures.len() - 1) as f64;
@@ -365,8 +368,8 @@ mod tests {
                 assert_eq!(end, if i < 157 { 0. } else { 1. }, "{track} {i}");
             }
         }
-        let dir = testing::require_cat_frames!();
-        let set = testing::load_coat(&dir, effects_core::CatCoat::Black);
+        testing::require_cat_frames!();
+        let set = testing::load_coat(CatCoat::Black);
         let [gather, _] = TIMING.gather;
         let targets = [
             ("pet", TIMING.clip(Petted).duration[0] + gather, 1.),

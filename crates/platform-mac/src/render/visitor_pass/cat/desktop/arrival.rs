@@ -16,7 +16,7 @@ fn visible(stage: &Stage, clear_of: usize) -> Option<[usize; 2]> {
 }
 
 fn arrive(stage: &Stage) {
-    let captures = testing::load_coat(&testing::captures_path(), CatCoat::Ginger);
+    let captures = testing::load_coat(CatCoat::Ginger);
     stage.scene.update_cat(
         CatCoat::Ginger,
         || Cat::new(17, &stage.snow, CatTiming::default()).arriving(&stage.snow),
@@ -27,7 +27,7 @@ fn arrive(stage: &Stage) {
 #[test]
 fn a_new_cat_walks_in_over_the_edge_and_sits_down() {
     let path = std::env::var_os("MISTLE_ARRIVAL_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut film = path.map(|p| BufWriter::new(std::fs::File::create(p).unwrap()));
     const SIZE: [usize; 2] = [720, 200];
     let mut stage = Stage::new(SIZE, 2, 30, None);
@@ -67,7 +67,7 @@ fn a_new_cat_walks_in_over_the_edge_and_sits_down() {
 
 #[test]
 fn a_dock_without_room_beside_it_is_jumped_onto_from_above() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let dock = Rect::new(60., 220., 600., 60.);
     let mut stage = Stage::new([720, 280], 1, 30, Some(dock));
     let mut desk = Desk::new(720., 280., &[]);

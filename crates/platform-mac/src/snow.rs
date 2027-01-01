@@ -463,6 +463,7 @@ impl Scene {
         };
 
         let visitor = self.draw_visitor_alone(&commands, target, params, current);
+        self.draw_cat_alone(&commands, target, params);
         let Some(enc) = transparent_pass(&commands, target) else {
             return self.defer(init, params, copies, shatter.deposits.as_ref());
         };

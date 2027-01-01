@@ -181,8 +181,8 @@ fn no_capture_leaves_the_snowball_in_motion_without_a_hit_target() {
 
 #[test]
 fn captured_paws_stay_on_one_snow_column_for_each_stance() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     let idle = Some(IdleSample {
         idle_ms: 30_000,
         stale: false,
@@ -203,8 +203,9 @@ fn captured_paws_stay_on_one_snow_column_for_each_stance() {
             g.cat.schedule = CatSchedule::new(17, 288., timing());
             g.cat.drawing.uniforms.anchor[0] = 288.;
             g.snow.set_reduce_motion(reduced);
-            g.cat
-                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.cat.set_frames(Some(
+                FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+            ));
             g.face(facing);
             let origin = g.cat.drawing.uniforms.anchor[0];
             let mut plants = [None; 4];
@@ -269,8 +270,8 @@ fn push_origin(anchor_x: f64, sign: f64, radius: f64) -> f64 {
 
 #[test]
 fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     for (fps, facing) in cases() {
         for radius in [8., 9., 10.] {
             let mut g = Game::empty(
@@ -280,8 +281,9 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
                     ..Default::default()
                 },
             );
-            g.cat
-                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.cat.set_frames(Some(
+                FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+            ));
             g.face(facing);
             g.step();
             assert!(g.cat.drawing.preview_frame().is_some());
@@ -454,10 +456,14 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
 
 #[test]
 fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     for (fps, facing) in cases() {
-        let mut g = Game::hug_with_frames(fps, facing, FrameSet::parse(bytes.clone()).unwrap());
+        let mut g = Game::hug_with_frames(
+            fps,
+            facing,
+            FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+        );
         let saved = g.desk.saved();
         let seed = g.desk.balls().next().unwrap().seed();
         for i in 1..BALLS {
@@ -1310,9 +1316,8 @@ fn pickup_drops_even_a_pending_full_coat() {
 
 #[test]
 fn captured_hug_sheds_snow_monotonically_across_rates() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
-    let layer = FrameSet::SIZE[0] * (FrameSet::SIZE[1] / 3) * 4;
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     for fps in [15, 30, 60] {
         let mut g = Game::empty(
             fps,
@@ -1322,8 +1327,9 @@ fn captured_hug_sheds_snow_monotonically_across_rates() {
                 ..Default::default()
             },
         );
-        g.cat
-            .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        g.cat.set_frames(Some(
+            FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+        ));
         g.snow.set_density(DENSITIES[4].1);
         for _ in 0..8 * fps {
             assert_eq!(g.step(), State::Sit);
@@ -1376,11 +1382,8 @@ fn captured_hug_sheds_snow_monotonically_across_rates() {
                 if g.desk.grasp_id().is_some() {
                     held += 1;
                 }
-                let (_, pixels) = g.cat.drawing.preview_frame().unwrap();
-                let snow_px = pixels[layer..layer * 2]
-                    .chunks_exact(4)
-                    .filter(|p| p[3] >= 8)
-                    .count();
+                let (_, mask) = g.cat.drawing.preview_frame().unwrap();
+                let snow_px = mask.chunks_exact(4).filter(|p| p[3] >= 8).count();
                 assert!(
                     snow_px > 50,
                     "{fps} the coat has nowhere to lie at {hug_ms}ms: {snow_px}"

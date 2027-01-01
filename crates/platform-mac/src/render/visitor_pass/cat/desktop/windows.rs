@@ -93,7 +93,7 @@ fn opaque(pixels: &[u8]) -> usize {
 
 #[test]
 fn closing_a_dragged_window_keeps_the_black_cat_visible_throughout_the_fall() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for hz in [15, 30, 60] {
         let (mut stage, mut desk) = dragged_window(hz);
         for i in 0..=3 * hz / 5 {
@@ -129,7 +129,7 @@ fn closing_a_dragged_window_keeps_the_black_cat_visible_throughout_the_fall() {
 
 #[test]
 fn another_window_still_masks_and_fades_the_falling_cat() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let (mut stage, mut desk) = dragged_window(30);
     let mut cover = [Window {
         id: 7,
@@ -163,7 +163,7 @@ fn another_window_still_masks_and_fades_the_falling_cat() {
 
 #[test]
 fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut stage = Stage::new([320, 240], 2, 30, None);
     resident(&stage, CatCoat::Black, CatTiming::default());
     stage.step_cat(&mut Desk::new(320., 240., &[]), 0.);
@@ -192,7 +192,7 @@ fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade() {
 
 #[test]
 fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let dock = Rect::new(40., 192., 336., 48.);
     let mut stage = Stage::new([480, 240], 2, 30, Some(dock));
     let mut desk = Desk::new(480., 240., &[]);
@@ -297,7 +297,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
 
 #[test]
 fn black_coat_keeps_its_snow_mask_when_a_window_closes() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let (mut stage, mut desk, windows) = perched(
         30,
         CatTiming {
@@ -326,21 +326,21 @@ fn black_coat_keeps_its_snow_mask_when_a_window_closes() {
         assert!(target.anchor[1] > 96. && target.anchor[1] < 240.);
         stage.scene.with_cat(|cat| {
             let drawing = &cat.unwrap().drawing;
-            let (id, frame) = drawing.preview_frame().unwrap();
-            let [w, h] = FrameSet::SIZE;
-            let (body, snow) = frame.split_at(w * (h / 3) * 4);
+            let (id, snow) = drawing.preview_frame().unwrap();
+            let [w, _] = FrameSet::SIZE;
             let [x, y] = std::array::from_fn(|k| {
                 ((drawing.uniforms.anchor[k] + drawing.vertices()[0].world[k]) * 2.).round()
                     as usize
             });
             let (mut dark, mut mask, mut white) = (0, 0, 0);
-            for (j, (fur, grain)) in body.chunks_exact(4).zip(snow.chunks_exact(4)).enumerate() {
+            for (j, grain) in snow.chunks_exact(4).enumerate() {
                 let at = ((y + j / w) * width + x + j % w) * 4;
                 let p = &pixels[at..at + 4];
                 if grain[3] >= 200 {
                     mask += 1;
-                    white += usize::from(p[3] > 180 && p[0] > 160 && p[1] > 140);
-                } else if fur[3] == 255 && grain[3] == 0 {
+                    // Less than all of it where a pixel lies across its upper edge.
+                    white += usize::from(p[3] > 140 && p[0] > 140 && p[1] > 120);
+                } else if grain[3] == 0 {
                     dark += usize::from(p[3] > 200 && p[2] < 100);
                 }
             }

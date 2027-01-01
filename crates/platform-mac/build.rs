@@ -1,6 +1,7 @@
 //! Compresses pixel atlases and compiles WGSL shaders into a Metal library.
 //! naga translates WGSL to MSL and renames entry points, so we also emit the name mapping.
 
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -71,21 +72,28 @@ pub(super) fn run() {
         include_str!("../../shaders/skein.wgsl"),
     ]
     .join("\n");
-    let (source, names, scratch) = translate(&wgsl);
-    let metal = out.join("snow.metal");
-    let air = out.join("snow.air");
-    fs::write(&metal, source).expect("write MSL");
-    xcrun(
-        &[
-            "metal",
-            "-std=macos-metal2.4",
-            "-mmacosx-version-min=14.0",
-            "-c",
-        ],
-        &metal,
-        &air,
-    );
-    xcrun(&["metallib"], &air, &out.join("snow.metallib"));
+    let (source, mut names, scratch) = translate(&wgsl, None);
+    let scratch = scratch.expect("PlowScratch layout");
+    // The pigment wraps around the cat and is seen at a slant.
+    let (kiri, kiri_names, _) = translate(effects_render::cat::model::WGSL, NonZero::new(4));
+    names.extend(kiri_names);
+    // naga gives its helpers the same names in both, so each is a library of its own.
+    for (name, source) in [("snow", source), ("kiri", kiri)] {
+        let [metal, air, library] =
+            ["metal", "air", "metallib"].map(|kind| out.join(name).with_extension(kind));
+        fs::write(&metal, source).expect("write MSL");
+        xcrun(
+            &[
+                "metal",
+                "-std=macos-metal2.4",
+                "-mmacosx-version-min=14.0",
+                "-c",
+            ],
+            &metal,
+            &air,
+        );
+        xcrun(&["metallib"], &air, &library);
+    }
 
     let entries: String = names
         .iter()
@@ -111,7 +119,10 @@ fn xcrun(args: &[&str], input: &Path, output: &Path) {
 }
 
 /// Buffer and texture bindings keep their slot numbers. The linear sampler is inlined.
-fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
+fn translate(
+    wgsl: &str,
+    max_anisotropy: Option<NonZero<u32>>,
+) -> (String, Vec<(String, String)>, Option<u32>) {
     let module =
         naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
     let info = naga::valid::Validator::new(
@@ -146,6 +157,7 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
             min_filter: Filter::Linear,
             mag_filter: Filter::Linear,
             mip_filter: Some(Filter::Linear),
+            max_anisotropy,
             ..Default::default()
         }],
         per_entry_point_map: module
@@ -154,6 +166,8 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
             .map(|e| {
                 let map = msl::EntryPointResources {
                     resources: resources.clone(),
+                    // Nothing asks for the length of an array, but naga wants a place for it.
+                    sizes_buffer: Some(30),
                     ..Default::default()
                 };
                 (e.name.clone(), map)
@@ -171,15 +185,11 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
         .map(|(e, name)| (e.name.clone(), name.expect("entry point")))
         .collect();
     // Naga emits a dynamic threadgroup argument. Allocate its exact WGSL layout.
-    let scratch = module
-        .types
-        .iter()
-        .find_map(|(_, ty)| match &ty.inner {
-            naga::TypeInner::Struct { span, .. } if ty.name.as_deref() == Some("PlowScratch") => {
-                Some(*span)
-            }
-            _ => None,
-        })
-        .expect("PlowScratch layout");
+    let scratch = module.types.iter().find_map(|(_, ty)| match &ty.inner {
+        naga::TypeInner::Struct { span, .. } if ty.name.as_deref() == Some("PlowScratch") => {
+            Some(*span)
+        }
+        _ => None,
+    });
     (source, names, scratch)
 }

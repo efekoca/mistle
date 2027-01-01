@@ -1,37 +1,8 @@
-// Offline MCAT3D19 writer. The 25 floats are independent of the pixel codec.
-// Each payload names a key within a block of 256 frames (itself for an independent frame),
-// then four interleaved prefix streams. Deltas never refer to another delta.
+// The cover of snow on each frame, as MCAT3D20 holds it. Each stream names a key within a block of 256 frames
+// (itself for an independent frame), then four interleaved prefix streams. Deltas never refer to another delta.
 import { width } from './desktop.js';
 
 export const groupSize = 5;
-
-export function trackHeader(id, count) {
-  if (Buffer.byteLength(id) > 12 || !Number.isInteger(count) || count < 1 || count > 512)
-    throw Error('Invalid desktop track ' + id);
-  const header = Buffer.alloc(16);
-  header.write(id);
-  header.writeUInt32LE(count, 12);
-  return header;
-}
-
-// The tracks of a coat that is already rendered. Frames only refer to
-// their own track, so its bytes can move to a new file as they are.
-export function recorded(data) {
-  if (data.toString('ascii', 0, 6) !== 'MCAT3D') throw Error('Expected a rendered coat');
-  const found = new Map();
-  for (let offset = 8; offset < data.length;) {
-    const start = offset;
-    const id = data.toString('ascii', offset, offset + 12).replace(/\0+$/, '');
-    const count = data.readUInt32LE(offset + 12);
-    offset += 16;
-    for (let i = 0; i < count; i++) {
-      offset += 104 + data.readUInt32LE(offset + 100);
-      if (offset > data.length) throw Error('Truncated frame ' + id + '/' + i);
-    }
-    found.set(id, { count, bytes: data.subarray(start, offset) });
-  }
-  return found;
-}
 
 // Fixed canonical Huffman codes for the distribution of signed residuals.
 // Symbols 0..255 are zigzag literals, 256..318 are runs of 2..64 zeroes.
@@ -96,7 +67,7 @@ function encode(data) {
 }
 
 function compress(pixels, key) {
-  // One span per scanline across the two or three texture planes. Omitted
+  // One span per scanline. Omitted
   // pixels are transparent on a key, or identical to the key on a delta.
   const stride = width * 4;
   const spans = Buffer.alloc(pixels.length / stride * 2);
@@ -134,13 +105,14 @@ function compress(pixels, key) {
   return encode(data);
 }
 
+// The streams of a few frames in a row, each of them whole or the difference from the middle one.
 export function encodeGroup(frames, first) {
   const mid = Math.floor(frames.length / 2);
-  return frames.flatMap(({ metadata, pixels }, i) => {
+  return frames.map((pixels, i) => {
     let stream = compress(pixels);
     let reference = i;
     if (i !== mid) {
-      const delta = compress(pixels, frames[mid].pixels);
+      const delta = compress(pixels, frames[mid]);
       // A cold seek needs a second decode. Skip marginal savings.
       if (delta.length < stream.length * 0.9) {
         stream = delta;
@@ -148,11 +120,8 @@ export function encodeGroup(frames, first) {
       }
     }
     stream[0] = (first + reference) % 256;
-    const header = Buffer.alloc(104);
-    metadata.copy(header);
-    header.writeUInt32LE(stream.length + 4, 100);
     const check = Buffer.alloc(4);
     check.writeUInt32LE(adler32(stream));
-    return [header, stream, check];
+    return Buffer.concat([stream, check]);
   });
 }

@@ -11,8 +11,11 @@ use effects_render::{
     cat::{BedFrame, Cat},
 };
 use objc2_foundation::NSBundle;
+use objc2_metal::MTLTexture;
 use std::{path::PathBuf, sync::LazyLock};
 mod map;
+mod model;
+mod portrait;
 mod texture;
 
 static CAPTURES: LazyLock<Captures> = LazyLock::new(|| {
@@ -32,7 +35,7 @@ pub(crate) fn cat_available() -> bool {
 #[cfg(test)]
 mod quad;
 #[cfg(test)]
-pub(super) use quad::Quad;
+pub(super) use {model::tests::Studio, quad::Quad};
 
 const RING_SLOTS: usize = 3;
 
@@ -50,7 +53,8 @@ fn shared_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize) -> Option
 pub(super) struct Resident {
     cat: Cat,
     loader: Loader,
-    textures: texture::Textures,
+    portrait: portrait::Portrait,
+    snow: texture::Textures,
     bed: Buffer,
     writer: Option<(Commands, BedFrame)>,
     snow_frame: u64,
@@ -58,7 +62,8 @@ pub(super) struct Resident {
 
 impl Resident {
     pub(super) fn submitted(&mut self, commands: &Commands) {
-        self.textures.submitted(commands);
+        self.portrait.submitted();
+        self.snow.submitted(commands);
     }
 }
 
@@ -128,7 +133,8 @@ impl Scene {
             *resident = Some(Box::new(Resident {
                 cat,
                 loader: Loader::default(),
-                textures: texture::Textures::default(),
+                portrait: portrait::Portrait::default(),
+                snow: texture::Textures::default(),
                 bed,
                 writer: None,
                 snow_frame: 0,
@@ -136,7 +142,8 @@ impl Scene {
         }
         let Some(r) = resident.as_mut() else { return };
         if r.loader.update(&mut r.cat, coat, &CAPTURES) == Load::Installed {
-            r.textures = texture::Textures::default();
+            r.portrait = portrait::Portrait::default();
+            r.snow = texture::Textures::default();
         }
         step(&mut r.cat);
     }
@@ -207,6 +214,14 @@ impl Scene {
         self.cat_ball = Lazy::refused();
     }
 
+    /// Draws her by herself if she has changed. `draw_cat` puts the picture in its place.
+    pub(super) fn draw_cat_alone(&self, commands: &Commands, target: &Texture, params: &Params) {
+        if let Some(r) = self.cat.borrow_mut().as_mut() {
+            let scale = target.width() as f32 / params.screen[0];
+            r.portrait.draw(commands, &mut r.cat, scale);
+        }
+    }
+
     /// The ball between her paws, which `draw_cat` draws there.
     pub(super) fn cat_grasp(&self) -> Option<usize> {
         let resident = self.cat.borrow();
@@ -230,7 +245,7 @@ impl Scene {
         let r = resident.as_deref_mut()?;
         let drawing = r.cat.visible()?;
         let vertices = drawing.vertices();
-        let (index, pixels) = drawing.preview_frame()?;
+        let (index, cover) = drawing.preview_frame()?;
         let uniforms = NonNull::from(&drawing.uniforms).cast();
         let size = size_of_val(&drawing.uniforms);
         unsafe {
@@ -240,10 +255,9 @@ impl Scene {
         }
         let pipeline = |vertex, fragment| render_pipeline(&self.library, vertex, fragment);
         let cat = self.cat_pipeline.get_or(|| pipeline("cat_vs", "cat_fs"));
-        let textures = &mut r.textures;
-        let Some((cat, texture)) =
-            cat.and_then(|cat| Some((cat, textures.texture(&self.library, index, pixels)?)))
-        else {
+        let drawn = r.portrait.pictures();
+        let snow = r.snow.texture(&self.library, index, cover);
+        let Some(((cat, (picture, front)), snow)) = cat.zip(drawn).zip(snow) else {
             self.miss(|unseen| unseen.cat = true);
             return None;
         };
@@ -257,8 +271,9 @@ impl Scene {
         enc.setRenderPipelineState(cat);
         unsafe {
             enc.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of_val(&quad), 19);
-            enc.setFragmentTexture_atIndex(Some(texture), 0);
+            enc.setFragmentTexture_atIndex(Some(picture), 0);
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+            enc.setFragmentTexture_atIndex(Some(snow), 0);
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 4, 4);
             if let Some(i) = ball {
                 // The ball passes leave this one out, so that the rig's
@@ -276,6 +291,7 @@ impl Scene {
                     enc.setRenderPipelineState(cat);
                     in_paws = 1 << i;
                 }
+                enc.setFragmentTexture_atIndex(front.map(|t| &**t), 0);
                 enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 8, 4);
             }
         }

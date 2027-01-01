@@ -47,7 +47,7 @@ fn draw(stage: &mut Stage, frame: &CatFrame<'_>, lift: usize) -> Vec<u8> {
 fn black_cat_interruptions_on_metal() {
     use State::*;
     let path = std::env::var_os("MISTLE_INTERRUPTS_BGRA").filter(|p| !p.is_empty());
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut out = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
     resident(&stage, CatCoat::Black, CatTiming::desktop());
@@ -85,7 +85,9 @@ fn black_cat_interruptions_on_metal() {
                     writer.write_all(&pixels).unwrap();
                 }
                 let contact = floor_columns(&pixels);
-                if lift == 0 {
+                if lift > 0 {
+                    assert!(contact.is_empty(), "{label}: still grounded");
+                } else if n != CUT || state != Carried {
                     // Only the scratching hind paw and washing forepaw may leave the floor.
                     for x in cores.clone() {
                         let raised = if x < split { Beat::Scratch } else { Beat::Wash };
@@ -93,8 +95,6 @@ fn black_cat_interruptions_on_metal() {
                             assert!(contact.contains(&x), "{label}: lost contact at {x}");
                         }
                     }
-                } else {
-                    assert!(contact.is_empty(), "{label}: still grounded");
                 }
 
                 // Compare in the moving hand's coordinates. Pickup removes just

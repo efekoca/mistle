@@ -107,7 +107,7 @@ fn clump(x: f64, y: f64) -> ShatterClumps {
 
 #[test]
 fn nothing_that_stands_on_the_snow_hides_the_cat() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let shelf = Rect::new(8., 128., 240., 48.);
     for (scale, dock) in [(1, None), (2, None), (2, Some(shelf))] {
         let scene = Scene::new(scale, dock);
@@ -152,7 +152,7 @@ fn nothing_that_stands_on_the_snow_hides_the_cat() {
 
 #[test]
 fn what_stands_beside_the_cat_is_in_the_same_snow() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let shelf = Rect::new(8., 128., 240., 48.);
     for (scale, dock) in [(1, None), (2, None), (2, Some(shelf))] {
         let mut scene = Scene::new(scale, dock);
@@ -191,7 +191,7 @@ fn what_stands_beside_the_cat_is_in_the_same_snow() {
 
 #[test]
 fn hesper_reaches_around_the_cat() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for scale in [1, 2] {
         let scene = Scene::new(scale, None);
         let anchor = [scene.x as f32 - 55., scene.base as f32];
@@ -219,7 +219,7 @@ fn hesper_reaches_around_the_cat() {
 
 #[test]
 fn a_snowman_stands_behind_the_cat_until_someone_picks_it_up() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for style in [SnowmanStyle::Plain, SnowmanStyle::TopHat] {
         let mut scene = Scene::new(2, None);
         let x = scene.x;
@@ -262,7 +262,7 @@ fn a_snowman_stands_behind_the_cat_until_someone_picks_it_up() {
 
 #[test]
 fn snow_in_flight_passes_in_front_of_the_cat() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let scene = Scene::new(2, None);
     let clumps = clump(scene.x, scene.base - 24.);
     scene.stage.scene.set_shatter(ShatterFrame {
@@ -275,7 +275,7 @@ fn snow_in_flight_passes_in_front_of_the_cat() {
 
 #[test]
 fn the_snow_on_a_window_lies_in_front_of_a_cat_behind_it() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut scene = Scene::new(2, None);
     let window = Window {
         id: 7,

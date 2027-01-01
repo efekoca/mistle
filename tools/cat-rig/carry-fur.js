@@ -91,6 +91,8 @@ function cuff({ hock, foot, suffix }) {
     pad.scale.setScalar(1 - 0.12 * tuck);
     mesh.visible = weight > 0;
     if (!mesh.visible) return;
+    // The app bends the same sleeve from these.
+    mesh.userData.cuff = { weight, grounded, soles };
     // With a planted paw, compress the sole against the snow in heel
     // coordinates. The pad unrolls as it leaves the ground.
     if (grounded) up.set(0, 1, 0).applyQuaternion(hock.q.clone().invert());

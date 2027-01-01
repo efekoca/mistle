@@ -106,22 +106,20 @@ fn a_throw_only_rolls_into_a_hug_after_confirmed_contact() {
     }
 }
 
-// Decode each capture once, even the samples missed by every display rate.
-fn check_pixels(set: &mut FrameSet) {
+// Look at each capture once, even the samples missed by every display rate.
+fn check_captures(set: &mut FrameSet) {
     for &track in TRACKS {
         for i in set.tracks[track].clone() {
             let pose = (track, set.poses[i].phase);
             assert_eq!(set.index(pose), i);
             assert!(set.select(pose, false).is_some(), "decode {pose:?}");
             let c = &set.poses[i];
+            let edges = &set.edges[i * HEIGHT * 2..][..HEIGHT * 2];
             let visible = |[x, y]: [f32; 2]| {
                 let x = (WIDTH as f32 / 2. + 2. * x).floor() as usize;
                 let y = (2. * (BASE + y)).floor() as usize;
-                if x >= WIDTH || y >= HEIGHT {
-                    return false;
-                }
-                let p = 4 * (y * WIDTH + x);
-                set.pixels[p + 3] >= 128 && set.pixels[p..p + 3] != [0; 3]
+                let row = edges.get(2 * y..2 * y + 2);
+                row.is_some_and(|ends| (usize::from(ends[0])..usize::from(ends[1])).contains(&x))
             };
             assert!(
                 c.centers.into_iter().all(visible),
@@ -755,9 +753,9 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
 #[test]
 #[ignore = "24 hours per cadence plus scripted interruptions, requires the rendered frames"]
 fn desktop_day_and_interruptions() {
-    let dir = testing::require_cat_frames!(true);
-    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
-    check_pixels(&mut set);
+    testing::require_cat_frames!(true);
+    let mut set = testing::load_coat(CatCoat::Black);
+    check_captures(&mut set);
     let mut reference: Option<(Vec<OneShot>, Vec<Checkpoint>)> = None;
     let mut coverage = BTreeMap::new();
     for hz in [15, 30, 60] {
@@ -795,22 +793,12 @@ fn desktop_day_and_interruptions() {
     assert!(missing.is_empty(), "unplayed tracks {missing:?}");
 }
 
-fn jump_limits(hz: Ms) -> (f32, f32, u32) {
+fn jump_limits(hz: Ms) -> (f32, f32, usize) {
     match hz {
-        15 => (19.5, 6., 1_550_000),
-        30 => (11.5, 4., 1_050_000),
-        _ => (7.5, 2.8, 750_000),
+        15 => (19.5, 6., 99_000),
+        30 => (11.5, 4., 99_000),
+        _ => (7.5, 2.8, 99_000),
     }
-}
-
-fn pixel_delta(set: &mut FrameSet, a: Pose, b: Pose) -> u32 {
-    set.select(a, false).unwrap();
-    let pa = set.pixels[..WIDTH * HEIGHT * 4].to_vec();
-    set.select(b, false).unwrap();
-    pa.iter()
-        .zip(&set.pixels[..WIDTH * HEIGHT * 4])
-        .map(|(x, y)| u32::from(x.abs_diff(*y)))
-        .sum()
 }
 
 fn pose_step(set: &FrameSet, a: Pose, b: Pose) -> (f32, f32) {
@@ -827,8 +815,8 @@ fn pose_step(set: &FrameSet, a: Pose, b: Pose) -> (f32, f32) {
 
 #[test]
 fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
-    let dir = testing::require_cat_frames!();
-    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
+    testing::require_cat_frames!();
+    let set = testing::load_coat(CatCoat::Black);
     for hz in [15, 30, 60] {
         for reduced in [false, true] {
             let input = Input { reduced, ..IDLE };
@@ -869,19 +857,19 @@ fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
                     let (mut prev, angle) = motion.advance(&f, 0.);
                     assert_eq!(angle, before.1);
                     assert_eq!(pose_step(&set, before.0, prev), (0., 0.));
-                    assert_eq!(pixel_delta(&mut set, before.0, prev), 0);
+                    assert_eq!(set.outline_delta(before.0, prev), 0);
                     for tick in 1..=(lift * hz).div_ceil(1000) {
                         let f = cat.update(now + tick * 1000 / hz, input, &[]);
                         let pose = motion.advance(&f, 0.).0;
                         let (paw, center) = pose_step(&set, prev, pose);
                         let px = if prev.0 != pose.0 {
-                            pixel_delta(&mut set, prev, pose)
+                            set.outline_delta(prev, pose)
                         } else {
                             0
                         };
                         assert!(
                             paw <= paw_limit && center <= center_limit && px <= pixels,
-                            "{hz}Hz reduced={reduced} {track} cut={cut} {prev:?} -> {pose:?}: paw={paw} center={center} pixels={px}"
+                            "{hz}Hz reduced={reduced} {track} cut={cut} {prev:?} -> {pose:?}: paw={paw} center={center} points={px}"
                         );
                         prev = pose;
                     }
@@ -894,8 +882,8 @@ fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
 
 #[test]
 fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
-    let dir = testing::require_cat_frames!();
-    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
+    testing::require_cat_frames!();
+    let mut set = testing::load_coat(CatCoat::Black);
     let snow = Snow::new(1440., 900., effects_core::DENSITIES[0].1, 60.);
     let banks: Vec<_> = (0..21)
         .map(|j| {
@@ -1186,7 +1174,7 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
                         "{name} {hz}Hz t={elapsed}ms jump {prev_pose:?}->{pose:?}: paw={paw_step:.2} ctr={ctr_step:.2}"
                     );
                     if prev_pose.0 != pose.0 && prev_facing == f.facing {
-                        let px = pixel_delta(&mut set, prev_pose, pose);
+                        let px = set.outline_delta(prev_pose, pose);
                         assert!(
                             px <= px_lim,
                             "{name} {hz}Hz t={elapsed}ms pixel snap {prev_pose:?}->{pose:?}: {px}"
@@ -1237,9 +1225,9 @@ fn window_fall(x: f32, height: f64, reduced: bool) -> Landing {
 
 #[test]
 fn closing_a_window_keeps_short_drops_and_reaches_from_the_visible_pose() {
-    let dir = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut drawing = Drawing {
-        frames: Some(testing::load_coat(&dir, effects_core::CatCoat::Ginger)),
+        frames: Some(testing::load_coat(CatCoat::Ginger)),
         ..Default::default()
     };
     for (state, beat, percent, row) in [
@@ -1320,9 +1308,9 @@ fn closing_a_window_keeps_short_drops_and_reaches_from_the_visible_pose() {
 
 #[test]
 fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
-    let dir = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut drawing = Drawing {
-        frames: Some(testing::load_coat(&dir, effects_core::CatCoat::Ginger)),
+        frames: Some(testing::load_coat(CatCoat::Ginger)),
         ..Default::default()
     };
     let glance = TIMING.beats[Beat::HeadGlance as usize].duration[0] / 2;
@@ -1382,13 +1370,13 @@ fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
                     }
                     let (paw, center) = pose_step(set, previous, pose);
                     let px = if previous.0 != pose.0 {
-                        pixel_delta(set, previous, pose)
+                        set.outline_delta(previous, pose)
                     } else {
                         0
                     };
                     assert!(
                         paw <= paw_lim && center <= ctr_lim && px <= px_lim,
-                        "{track} {hz}Hz {ms}ms {previous:?} -> {pose:?}: paw={paw:.3} center={center:.3} pixels={px}"
+                        "{track} {hz}Hz {ms}ms {previous:?} -> {pose:?}: paw={paw:.3} center={center:.3} points={px}"
                     );
                     opened |= pose.0 == "reachBody";
                     previous = pose;
@@ -1407,8 +1395,8 @@ fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
 
 #[test]
 fn a_fast_drop_lowers_the_gaze_before_takeoff_and_joins_cleanly_at_both_ends() {
-    let dir = testing::require_cat_frames!();
-    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let set = testing::load_coat(CatCoat::Ginger);
     for hz in [15, 30, 60, 144] {
         let mut cat = CatSchedule::new(17, 720., CatTiming::desktop());
         let mut motion = Motion::default();
@@ -1435,10 +1423,10 @@ fn a_fast_drop_lowers_the_gaze_before_takeoff_and_joins_cleanly_at_both_ends() {
             let pose = advance(&mut motion, &f).0;
             if pose.0 != prev.0 {
                 let (paw, center) = pose_step(&set, prev, pose);
-                let px = pixel_delta(&mut set, prev, pose);
+                let px = set.outline_delta(prev, pose);
                 assert!(
                     paw <= paw_limit && center <= center_limit && px <= pixels,
-                    "{hz}Hz {prev:?} -> {pose:?}: paw={paw} center={center} pixels={px}"
+                    "{hz}Hz {prev:?} -> {pose:?}: paw={paw} center={center} points={px}"
                 );
             }
             prev = pose;

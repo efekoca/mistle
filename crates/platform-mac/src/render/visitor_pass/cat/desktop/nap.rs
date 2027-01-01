@@ -33,7 +33,7 @@ fn front(pixels: &[u8]) -> Vec<u8> {
 #[test]
 fn a_nap_in_the_box_from_the_first_step_to_the_stretch() {
     let path = std::env::var_os("MISTLE_NAP_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut film = path.map(|p| BufWriter::new(std::fs::File::create(p).unwrap()));
     let fps = if film.is_some() { 60 } else { 30 };
     let dock = Some(DOCK_RECT);
@@ -51,7 +51,7 @@ fn a_nap_in_the_box_from_the_first_step_to_the_stretch() {
     desk.step_on_desktop(2., dock, &[]);
     assert_eq!(desk.cozy_box_base(), Some([BOX, DOCK_RECT.y]));
     let pile = [stage.pile(stage.dock_bed(7 * 256))];
-    let captures = testing::load_coat(&testing::captures_path(), CatCoat::Ginger);
+    let captures = testing::load_coat(CatCoat::Ginger);
     // This one goes to the box for her first nap.
     stage.scene.update_cat(
         CatCoat::Ginger,

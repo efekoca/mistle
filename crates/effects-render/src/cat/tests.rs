@@ -679,8 +679,8 @@ fn paw_liftoff_emits_immediately_follows_moving_ledge_and_dedups_direct_register
 
 #[test]
 fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     let visit = Visit::default();
     let plow = Plow::default();
 
@@ -690,7 +690,9 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
         let snow = Snow::new(640., 180., DENSITIES[0].1, hz as f32);
         // 1500 ms ensures exactly two full walk cycles (1334 ms each -> stops after 2nd cycle).
         let mut cat = Cat::new(17, &snow, stroll_timing(1500));
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(
+            FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+        ));
         let mut prints = Vec::new();
         let mut hollows = 0;
         let mut walked = false;
@@ -779,7 +781,9 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     // Seated life gestures (wash, scratch, preen, watch) and airborne carry/drop never stamp.
     let snow = Snow::new(640., 180., DENSITIES[0].1, 30.);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-    cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+    cat.set_frames(Some(
+        FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+    ));
     for i in 0..900 {
         let _ = cat.step(&snow, IDLE, &visit, &plow);
         assert!(
@@ -790,7 +794,7 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     let mut desk = effects_core::objects::Desk::new(640., 180., &[]);
     let mut snow_air = Snow::new(640., 180., DENSITIES[0].1, 30.);
     let mut cat_air = Cat::new(17, &snow_air, CatTiming::desktop());
-    cat_air.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    cat_air.set_frames(Some(FrameSet::parse(bytes, CatCoat::Ginger).unwrap()));
     let _ = cat_air.step(&snow_air, IDLE, &visit, &plow);
     let _ = cat_air.take_paw_prints();
     let target = cat_air

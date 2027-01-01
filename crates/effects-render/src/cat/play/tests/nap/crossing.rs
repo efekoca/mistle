@@ -182,7 +182,7 @@ fn clears_edge(s: &Scene, dock: Rect) {
 
 #[test]
 fn even_the_tail_clears_the_corner_in_both_directions() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for height in [40., 55., 69., 80., 85., 90., 95., 100.] {
         let dock = Rect::new(DOCK.x, SCREEN[1] - height, DOCK.width, height);
         for (x, box_x) in [(190., RIGHT), (1390., 182.)] {
@@ -212,7 +212,7 @@ fn even_the_tail_clears_the_corner_in_both_directions() {
 /// Round over the end of the Dock, back into a box with no room beside it.
 #[test]
 fn from_beyond_a_close_box_up_past_the_corner_and_down_into_it() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for height in [40., 69., 100.] {
         let dock = Rect::new(DOCK.x, SCREEN[1] - height, DOCK.width, height);
         for gap in [46., 90., 128.] {
@@ -249,7 +249,7 @@ fn beside(fps: usize, gap: f64, dock: Rect) -> Scene {
 
 #[test]
 fn from_the_dock_straight_into_a_box_right_beside_it() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for height in [40., 69., 100.] {
         let dock = Rect::new(DOCK.x, SCREEN[1] - height, DOCK.width, height);
         for gap in [46., 80., 120., 149.] {
@@ -547,7 +547,7 @@ fn with_the_dock_right_behind_her_she_still_goes_to_the_box() {
 
 #[test]
 fn a_dock_that_grows_before_she_leaps_out_leaves_her_beside_it() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for by in [0., 28., 42., 56.] {
         let mut s = scene(30, 100., 215., DOCK);
         s.idle = IDLE;

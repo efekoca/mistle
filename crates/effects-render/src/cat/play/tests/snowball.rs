@@ -416,8 +416,8 @@ fn sunk(g: &Game) -> f64 {
 #[test]
 fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
     // The made-up cat turns around in one frame.
-    let ginger = testing::captures_path().join("ginger.mcat");
-    let limit = if ginger.is_file() { 2.5 } else { 6. };
+    let drawn = testing::captures_path().is_file();
+    let limit = if drawn { 2.5 } else { 6. };
     for radius in [12., 16., 20., 30., 45.] {
         for (gap, sign) in [(8., 1.), (45., 1.), (90., 1.), (8., -1.), (45., -1.)] {
             let case = format!("{radius} pt, {} away", sign * gap);
@@ -440,7 +440,7 @@ fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
 
 #[test]
 fn a_big_ball_gives_a_little_under_both_paws_and_rolls_back() {
-    let drawn = testing::captures_path().join("ginger.mcat").is_file();
+    let drawn = testing::captures_path().is_file();
     for (fps, sign) in [(30, 1.), (60, -1.)] {
         for (radius, give) in [(18., 15. ..25.), (20., 4. ..6.), (45., 0.5..1.5)] {
             let case = format!("{radius} pt at {fps} fps");

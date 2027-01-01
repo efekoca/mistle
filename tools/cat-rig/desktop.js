@@ -61,11 +61,12 @@ export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...box
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
 
-export function desktopCapture(canvas, coat) {
-  return captureStage(createStage(canvas, coat));
+// `detail` takes that many pixels for each one of the picture, both ways. Everything else stays in the picture's own.
+export function desktopCapture(canvas, coat, detail = 1) {
+  return captureStage(createStage(canvas, coat), detail);
 }
 
-export function captureStage(stage) {
+export function captureStage(stage, detail = 1) {
   const { cat, camera } = stage;
   const contact = curlContact(stage);
   const jaw = yawnJaw(cat);
@@ -77,19 +78,20 @@ export function captureStage(stage) {
   pose(cat, 0);
   const mittens = stockings(cat);
   const plume = cat.joint.tail.map((b) => ({ p: b.p.clone(), q: b.q.clone() }));
-  stage.size(width, height);
+  const [w, h] = [width * detail, height * detail];
+  stage.size(w, h);
   const gl = stage.renderer.getContext();
   if (!gl.getContextAttributes().premultipliedAlpha) throw Error('Capture requires premultiplied alpha');
-  const raw = new Uint8Array(width * height * 4);
+  const raw = new Uint8Array(w * h * 4);
   const project = (b) => {
     const p = (b.p ?? b).clone().project(camera);
     return [(p.x * width) / 2, ((1 - p.y) * height) / 2 - floor].map((n) => n / 2);
   };
   function read() {
-    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
     let bytes = '';
-    for (let y = height - 1; y >= 0; y--)
-      bytes += String.fromCharCode(...raw.subarray(y * width * 4, (y + 1) * width * 4));
+    for (let y = h - 1; y >= 0; y--)
+      bytes += String.fromCharCode(...raw.subarray(y * w * 4, (y + 1) * w * 4));
     return btoa(bytes);
   }
   return (track, i) => {

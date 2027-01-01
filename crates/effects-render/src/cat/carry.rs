@@ -456,10 +456,14 @@ mod tests {
 
     #[test]
     fn a_low_hold_keeps_the_opaque_paws_above_the_floor_and_dock() {
-        let dir = testing::require_cat_frames!();
-        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+        testing::require_cat_frames!();
+        let bytes = testing::captured();
         for dock in [None, Some(Rect::new(56., 260., 272., 64.))] {
-            let mut rig = Rig::new(Some(FrameSet::parse(bytes.clone()).unwrap()), 0, dock);
+            let mut rig = Rig::new(
+                Some(FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap()),
+                0,
+                dock,
+            );
             let base = dock.map_or(324., |d| d.y) as f32;
             let (origin, offset) = rig.press();
             let mut previous = None;
@@ -477,21 +481,23 @@ mod tests {
                     assert!(matches!(state, State::Carried | State::Dangle));
                 }
                 let draw = &rig.cat.drawing;
-                let (_, pixels) = draw.preview_frame().unwrap();
-                let [w, h] = FrameSet::SIZE;
-                let h = h / 3;
+                let (frames, index) = draw.shown().unwrap();
+                let points = frames.solid_points(index);
                 let root = draw.uniforms.anchor[1];
                 if let Some(last) = previous.replace(root) {
                     assert!((root - last).abs() < 4., "{state:?} {n} {last} -> {root}");
                 }
                 let vertices = draw.vertices();
                 let y0 = vertices[0].world[1];
+                let w = points[0].len();
                 let dx = (vertices[1].world[1] - y0) / w as f32;
-                let dy = (vertices[2].world[1] - y0) / h as f32;
-                for (j, p) in pixels[..w * h * 4].chunks_exact(4).enumerate() {
-                    if p[3] < 160 || p[..3] == [0; 3] {
-                        continue;
-                    }
+                let dy = (vertices[2].world[1] - y0) / points.len() as f32;
+                for (j, _) in points
+                    .as_flattened()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, on)| **on)
+                {
                     let y = root + y0 + dx * ((j % w) as f32 + 0.5) + dy * ((j / w) as f32 + 0.5);
                     assert!(
                         y <= base + 0.51,
@@ -505,8 +511,8 @@ mod tests {
 
     #[test]
     fn captured_low_upward_drag_in_snow_keeps_hold_and_releases_when_lowered() {
-        let dir = testing::require_cat_frames!();
-        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+        testing::require_cat_frames!();
+        let bytes = testing::captured();
         for (snow_pt, dock, first_delta) in [
             (4, None, [3.9, -1.0]),
             (6, None, [3.9, -1.0]),
@@ -514,7 +520,11 @@ mod tests {
             (0, None, [0.0, -4.0]),
             (5, Some(Rect::new(56., 260., 272., 64.)), [3.9, -1.0]),
         ] {
-            let mut rig = Rig::new(Some(FrameSet::parse(bytes.clone()).unwrap()), snow_pt, dock);
+            let mut rig = Rig::new(
+                Some(FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap()),
+                snow_pt,
+                dock,
+            );
             let base = dock.map_or(324., |d| d.y);
             let snow_top = base - f64::from(snow_pt);
             let (origin, offset) = rig.press();

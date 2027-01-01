@@ -4,7 +4,7 @@ use crate::COL_W;
 use crate::{COLS, DOCK, SLOTS, Snow};
 use bytemuck::{Pod, Zeroable};
 use effects_core::{
-    Rect,
+    CatCoat, Rect,
     cat::{
         CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, REACH, Stage, State,
         Surface, purr::Sample,
@@ -21,6 +21,7 @@ mod bed;
 mod carry;
 mod dusting;
 mod frames;
+pub mod model;
 mod nest;
 mod perch;
 mod refuge;

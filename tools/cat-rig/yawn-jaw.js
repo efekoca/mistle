@@ -96,6 +96,9 @@ function sheet(head, name, profile, rows) {
   return obj;
 }
 
+// How much of the lips' own colour the rim of the throat takes.
+export const lipCover = (s, t) => Math.max(curve(0.77, 0.99, Math.abs(s)), curve(0.75, 0.99, t), curve(0.115, 0, t));
+
 function tint(obj, fn) {
   const { uv, color } = obj.geometry.attributes;
   const c = new Color();
@@ -175,10 +178,7 @@ export function yawnJaw(cat) {
         base = new Color(0x923551);
       tint(throat, (c, s, t) => {
         c.copy(base).lerp(inner, curve(0.02, 0.78, t));
-        c.lerp(
-          cat.mouth.material.color,
-          Math.max(curve(0.77, 0.99, Math.abs(s)), curve(0.75, 0.99, t), curve(0.115, 0, t)),
-        );
+        c.lerp(cat.mouth.material.color, lipCover(s, t));
       });
       coat = cat.coat;
     }

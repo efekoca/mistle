@@ -1,5 +1,6 @@
-//! Transparent captures from the 3D rig. The live schedule, not a video
-//! clock, selects the pose. Each capture includes its own support and hit data.
+//! The poses of the 3D rig. The live schedule, not a video clock, selects one. Each holds its own support and hit
+//! data, so that nothing has to look at the picture.
+use super::model::{Mesh, Model, Posed, floats, inflate, take, uint};
 use super::*;
 use effects_core::{
     cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
@@ -24,8 +25,10 @@ static TIMING: LazyLock<CatTiming> = LazyLock::new(CatTiming::desktop);
 pub(super) const WIDTH: usize = 224;
 pub(super) const HEIGHT: usize = 144;
 pub(super) const BASE: f32 = 55.;
-const BYTES: usize = WIDTH * HEIGHT * 8;
-const WITH_FOREGROUND: usize = WIDTH * HEIGHT * 12;
+/// The cover of snow: when each grain of it arrives, in two pixels for each point.
+const BYTES: usize = WIDTH * HEIGHT * 4;
+/// Numbers that each frame holds besides its movement.
+const METADATA: usize = 37;
 pub(super) const TRACKS: &[&str] = &[
     "rest",
     "front",
@@ -198,9 +201,12 @@ struct Capture {
     shift: f32,
     travel: f32,
     socket: [f32; 2],
+    /// Fur next to the floor: its left and right in pixels, and how high it ends in points.
+    crest: [[f32; 3]; 4],
+    /// Where the runs of its solid points begin.
+    solid: usize,
     reference: usize,
     stream: Range<usize>,
-    crest: Option<[[f32; 3]; 4]>,
 }
 
 impl Capture {
@@ -232,7 +238,7 @@ impl Capture {
     }
 }
 
-/// One coat, either read into memory or mapped by the platform.
+/// The whole cat, either read into memory or mapped by the platform.
 pub type Bytes = Box<dyn Deref<Target = [u8]> + Send>;
 
 pub struct FrameSet {
@@ -240,84 +246,114 @@ pub struct FrameSet {
     bytes: Bytes,
     tracks: BTreeMap<&'static str, Range<usize>>,
     poses: Vec<Capture>,
+    /// For each row of points the number of edges, then where the solid runs begin and end.
+    solid: Vec<u8>,
+    /// Where the fur begins and ends on each row of pixels.
+    edges: Vec<u8>,
+    pub(super) model: Model,
+    /// Until the platform has it on the GPU.
+    pub(super) mesh: Option<Mesh>,
     decoder: codec::Decoder,
-    pixels: Vec<u8>,
+    snow: Vec<u8>,
     current: Option<usize>,
     motion: Motion,
 }
 
-fn take<'a>(input: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
-    let (item, tail) = input.split_at_checked(count)?;
-    *input = tail;
-    Some(item)
-}
-
-fn uint(input: &mut &[u8]) -> Option<usize> {
-    Some(u32::from_le_bytes(take(input, 4)?.try_into().ok()?) as usize)
-}
-
 impl FrameSet {
-    pub(super) const MAX_BYTES: usize = 80 << 20;
-    pub(super) const MIN_BYTES: usize =
-        Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
-    pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D19";
+    pub(super) const MAX_BYTES: usize = 32 << 20;
+    pub(super) const MIN_BYTES: usize = 4 << 10;
+    /// The cover of snow in pixels.
+    pub const SIZE: [usize; 2] = [WIDTH, HEIGHT];
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D20";
 
-    /// Index one coat without inflating it. Each seek needs at most one
-    /// independent reference and one delta, even when playing backwards.
-    pub fn parse(bytes: impl Deref<Target = [u8]> + Send + 'static) -> Option<Self> {
-        Self::open(Box::new(bytes))
+    pub fn parse(bytes: impl Deref<Target = [u8]> + Send + 'static, coat: CatCoat) -> Option<Self> {
+        Self::open(Box::new(bytes), coat)
     }
 
-    pub(super) fn open(bytes: Bytes) -> Option<Self> {
+    /// Each seek needs at most one independent cover of snow and one delta, even when playing backwards.
+    pub(super) fn open(bytes: Bytes, coat: CatCoat) -> Option<Self> {
         if !(Self::MIN_BYTES..=Self::MAX_BYTES).contains(&bytes.len()) {
             return None;
         }
         let mut input = bytes.strip_prefix(Self::SIGNATURE)?;
+        let list = inflate(&mut input, TRACKS.len() * 16)?;
         let mut tracks = BTreeMap::new();
-        let mut poses = Vec::new();
-        for &name in TRACKS {
-            let label = take(&mut input, 12)?;
-            let count = uint(&mut input)?;
+        let mut frames = 0;
+        for (&name, mut entry) in TRACKS.iter().zip(list.chunks_exact(16)) {
+            let label = take(&mut entry, 12)?;
+            let count = uint(&mut entry)?;
             if !label.starts_with(name.as_bytes())
                 || label[name.len()..].iter().any(|&b| b != 0)
                 || !(1..=512).contains(&count)
             {
                 return None;
             }
-            let first = poses.len();
-            tracks.insert(name, first..first + count);
-            for index in 0..count {
-                let mut m = [0f32; 25];
-                for v in &mut m {
-                    *v = f32::from_le_bytes(take(&mut input, 4)?.try_into().ok()?);
-                    if !v.is_finite() || v.abs() > 64. {
-                        return None;
-                    }
-                }
+            tracks.insert(name, frames..frames + count);
+            frames += count;
+        }
+        let metadata = inflate(&mut input, frames * METADATA * 4)?;
+        let solid = inflate(&mut input, frames * PICTURE[1] * (PICTURE[0] + 2))?;
+        let edges = inflate(&mut input, frames * HEIGHT * 2)?;
+        let ordered = |pair: &[u8]| pair[0] <= pair[1] && usize::from(pair[1]) <= WIDTH;
+        if tracks.len() != TRACKS.len()
+            || metadata.len() != frames * METADATA * 4
+            || edges.len() != frames * HEIGHT * 2
+            || !edges.chunks_exact(2).all(ordered)
+        {
+            return None;
+        }
+        let track = |id: &str| tracks.get(id).cloned().unwrap_or_default();
+        let lengths = TRACKS.iter().map(|&id| track(id).len());
+        let (model, mesh) = Model::read(&mut input, coat, frames, track, lengths)?;
+
+        let sizes = inflate(&mut input, frames * 4)?;
+        let mut sizes = sizes.as_slice();
+        let mut metadata = metadata.as_slice();
+        let mut runs = solid.as_slice();
+        let mut poses: Vec<Capture> = Vec::with_capacity(frames);
+        for &name in TRACKS {
+            let range = track(name);
+            for index in 0..range.len() {
+                let m: [f32; METADATA] = floats(&mut metadata)?;
+                let (body, crest) = m.split_at(25);
                 let weights: [f32; 4] = m[8..12].try_into().ok()?;
                 let fit: [f32; 3] = m[18..21].try_into().ok()?;
-                let n = uint(&mut input)?;
                 let load: f32 = weights.iter().sum();
                 let floating = load <= 1e-5 && (fall::airborne(name) || running(name));
                 let standing = (load - 1.).abs() <= 1e-5 && !fall::airborne(name);
-                if weights.iter().any(|&v| v < 0.)
+                if body.iter().any(|v| v.abs() > 64.)
+                    || crest.iter().any(|v| !(0. ..=WIDTH as f32).contains(v))
+                    || weights.iter().any(|&v| v < 0.)
                     || !(floating || standing)
                     || fit.iter().any(|v| !(0.5..=1.).contains(v))
                     || !(0. ..=9.).contains(&m[21])
                     || !(0. ..=1.).contains(&m[22])
-                    || !(codec::MIN_STREAM..=Self::decoded_size(name)).contains(&n)
                 {
+                    return None;
+                }
+                let first = solid.len() - runs.len();
+                for _ in 0..PICTURE[1] {
+                    let count = usize::from(take(&mut runs, 1)?[0]);
+                    let ends = take(&mut runs, count)?;
+                    if count % 2 != 0
+                        || !ends.is_sorted()
+                        || ends.last().is_some_and(|&x| usize::from(x) > PICTURE[0])
+                    {
+                        return None;
+                    }
+                }
+                let size = uint(&mut sizes)?;
+                if !(codec::MIN_STREAM..=BYTES).contains(&size) {
                     return None;
                 }
                 let start = bytes.len() - input.len();
                 // The reference byte addresses the current block of 256 frames.
-                let reference = index / 256 * 256 + usize::from(take(&mut input, n)?[0]);
-                if reference >= count {
+                let reference = index / 256 * 256 + usize::from(take(&mut input, size)?[0]);
+                if reference >= range.len() {
                     return None;
                 }
                 poses.push(Capture {
-                    phase: index as f64 / (count - 1).max(1) as f64,
+                    phase: index as f64 / (range.len() - 1).max(1) as f64,
                     feet: std::array::from_fn(|i| [m[2 * i], m[2 * i + 1]]),
                     weights,
                     centers: std::array::from_fn(|i| [m[12 + 2 * i], m[13 + 2 * i]]),
@@ -325,41 +361,63 @@ impl FrameSet {
                     shift: m[21],
                     travel: m[22],
                     socket: [m[23], m[24]],
-                    reference: first + reference,
-                    stream: start..start + n,
-                    crest: None,
+                    crest: std::array::from_fn(|i| std::array::from_fn(|k| crest[3 * i + k])),
+                    solid: first,
+                    reference: range.start + reference,
+                    stream: start..start + size,
                 });
             }
             // A group may refer forward to its middle frame, but chains
             // and cycles would invalidate the constant-time seek bound.
-            for pose in &poses[first..] {
+            for pose in &poses[range] {
                 if poses[pose.reference].reference != pose.reference {
                     return None;
                 }
             }
         }
-        if !input.is_empty() {
+        if !(input.is_empty() && sizes.is_empty() && runs.is_empty()) {
             return None;
         }
-        poses.shrink_to_fit();
         Some(Self {
             source: None,
             bytes,
             tracks,
             poses,
+            solid,
+            edges,
+            model,
+            mesh: Some(mesh),
             decoder: codec::Decoder::new(),
-            pixels: Vec::with_capacity(WITH_FOREGROUND),
+            snow: vec![0; BYTES],
             current: None,
             motion: Motion::default(),
         })
     }
 
-    pub(super) fn decoded_size(track: &str) -> usize {
-        if track == "cradle" {
-            WITH_FOREGROUND
-        } else {
-            BYTES
-        }
+    /// Works out the picture of a pose that nothing plays. Tells how far its middle is from her anchor.
+    #[cfg(feature = "test-support")]
+    pub fn still(&self, pose: (&'static str, f64), density: f32, out: &mut Posed) -> f32 {
+        let index = self.index(pose);
+        self.model
+            .pose(index, density, false, pose.0 == "cradle", out);
+        self.poses[index].shift
+    }
+
+    /// Where her fur begins and ends there, on each row of a picture with two pixels for each point.
+    #[cfg(feature = "test-support")]
+    pub fn outline(&self, pose: (&'static str, f64)) -> impl Iterator<Item = [usize; 2]> {
+        let ends = &self.edges[self.index(pose) * HEIGHT * 2..][..HEIGHT * 2];
+        ends.chunks_exact(2).map(|p| [p[0], p[1]].map(usize::from))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn tracks(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        TRACKS.iter().map(|&id| (id, self.tracks[id].len()))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn mesh(&self) -> Option<&Mesh> {
+        self.mesh.as_ref()
     }
 
     // The painted pose already contains the weight shift. Over a drift,
@@ -452,13 +510,6 @@ impl FrameSet {
         range.start + ((range.len() - 1) as f64 * t.clamp(0., 1.)).round() as usize
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn still(&mut self, track: &'static str, phase: f64) -> (&[u8], [usize; 2], [f32; 2]) {
-        let shift = self.select((track, phase), false).unwrap().shift;
-        let origin = [WIDTH as f32 / 2. + 2. * shift, 2. * BASE];
-        (&self.pixels[..WIDTH * HEIGHT * 4], [WIDTH, HEIGHT], origin)
-    }
-
     fn select(&mut self, pose @ (track, _): Pose, raised: bool) -> Option<&Capture> {
         let index = self.index(pose);
         let capture = &self.poses[index];
@@ -483,24 +534,13 @@ impl FrameSet {
         } else {
             index
         };
-        if self.current != Some(key) {
+        // Without its shadow it lies under the same snow.
+        if self.current.map(|key| key % self.poses.len()) != Some(index) {
             self.current = None;
-            self.pixels.resize(Self::decoded_size(track), 0);
             self.decoder
-                .decode(&self.bytes, &self.poses, index, &mut self.pixels)?;
-            if lift_shadow {
-                // scene.js paints the contact pads as a black alpha matte
-                // at the floor. Even the black coat has coloured soles.
-                const FLOOR: usize = BASE as usize * 2;
-                let strip = (FLOOR - 4) * WIDTH * 4..(FLOOR + 4) * WIDTH * 4;
-                for texel in self.pixels[strip].chunks_exact_mut(4) {
-                    if texel[..3] == [0; 3] {
-                        texel[3] = 0;
-                    }
-                }
-            }
-            self.current = Some(key);
+                .decode(&self.bytes, &self.poses, index, &mut self.snow)?;
         }
+        self.current = Some(key);
         Some(capture)
     }
 }
@@ -1831,6 +1871,13 @@ pub(super) fn jump(ms: f64) -> Pose {
 }
 
 impl Cat {
+    /// Once the platform has the meshes and the pigment on the GPU.
+    pub fn release_mesh(&mut self) {
+        if let Some(frames) = &mut self.drawing.frames {
+            frames.mesh = None;
+        }
+    }
+
     pub fn set_frames(&mut self, mut frames: Option<FrameSet>) {
         if let (Some(old), Some(new)) = (&mut self.drawing.frames, &mut frames) {
             // A coat can finish loading halfway through a gesture. Transfer
@@ -1853,9 +1900,10 @@ impl Drawing {
     // outline (including swing) instead of clamping a joint inside the fur.
     // Only the downhill end of each scanline can set a new low point.
     pub(super) fn keep_paws_above(&mut self, floor: f32) {
-        let Some((_, pixels)) = self.preview_frame() else {
+        let Some((frames, index)) = self.shown() else {
             return;
         };
+        let ends = &frames.edges[index * HEIGHT * 2..][..HEIGHT * 2];
         let quad = self.vertices();
         let top = quad[0].world[1];
         let dx = (quad[1].world[1] - top) / WIDTH as f32;
@@ -1863,24 +1911,14 @@ impl Drawing {
         let clearance = floor - self.uniforms.anchor[1];
         let mut low = clearance;
         let edge = dx.max(0.) * WIDTH as f32;
-        for (y, row) in pixels[..WIDTH * HEIGHT * 4]
-            .chunks_exact(WIDTH * 4)
-            .enumerate()
-            .rev()
-        {
+        for (y, ends) in ends.chunks_exact(2).enumerate().rev() {
             let line = top + (y + 1) as f32 * dy;
             if line + edge <= low {
                 break;
             }
-            let mut texels = row.chunks_exact(4);
-            let covered = |p: &[u8]| p[3] >= 128 && p[..3] != [0; 3];
-            let x = if dx > 0. {
-                texels.rposition(covered).map(|i| i + 1)
-            } else {
-                texels.position(covered)
-            };
-            if let Some(x) = x {
-                low = low.max(line + dx * x as f32);
+            if ends[0] < ends[1] {
+                let x = ends[usize::from(dx > 0.)];
+                low = low.max(line + dx * f32::from(x));
             }
         }
         if low > clearance {
@@ -1890,95 +1928,16 @@ impl Drawing {
 
     // The snow is drawn over the resident. Hide hollows only directly under
     // grounded paws or body segments, never across open snow between legs.
-    // Cache up to four fur spans [left_tx, right_tx, lift_half_pt] per pose.
-    pub(super) fn crest_contact(&mut self) -> [[f32; 4]; 4] {
+    pub(super) fn crest_contact(&self) -> [[f32; 4]; 4] {
         let u = &self.uniforms;
         if u.slot >= SLOTS as u32 || self.count == 0 || u.land_t < 1. {
             return [[0.; 4]; 4];
         }
         let slot = (u.slot + 1) as f32;
-        let Some(f) = self.frames.as_mut() else {
+        let Some((frames, index)) = self.shown() else {
             return [[0.; 4]; 4];
         };
-        let Some(current) = f.current else {
-            return [[0.; 4]; 4];
-        };
-        let Some(pose) = f.poses.get_mut(current) else {
-            return [[0.; 4]; 4];
-        };
-        let spans = *pose.crest.get_or_insert_with(|| {
-            let base = 2 * BASE as usize;
-            let scan = |y0: usize, y1: usize, skip: &[u8; WIDTH]| {
-                let mut low = [0u8; WIDTH];
-                let mut alpha = [0u8; WIDTH];
-                for y in y0..y1 {
-                    let row = &f.pixels[y * WIDTH * 4..(y + 1) * WIDTH * 4];
-                    for (x, p) in row.chunks_exact(4).enumerate() {
-                        if skip[x] == 0 && p[..3] != [0; 3] {
-                            alpha[x] = alpha[x].max(p[3]);
-                            if p[3] >= 64 {
-                                low[x] = y as u8;
-                            }
-                        }
-                    }
-                }
-                let mut out = Vec::new();
-                let mut i = 0;
-                while i < WIDTH {
-                    if low[i] > 0 {
-                        let mut j = i;
-                        let mut max_y = 0u8;
-                        while j < WIDTH && low[j] > 0 {
-                            max_y = max_y.max(low[j]);
-                            j += 1;
-                        }
-                        let left = if i == 0 {
-                            0.
-                        } else {
-                            let a0 = f32::from(alpha[i - 1]);
-                            let a1 = f32::from(alpha[i]);
-                            (i as f32 - 0.5) + (64. - a0) / (a1 - a0).max(1.)
-                        };
-                        let right = if j == WIDTH {
-                            WIDTH as f32
-                        } else {
-                            let a0 = f32::from(alpha[j - 1]);
-                            let a1 = f32::from(alpha[j]);
-                            (j as f32 - 0.5) + (a0 - 64.) / (a0 - a1).max(1.)
-                        };
-                        let bottom = base.saturating_sub(usize::from(max_y) + 1) as f32 * 0.5;
-                        out.push([left, right, bottom]);
-                        i = j;
-                    } else {
-                        i += 1;
-                    }
-                }
-                (low, out)
-            };
-            let (low, mut runs) = scan(base - 7, base + 4, &[0; WIDTH]);
-            let merge = |list: &mut Vec<[f32; 3]>, limit: usize| {
-                while list.len() > limit {
-                    let k = (0..list.len() - 1)
-                        .min_by(|&a, &b| {
-                            (list[a + 1][0] - list[a][1]).total_cmp(&(list[b + 1][0] - list[b][1]))
-                        })
-                        .unwrap();
-                    list[k] = [list[k][0], list[k + 1][1], list[k][2].min(list[k + 1][2])];
-                    list.remove(k + 1);
-                }
-            };
-            merge(&mut runs, 4);
-            if runs.len() < 4 {
-                let (_, mut upper) = scan(base - 15, base - 7, &low);
-                merge(&mut upper, 4 - runs.len());
-                runs.extend(upper);
-            }
-            let mut result = [[0.; 3]; 4];
-            for (dst, src) in result.iter_mut().zip(runs) {
-                *dst = src;
-            }
-            result
-        });
+        let spans = frames.poses[index].crest;
         let start = u.anchor[0] + self.vertices[0].world[0];
         let dx = (self.vertices[1].world[0] - self.vertices[0].world[0]) / WIDTH as f32;
         spans.map(|[left, right, bottom]| {
@@ -1991,10 +1950,31 @@ impl Drawing {
         })
     }
 
-    /// An index is stable only for the lifetime of its coat.
+    /// The frames and the place of the pose among them.
+    pub(super) fn shown(&self) -> Option<(&FrameSet, usize)> {
+        let frames = self.frames.as_ref()?;
+        Some((frames, frames.current? % frames.poses.len()))
+    }
+
+    /// A number for the picture and its cover of snow. It is stable only for the lifetime of its coat.
     pub fn preview_frame(&self) -> Option<(usize, &[u8])> {
         let frames = self.frames.as_ref()?;
-        Some((frames.current?, &frames.pixels))
+        Some((frames.current?, &frames.snow))
+    }
+
+    /// Works out the picture, with `density` pixels for each of its points.
+    pub fn pose(&self, density: f32, out: &mut Posed) -> Option<()> {
+        let (frames, index) = self.shown()?;
+        let raised = frames.current != Some(index);
+        frames
+            .model
+            .pose(index, density, raised, self.count == 3, out);
+        Some(())
+    }
+
+    /// What the GPU keeps of her, until it is released.
+    pub fn mesh(&self) -> Option<&Mesh> {
+        self.frames.as_ref()?.mesh.as_ref()
     }
 
     #[cfg(test)]
@@ -2004,8 +1984,7 @@ impl Drawing {
 
     #[cfg(test)]
     pub(super) fn current_pose(&self) -> Option<Pose> {
-        let frames = self.frames.as_ref()?;
-        let index = frames.current?;
+        let (frames, index) = self.shown()?;
         frames
             .tracks
             .iter()
@@ -2016,18 +1995,15 @@ impl Drawing {
     /// The solid points of the picture as it is drawn at `anchor`.
     pub(super) fn outline(&self, anchor: [f64; 2]) -> Option<Outline> {
         const _: () = assert!(WIDTH == 2 * PICTURE[0] && HEIGHT == 2 * PICTURE[1]);
-        let (_, pixels) = self.preview_frame()?;
-        // The shadow under the paws is fainter than this.
-        let solid = |x: usize, y: usize| pixels[4 * (y * WIDTH + x) + 3] >= 192;
-        let rows = std::array::from_fn(|y| {
-            (0..PICTURE[0]).fold(0, |row, x| {
-                let [x2, y2] = [2 * x, 2 * y];
-                let whole = solid(x2, y2)
-                    && solid(x2 + 1, y2)
-                    && solid(x2, y2 + 1)
-                    && solid(x2 + 1, y2 + 1);
-                row | u128::from(whole) << x
-            })
+        let (frames, index) = self.shown()?;
+        let mut runs = &frames.solid[frames.poses[index].solid..];
+        let rows = std::array::from_fn(|_| {
+            let (&count, rest) = runs.split_first().unwrap_or((&0, &[]));
+            let (ends, rest) = rest.split_at(usize::from(count));
+            runs = rest;
+            ends.chunks_exact(2)
+                .flat_map(|run| run[0]..run[1])
+                .fold(0, |row, x| row | 1u128 << x)
         });
         let [corner, right, down] = [0, 1, 2].map(|i| self.vertices[i].world.map(f64::from));
         let axis = |end: [f64; 2], n: usize| [0, 1].map(|i| (end[i] - corner[i]) / n as f64);
@@ -2200,8 +2176,7 @@ impl Drawing {
             {
                 self.vertices[first + i] = Vertex {
                     world: world([x * 0.5 - WIDTH as f32 * 0.25, y * 0.5 - BASE]),
-                    // The shared cat shader addresses the atlas in thirds of a texel.
-                    atlas: [x / 3., (y + layer as f32 * HEIGHT as f32) / 3.],
+                    atlas: [x / WIDTH as f32, y / HEIGHT as f32],
                     opacity: if layer == 1 { dusting } else { 1. },
                     feather: if layer == 1 { 1. } else { 0. },
                 };
@@ -2624,20 +2599,15 @@ pub(super) mod tests {
     }
 
     pub(in crate::cat) fn corrupt_rest() -> FrameSet {
-        let mut data = crate::cat::testing::fixture();
-        let key = FrameSet::parse(crate::cat::testing::fixture())
-            .unwrap()
-            .poses[1]
-            .stream
-            .start;
+        let mut data = testing::fixture();
+        let key = testing::fixture_frames().poses[1].stream.start;
         data[key + 19] ^= 1;
-        FrameSet::parse(data).unwrap()
+        FrameSet::parse(data, CatCoat::Ginger).unwrap()
     }
 
     #[test]
     fn random_seeks_use_one_clean_reference_for_both_shadow_keys() {
-        let mut set = crate::cat::testing::fixture_frames();
-        let shadow = 2 * BASE as usize * WIDTH * 4 + 3;
+        let mut set = testing::fixture_frames();
         for (t, raised, value) in [
             (1., false, 92),
             (0., true, 93),
@@ -2648,20 +2618,14 @@ pub(super) mod tests {
             set.select(("rest", t), raised).unwrap();
             let key = set.index(("rest", t)) + usize::from(raised) * set.poses.len();
             assert_eq!(set.current, Some(key));
-            assert_eq!(set.pixels[..4], [value; 4]);
-            assert_eq!(set.pixels[shadow], if raised { 0 } else { 80 });
+            assert_eq!(set.snow[..4], [value; 4]);
         }
-        set.select(("cradle", 0.), false).unwrap();
-        assert_eq!(set.pixels.len(), WITH_FOREGROUND);
-        set.select(("rest", 1.), false).unwrap();
-        assert_eq!(set.pixels.len(), BYTES);
-        assert_eq!(set.pixels[0], 92);
     }
 
     #[test]
     fn resting_contact_follows_the_captured_pose_and_releases_only_once() {
         let mut drawing = Drawing {
-            frames: Some(crate::cat::testing::fixture_frames()),
+            frames: Some(testing::fixture_frames()),
             ..Drawing::default()
         };
         let slot = PawSlot::Window(27);
@@ -2717,32 +2681,35 @@ pub(super) mod tests {
 
     #[test]
     fn changing_coat_retains_the_step_and_its_support() {
-        let dir = crate::cat::testing::require_cat_frames!();
-        let coat = |name: &str| {
-            let data = std::fs::read(dir.join(format!("{name}.mcat"))).unwrap();
-            Some(FrameSet::parse(data).unwrap())
-        };
+        testing::require_cat_frames!();
         let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
-        cat.set_frames(coat("black"));
+        cat.set_frames(Some(testing::load_coat(CatCoat::Black)));
         let mut f = held(State::Walk);
         f.stage = Stage::Clip;
         f.local_ms = 392.;
         cat.drawing.update(&f, 144.);
         f.state = State::Petted;
-        for (name, elapsed) in [("white", 41.), ("ginger", 85.), ("grey", 185.)] {
+        let (mut before, mut after) = (Posed::default(), Posed::default());
+        for (coat, elapsed) in [
+            (CatCoat::White, 41.),
+            (CatCoat::Ginger, 85.),
+            (CatCoat::Grey, 185.),
+        ] {
             f.local_ms = elapsed;
             cat.drawing.update(&f, 144.);
-            let (index, pixels) = cat.drawing.preview_frame().unwrap();
-            let pixels = pixels.to_vec();
+            let index = cat.drawing.preview_frame().unwrap().0;
+            cat.drawing.pose(2., &mut before);
             let u = &cat.drawing.uniforms;
             let contact = (u.paws, u.weights);
-            cat.set_frames(coat(name));
+            cat.set_frames(Some(testing::load_coat(coat)));
             assert!(cat.drawing.preview_frame().is_none());
             cat.drawing.update(&f, 144.);
-            let (next, fresh) = cat.drawing.preview_frame().unwrap();
-            assert_eq!(index, next, "{name} changed the pose");
-            assert!(pixels != fresh, "still showing the previous coat");
+            let next = cat.drawing.preview_frame().unwrap().0;
+            assert_eq!(index, next, "{coat:?} changed the pose");
+            cat.drawing.pose(2., &mut after);
+            assert!(before.bones == after.bones && before.moves == after.moves);
+            assert!(before != after, "still showing the previous coat");
             let u = &cat.drawing.uniforms;
             assert_eq!((u.paws, u.weights), contact);
         }
@@ -2750,13 +2717,10 @@ pub(super) mod tests {
 
     #[test]
     fn captured_steps_keep_the_body_level_over_a_snow_ridge() {
-        let dir = crate::cat::testing::require_cat_frames!();
+        testing::require_cat_frames!();
         let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
         let mut drawing = Drawing {
-            frames: Some(crate::cat::testing::load_coat(
-                &dir,
-                effects_core::CatCoat::Black,
-            )),
+            frames: Some(testing::load_coat(CatCoat::Black)),
             ..Drawing::default()
         };
         let banks: Vec<_> = (0..21)
@@ -2886,28 +2850,54 @@ pub(super) mod tests {
 
     #[test]
     fn invalid_captures_cannot_escape_a_frame_or_introduce_nan_contacts() {
-        let data = crate::cat::testing::fixture();
-        assert!(FrameSet::parse(data.clone()).is_some());
-        for n in [0, 8, 23, 24, 96, 108, 124, data.len() - 1] {
-            assert!(FrameSet::parse(data[..n].to_vec()).is_none());
+        let parse = |data: Vec<u8>| FrameSet::parse(data, CatCoat::Ginger);
+        let data = testing::fixture();
+        let set = parse(data.clone()).unwrap();
+        // Where each packed section begins, and where the covers of snow do.
+        let first = set.poses[0].stream.start;
+        let mut sections = vec![];
+        let mut at = FrameSet::SIGNATURE.len();
+        while at < first {
+            sections.push(at);
+            at += 8 + u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
         }
-        for offset in [0, 8, 20, 24, 56, 96, 108, 112, 116, 124, 128] {
+        assert_eq!((at, sections.len()), (first, 21));
+        for (i, &at) in sections.iter().enumerate() {
+            for n in [at, at + 4, at + 8, at + 9] {
+                assert!(parse(data[..n].to_vec()).is_none());
+            }
             let mut bad = data.clone();
-            bad[offset..offset + 4].fill(255);
-            assert!(FrameSet::parse(bad).is_none());
+            bad[at..at + 4].fill(255);
+            assert!(parse(bad).is_none(), "section {i}");
+            // The pictures of the other coats are only passed over.
+            let mut bad = data.clone();
+            bad[at + 4..at + 8].fill(255);
+            assert_eq!(parse(bad).is_none(), !(14..20).contains(&i), "section {i}");
         }
-        let mut oversized = data.clone();
-        oversized[96..100].copy_from_slice(&1.5f32.to_le_bytes());
-        assert!(FrameSet::parse(oversized).is_none());
-        let set = FrameSet::parse(data.clone()).unwrap();
+        for n in [0, 7, first, data.len() - 1] {
+            assert!(parse(data[..n].to_vec()).is_none());
+        }
+        // Any number of a pose that could carry her off the picture.
+        let end = sections[2];
+        let metadata = miniz_oxide::inflate::decompress_to_vec_zlib(&data[sections[1] + 8..end]);
+        let metadata = metadata.unwrap();
+        for i in 0..METADATA {
+            for bad in [f32::NAN, f32::INFINITY, -65., 225.] {
+                let mut metadata = metadata.clone();
+                metadata[4 * i..4 * i + 4].copy_from_slice(&bad.to_le_bytes());
+                let packed = testing::section(&metadata);
+                let bad = [&data[..sections[1]], &packed, &data[end..]].concat();
+                assert!(parse(bad).is_none(), "number {i}");
+            }
+        }
         let key = set.poses[1].stream.start;
         let mut cycle = data.clone();
         cycle[key] = 0;
-        assert!(FrameSet::parse(cycle).is_none());
+        assert!(parse(cycle).is_none());
         for start in [set.poses[0].stream.start, key] {
             let mut broken = data.clone();
             broken[start + 19] ^= 1;
-            let mut set = FrameSet::parse(broken).unwrap();
+            let mut set = parse(broken).unwrap();
             assert!(set.select(("wake", 0.), false).is_some());
             assert!(set.select(("rest", 0.), false).is_none());
             assert!(set.current.is_none());
@@ -2942,8 +2932,8 @@ pub(super) mod tests {
 
     #[test]
     fn interruption_in_the_air_leaves_the_contact_shadow_on_the_ground() {
-        let dir = crate::cat::testing::require_cat_frames!();
-        let mut frames = crate::cat::testing::load_coat(&dir, effects_core::CatCoat::Black);
+        testing::require_cat_frames!();
+        let mut frames = testing::load_coat(CatCoat::Black);
         for pose in [
             ("walk", 0.3),
             ("plantWalk", 0.4),
@@ -2951,22 +2941,17 @@ pub(super) mod tests {
             ("rest", 0.),
         ] {
             frames.select(pose, false).unwrap();
-            let ground = frames.pixels.clone();
             let index = frames.current;
+            let ground = frames.posed(pose, false);
             frames.select(pose, true).unwrap();
             assert_ne!(index, frames.current);
-            let mut removed = 0;
-            for (from, to) in ground.chunks_exact(4).zip(frames.pixels.chunks_exact(4)) {
-                if from != to {
-                    assert_eq!(from[..3], [0; 3]);
-                    assert_eq!(to, [0; 4]);
-                    removed += 1;
-                }
-            }
-            assert!(removed > 100);
+            let mut raised = frames.posed(pose, true);
+            assert!(ground.shadows > 0 && raised.pads.is_empty());
+            raised.pads.clone_from(&ground.pads);
+            raised.shadows = ground.shadows;
+            assert!(raised == ground, "{pose:?}");
             frames.select(pose, false).unwrap();
             assert_eq!(index, frames.current);
-            assert!(ground == frames.pixels);
         }
     }
 
@@ -3105,13 +3090,10 @@ pub(super) mod tests {
 
     #[test]
     fn the_pointer_can_reach_a_crouching_tail_even_on_a_heap() {
-        let dir = testing::require_cat_frames!();
+        testing::require_cat_frames!();
         let mut snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
-        cat.set_frames(Some(testing::load_coat(
-            &dir,
-            effects_core::CatCoat::Ginger,
-        )));
+        cat.set_frames(Some(testing::load_coat(CatCoat::Ginger)));
         let mut frame = held(State::Crouch);
         cat.state = frame.state;
         for (facing, height, lift) in [(Facing::Right, 0, 0.), (Facing::Left, 70, 64.)] {
@@ -3146,7 +3128,7 @@ pub(super) mod tests {
             ..cat.step(&snow, None, &Visit::default(), &Plow::default())
         };
         let mut drawing = Drawing {
-            frames: Some(crate::cat::testing::fixture_frames()),
+            frames: Some(testing::fixture_frames()),
             ..Drawing::default()
         };
         for facing in [Facing::Right, Facing::Left] {
@@ -3158,18 +3140,15 @@ pub(super) mod tests {
             assert_eq!(drawing.uniforms.paws[0], sign as f32 * 11.);
             assert_eq!(drawing.uniforms.weights, [0.5, 0., 0.5, 0.]);
             assert_eq!(drawing.vertices()[0].world[0], -56. * sign as f32);
-            assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
-            assert_eq!(drawing.preview_frame().unwrap().1[0], 93);
+            assert_eq!(drawing.preview_frame().unwrap().1[..4], [93; 4]);
             assert_eq!(drawing.vertices().len(), 8);
         }
         f.state = State::Bat;
         f.stage = Stage::Clip;
         drawing.update(&f, 144.);
-        assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
         assert_eq!(drawing.contact.socket, Some([-21., -8.]));
         f.state = State::Hug;
         drawing.update(&f, 144.);
-        assert_eq!(drawing.preview_frame().unwrap().1.len(), WITH_FOREGROUND);
         assert_eq!(drawing.vertices().len(), 12);
         assert_eq!(drawing.contact.insert, Some(12));
         f.local_ms = 6440.;
@@ -3178,7 +3157,7 @@ pub(super) mod tests {
         assert!(drawing.contact.insert.is_none());
         f.local_ms += 1.;
         drawing.update(&f, 144.);
-        assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
+        assert_eq!(drawing.vertices().len(), 8);
         assert!(drawing.contact.socket.is_none());
     }
 
@@ -3224,7 +3203,7 @@ pub(super) mod tests {
 
     #[test]
     fn seated_life_clips_keep_fixed_sitting_support_over_a_snow_ridge() {
-        let mut set = crate::cat::testing::fixture_frames();
+        let mut set = testing::fixture_frames();
         let rest = &set.poses[set.tracks["rest"].start];
         let expected = (rest.feet.map(|p| p[0] - rest.shift), rest.weights);
         // Simulate lifted forepaw (wash), lifted hind paw (scratch), and shifted

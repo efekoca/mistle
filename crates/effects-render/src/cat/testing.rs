@@ -1,28 +1,32 @@
-use super::{Cat, FrameSet, assets, frames};
+use super::{Cat, FrameSet, assets, frames, model};
 use effects_core::{CatCoat, objects::CatTarget};
-use std::iter::{once, repeat_n};
-use std::path::{Path, PathBuf};
+use miniz_oxide::deflate::compress_to_vec_zlib;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
-const COATS: [CatCoat; 4] = [
-    CatCoat::Ginger,
-    CatCoat::Grey,
-    CatCoat::Black,
-    CatCoat::White,
-];
-
-/// Synthetic MCAT3D19 frame set with all 130 tracks for tests that do not inspect real renders.
+/// A synthetic cat with all 130 tracks, for tests that do not inspect the real one: a grey block.
 pub fn fixture() -> Vec<u8> {
     static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(synthetic);
     FIXTURE.clone()
 }
 
+/// The block in points: its left and right, its top and bottom.
+const BLOCK: [[u8; 2]; 2] = [[42, 72], [23, 47]];
+
+pub(super) fn section(data: &[u8]) -> Vec<u8> {
+    let packed = compress_to_vec_zlib(data, 1);
+    let sizes = [packed.len() as u32, data.len() as u32];
+    [bytemuck::bytes_of(&sizes), &packed].concat()
+}
+
 fn synthetic() -> Vec<u8> {
-    let mut data = FrameSet::SIGNATURE.to_vec();
+    let (mut list, mut metadata, mut solid, mut edges) = (vec![], vec![], vec![], vec![]);
+    let (mut sizes, mut streams) = (vec![], vec![]);
+    let mut lengths = Vec::new();
     for &track in frames::TRACKS {
         let mut id = [0; 12];
         id[..track.len()].copy_from_slice(track.as_bytes());
-        data.extend(id);
+        list.extend(id);
         // Reach tracks divide by `range.len() - 1`; gait, pounce and climb interpolate root progress,
         // and tests look for a cat that stands still on the wall.
         let count = match track {
@@ -33,7 +37,8 @@ fn synthetic() -> Vec<u8> {
             "walk" => 81,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,
         };
-        data.extend(count.to_le_bytes());
+        list.extend(count.to_le_bytes());
+        lengths.push((track, count as usize));
         let [front_near, front_far] = if matches!(track, "loaf" | "curl" | "sleep") {
             [4., 4.]
         } else {
@@ -64,51 +69,52 @@ fn synthetic() -> Vec<u8> {
                 _ => 1.,
             };
             let [head, chest, hips] = [10., 5., -7.].map(|x| x * side);
-            for n in [
+            let body = [
                 front_near, foot_y, -4., foot_y, front_far, foot_y, -5., foot_y, weight, 0.,
                 weight, 0., head, -26., chest, -18., hips, -11., 0.75, 1., 1., 0., travel, 21.,
                 -8.,
-            ] {
-                data.extend(n.to_le_bytes());
+            ];
+            metadata.extend(body.into_iter().chain([0.; 12]).flat_map(f32::to_le_bytes));
+            let [[left, right], [top, bottom]] = BLOCK;
+            for y in 0..frames::HEIGHT as u8 {
+                let inside = (top..bottom).contains(&(y / 2));
+                let ends = if inside { [left, right] } else { [0; 2] };
+                edges.extend(ends.map(|x| 2 * x));
+                if y % 2 == 0 {
+                    solid.push(if inside { 2 } else { 0 });
+                    solid.extend(ends.into_iter().filter(|_| inside));
+                }
             }
-            let mut raw = vec![0; FrameSet::decoded_size(track) / (frames::WIDTH * 2)];
+            // One grey texel, and four on the crown with staggered arrivals, so that dusting and
+            // shedding run without real coats.
+            let mut raw = vec![0; 2 * frames::HEIGHT];
             raw[1] = 1;
             let reference = if track == "rest" { 1 } else { i };
             if i == reference {
-                // One grey pixel, a body around the head, chest and hips, a black contact shadow,
-                // and four crown snow-mask texels with staggered arrival thresholds so dusting and
-                // shedding run without real coats.
-                const BODY: usize = 60;
-                let rows = 46..94;
-                for row in rows.clone() {
-                    raw[2 * row] = 84;
-                    raw[2 * row + 1] = BODY as u8;
-                }
-                raw[2 * (frames::BASE as usize * 2) + 1] = 1;
-                let snow_row = 2 * (frames::HEIGHT + 40);
-                raw[snow_row] = 120;
-                raw[snow_row + 1] = 4;
-                for (grey, body, rest) in [
-                    (0, 0, [0; 5]),
-                    (93, 120, [0; 5]),
-                    (0, 0, [0, 0, 50, 50, 50]),
-                    (93, 255, [80, 255, 0, 0, 0]),
-                ] {
-                    let fur = rows
-                        .clone()
-                        .flat_map(|_| once(body).chain(repeat_n(0, BODY - 1)));
-                    raw.extend(once(grey).chain(fur).chain(rest));
-                }
+                raw[2 * 40] = 120;
+                raw[2 * 40 + 1] = 4;
+                raw.extend([0; 5]);
+                raw.extend([93, 0, 0, 0, 0]);
+                raw.extend([0, 0, 50, 50, 50]);
+                raw.extend([93, 255, 0, 0, 0]);
             } else {
                 let delta = if i == 0 { 0 } else { 255 };
                 raw.extend([0, delta, 0, delta]);
             }
-            let image = frames::codec::fixture_stream(reference as u8, &raw);
-            data.extend((image.len() as u32).to_le_bytes());
-            data.extend(image);
+            let stream = frames::codec::fixture_stream(reference as u8, &raw);
+            sizes.extend((stream.len() as u32).to_le_bytes());
+            streams.extend(stream);
         }
     }
-    data
+    let heading = [&list, &metadata, &solid, &edges].map(|data: &Vec<u8>| section(data));
+    [
+        FrameSet::SIGNATURE.to_vec(),
+        heading.concat(),
+        model::testing::block(&lengths, BLOCK.map(|ends| ends.map(f32::from))),
+        section(&sizes),
+        streams,
+    ]
+    .concat()
 }
 
 /// Where the head, the chest and the hips are on the screen.
@@ -120,18 +126,18 @@ pub fn parts(cat: &Cat, target: &CatTarget) -> [[f64; 2]; 3] {
 }
 
 pub fn fixture_frames() -> FrameSet {
-    FrameSet::parse(fixture()).expect("valid synthetic cat fixture")
+    FrameSet::parse(fixture(), CatCoat::Ginger).expect("valid synthetic cat fixture")
 }
 
-/// The rendered ginger coat when it's there, so the same test covers the real poses too.
+/// The real ginger cat when it's there, so the same test covers the real poses too.
 pub fn ginger_or_fixture() -> FrameSet {
-    let path = captures_path().join(assets::file(CatCoat::Ginger));
-    std::fs::read(path).map_or_else(
+    std::fs::read(captures_path()).map_or_else(
         |_| fixture_frames(),
-        |bytes| FrameSet::parse(bytes).expect("valid ginger.mcat"),
+        |bytes| FrameSet::parse(bytes, CatCoat::Ginger).expect("a valid cat"),
     )
 }
 
+/// Where the file of the real cat belongs.
 pub fn captures_path() -> PathBuf {
     std::env::var_os("MISTLE_CAT_CAPTURES")
         .filter(|v| !v.is_empty())
@@ -139,37 +145,31 @@ pub fn captures_path() -> PathBuf {
             || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/art/cat-3d"),
             PathBuf::from,
         )
+        .join(assets::FILE)
 }
 
-pub fn require_captures(test: &str, force: bool) -> Option<PathBuf> {
-    let dir = captures_path();
-    let missing: Vec<_> = COATS
-        .into_iter()
-        .map(assets::file)
-        .filter(|name| !dir.join(name).is_file())
-        .collect();
-    if missing.is_empty() {
-        return Some(dir);
+pub fn require_captures(test: &str, force: bool) -> bool {
+    let path = captures_path();
+    if path.is_file() {
+        return true;
     }
     let required = force || std::env::var_os("MISTLE_REQUIRE_CAT").is_some_and(|v| v == "1");
     assert!(
         !required,
-        "Kiri's frames are not rendered in {} (missing: {})",
-        dir.display(),
-        missing.join(", "),
+        "Kiri is not built: {} is missing",
+        path.display()
     );
-    println!("SKIP {test}: Kiri's frames are not rendered");
-    None
+    println!("SKIP {test}: Kiri is not built");
+    false
 }
 
-pub fn read_coat(dir: &Path, coat: CatCoat) -> Vec<u8> {
-    let path = dir.join(assets::file(coat));
-    std::fs::read(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
+pub fn captured() -> Vec<u8> {
+    let path = captures_path();
+    std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-pub fn load_coat(dir: &Path, coat: CatCoat) -> FrameSet {
-    let bytes = read_coat(dir, coat);
-    FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid frames for {coat:?}"))
+pub fn load_coat(coat: CatCoat) -> FrameSet {
+    FrameSet::parse(captured(), coat).unwrap_or_else(|| panic!("no valid cat for {coat:?}"))
 }
 
 #[macro_export]
@@ -182,10 +182,9 @@ macro_rules! require_cat_frames {
         let name = ::std::any::type_name_of_val(&__mistle_test_name)
             .strip_suffix("::__mistle_test_name")
             .unwrap_or("<unknown>");
-        let Some(dir) = $crate::cat::testing::require_captures(name, $force) else {
+        if !$crate::cat::testing::require_captures(name, $force) {
             return;
-        };
-        dir
+        }
     }};
 }
 

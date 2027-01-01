@@ -18,7 +18,7 @@ mod turns;
 mod windows;
 
 pub(super) fn resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
-    let captures = testing::load_coat(&testing::captures_path(), coat);
+    let captures = testing::load_coat(coat);
     stage.scene.update_cat(
         coat,
         || Cat::new(17, &stage.snow, timing),
@@ -37,7 +37,7 @@ pub(super) fn any_resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
 
 #[test]
 fn coats_share_the_live_snow_bed_hit_regions_and_window_mask() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     for (coat, scale, dock) in [
         (CatCoat::Ginger, 2, None),
         (CatCoat::Black, 1, Some(Rect::new(8., 96., 240., 48.))),
@@ -108,7 +108,7 @@ fn coats_share_the_live_snow_bed_hit_regions_and_window_mask() {
 
 #[test]
 fn queued_pose_uploads_match_a_synchronized_draw() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut stage = Stage::new([256, 144], 2, 30, None);
     resident(
         &stage,
@@ -149,7 +149,7 @@ fn queued_pose_uploads_match_a_synchronized_draw() {
 #[test]
 fn scheduled_snowflake() {
     let path = std::env::var_os("MISTLE_FLAKE_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let coat = match std::env::var("MISTLE_FLAKE_COAT").as_deref() {
         Ok("black") => CatCoat::Black,
         Ok("white") => CatCoat::White,
@@ -204,7 +204,7 @@ fn scheduled_snowflake() {
 #[test]
 fn black_coat_folds_and_wakes_in_order() {
     let path = std::env::var_os("MISTLE_TUCK_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     for (fps, reduced) in [(15, false), (30, false), (60, false), (30, true)] {
         let film = recording.is_some() && fps == 30 && !reduced;
@@ -282,7 +282,7 @@ fn black_coat_folds_and_wakes_in_order() {
 #[test]
 fn scheduled_desktop_cycle() {
     let path = std::env::var_os("MISTLE_DESKTOP_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([320, 180], 2, 30, None);
     let mut desk = Desk::new(320., 180., &[]);

@@ -276,7 +276,7 @@ mod tests {
         cat::{Cat, FrameSet, Play, testing},
     };
     use effects_core::{
-        DENSITIES, ObjectLayer, Rect, Window,
+        CatCoat, DENSITIES, ObjectLayer, Rect, Window,
         cat::{Beat, CatTiming, Facing, IdleSample, Stage, State},
         objects::Desk,
         plow::Plow,
@@ -659,8 +659,8 @@ mod tests {
 
     #[test]
     fn cat_step_3d_triggers_glance_and_slow_blink_in_sit_and_loaf_even_while_working() {
-        let dir = testing::require_cat_frames!();
-        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+        testing::require_cat_frames!();
+        let bytes = testing::captured();
         let visit = Visit::default();
         let plow = Plow::default();
 
@@ -672,7 +672,9 @@ mod tests {
             ] {
                 let mut snow = Snow::new(576., 324., DENSITIES[0].1, fps);
                 let mut cat = Cat::new(17, &snow, quiet_timing());
-                cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+                cat.set_frames(Some(
+                    FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+                ));
                 cat.step(&snow, WORK, &visit, &plow);
                 let head = cat
                     .drawing
@@ -712,7 +714,9 @@ mod tests {
         let mut timing = quiet_timing();
         timing.sit_to_loaf = [200; 2];
         let mut cat = Cat::new(17, &snow, timing);
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(
+            FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+        ));
         for _ in 0..90 {
             let f = cat.step(&snow, IDLE, &visit, &plow);
             if f.state == State::Loaf && f.stage == Stage::Hold {

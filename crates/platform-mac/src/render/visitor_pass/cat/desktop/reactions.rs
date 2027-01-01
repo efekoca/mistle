@@ -62,7 +62,7 @@ fn sample(coat: CatCoat, ms: u64, timing: &CatTiming) -> CatFrame<'static> {
 #[test]
 fn held_reactions_keep_the_paws_planted_on_metal() {
     let path = std::env::var_os("MISTLE_REACTIONS_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let timing = CatTiming::desktop();
     for coat in [
@@ -98,7 +98,11 @@ fn held_reactions_keep_the_paws_planted_on_metal() {
                         .collect();
                     assert!(!feet.is_empty(), "{coat:?} {n}");
                     let first = support.get_or_insert_with(|| feet.clone());
-                    assert_eq!(first, &feet, "{coat:?} {n}");
+                    // The last column of a paw may just pass the limit, or just not.
+                    let apart =
+                        |a: &[usize], b: &[usize]| a.iter().filter(|x| !b.contains(x)).count();
+                    let differ = apart(first, &feet) + apart(&feet, first);
+                    assert!(differ <= 1, "{coat:?} {n}: {first:?} {feet:?}");
                 }
                 if let Some(out) = &mut recording {
                     out.write_all(&pixels).unwrap();

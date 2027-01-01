@@ -8,14 +8,8 @@ use std::{
     sync::{Once, mpsc},
 };
 
-pub(super) fn file(coat: CatCoat) -> &'static str {
-    match coat {
-        CatCoat::Ginger => "ginger.mcat",
-        CatCoat::Grey => "grey.mcat",
-        CatCoat::Black => "black.mcat",
-        CatCoat::White => "white.mcat",
-    }
-}
+/// Kiri in all four coats.
+pub(super) const FILE: &str = "kiri.mcat";
 
 /// None for what cannot be a cat's file.
 fn open(path: &Path) -> io::Result<Option<(File, u64)>> {
@@ -78,27 +72,18 @@ impl Captures {
             report,
             read,
         };
-        for coat in [
-            CatCoat::Ginger,
-            CatCoat::Grey,
-            CatCoat::Black,
-            CatCoat::White,
-        ] {
-            let name = file(coat);
-            let there = match signed(&source.dir.join(name)) {
-                Ok(signed) => signed,
-                // The loader asks again for what cannot be read just now.
-                Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
-            };
-            if !there {
-                source.fail(name);
-                break;
-            }
+        let there = match signed(&source.dir.join(FILE)) {
+            Ok(signed) => signed,
+            // The loader asks again for what cannot be read just now.
+            Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+        };
+        if !there {
+            source.fail(FILE);
         }
         source
     }
 
-    /// Lets the platform map the files instead of copying them into memory.
+    /// Lets the platform map the file instead of copying it into memory.
     pub fn mapped(self, read: fn(File, usize) -> Option<Bytes>) -> Self {
         Self { read, ..self }
     }
@@ -112,12 +97,12 @@ impl Captures {
     }
 
     fn load(&'static self, coat: CatCoat) -> Loaded {
-        let bytes = open(&self.dir.join(file(coat)))
+        let bytes = open(&self.dir.join(FILE))
             .ok()
             .flatten()
             .and_then(|(f, len)| (self.read)(f, len as usize).filter(|b| b.len() as u64 == len))
             .ok_or(Missing::Refused)?;
-        let mut frames = FrameSet::open(bytes).ok_or(Missing::Damaged)?;
+        let mut frames = FrameSet::open(bytes, coat).ok_or(Missing::Damaged)?;
         frames.source = Some(self);
         Ok(frames)
     }
@@ -178,7 +163,7 @@ impl Loader {
                         return Load::Installed;
                     }
                     Err(Missing::Refused) => return self.refuse(cat, coat, source),
-                    Err(Missing::Damaged) => return self.fail(cat, coat, source),
+                    Err(Missing::Damaged) => return self.fail(cat, source),
                 }
             }
         }
@@ -210,11 +195,11 @@ impl Loader {
         if retry.failures() < TRIES {
             return Load::Unchanged;
         }
-        self.fail(cat, coat, source)
+        self.fail(cat, source)
     }
 
-    fn fail(&mut self, cat: &mut Cat, coat: CatCoat, source: &Captures) -> Load {
-        source.fail(file(coat));
+    fn fail(&mut self, cat: &mut Cat, source: &Captures) -> Load {
+        source.fail(FILE);
         cat.set_frames(None);
         self.active = None;
         Load::Unavailable
@@ -268,16 +253,16 @@ mod tests {
     fn a_coat_that_cannot_be_read_at_first_counts_as_there() {
         use std::os::unix::fs::PermissionsExt;
         let coats = refusing("unread-coat", read);
-        let white = coats.dir.join("white.mcat");
+        let file = coats.dir.join(FILE);
         let allow = |mode| {
-            std::fs::set_permissions(&white, std::fs::Permissions::from_mode(mode)).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         allow(0o000);
         assert!(Captures::new(coats.dir.clone(), |_| {}).available());
         allow(0o644);
-        std::fs::write(&white, vec![0; FrameSet::MIN_BYTES]).unwrap();
+        std::fs::write(&file, vec![0; FrameSet::MIN_BYTES]).unwrap();
         assert!(!Captures::new(coats.dir.clone(), |_| {}).available());
-        std::fs::remove_file(&white).unwrap();
+        std::fs::remove_file(&file).unwrap();
         assert!(!Captures::new(coats.dir.clone(), |_| {}).available());
         std::fs::remove_dir_all(&coats.dir).unwrap();
     }
@@ -314,13 +299,11 @@ mod tests {
         }
     }
 
-    /// A folder with every coat, whose files the system refuses while `refuse` says so.
+    /// A folder with her file, which the system refuses while `refuse` says so.
     fn refusing(name: &str, read: fn(File, usize) -> Option<Bytes>) -> Captures {
         let dir = std::env::temp_dir().join(format!("mistle-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for coat in ["ginger.mcat", "grey.mcat", "black.mcat", "white.mcat"] {
-            std::fs::write(dir.join(coat), fixture()).unwrap();
-        }
+        std::fs::write(dir.join(FILE), fixture()).unwrap();
         Captures::new(dir, |_| {}).mapped(read)
     }
 

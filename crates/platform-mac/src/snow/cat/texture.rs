@@ -11,6 +11,7 @@ struct Slot {
     reader: Option<Commands>,
 }
 
+/// The covers of snow. The GPU may still read one while the next is written.
 #[derive(Default)]
 pub(super) struct Textures {
     slots: [Option<Slot>; RING_SLOTS],
@@ -87,9 +88,7 @@ impl Textures {
             let [width, height] = FrameSet::SIZE;
             let slot = self.slots[self.current].as_mut()?;
             slot.frame = index;
-            let rows = pixels.len() / (width * 4);
-            assert!(rows <= height);
-            assert_eq!(pixels.len(), width * rows * 4);
+            assert_eq!(pixels.len(), width * height * 4);
             if let Some(buffer) = slot.texture.buffer() {
                 unsafe {
                     buffer
@@ -103,7 +102,7 @@ impl Textures {
                 origin: MTLOrigin { x: 0, y: 0, z: 0 },
                 size: MTLSize {
                     width,
-                    height: rows,
+                    height,
                     depth: 1,
                 },
             };
@@ -135,12 +134,12 @@ mod tests {
     fn a_pose_goes_into_a_texture_that_is_there_while_more_are_refused() {
         let device = objc2_metal::MTLCreateSystemDefaultDevice().unwrap();
         let library = Scene::new(&device).library;
-        let row = vec![0; FrameSet::SIZE[0] * 4];
+        let cover = vec![0; FrameSet::SIZE[0] * FrameSet::SIZE[1] * 4];
         let mut textures = Textures::default();
-        assert!(textures.texture(&library, 0, &row).is_some());
+        assert!(textures.texture(&library, 0, &cover).is_some());
         let first = textures.current;
         assert_eq!(textures.refusals.ask(|| None::<()>), None);
-        assert!(textures.texture(&library, 1, &row).is_some());
+        assert!(textures.texture(&library, 1, &cover).is_some());
         assert_eq!(textures.current, first);
 
         let refused = Textures {
@@ -148,6 +147,6 @@ mod tests {
             ..Textures::default()
         };
         let mut textures = refused;
-        assert!(textures.texture(&library, 0, &row).is_none());
+        assert!(textures.texture(&library, 0, &cover).is_none());
     }
 }

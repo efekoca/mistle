@@ -55,9 +55,6 @@ impl Scene {
         let right = size_pt[0] - origin_pt[0];
         let top = -origin_pt[1];
         let bottom = size_pt[1] - origin_pt[1];
-        // `tree_sample` scales `in.atlas` by 3 to obtain texel coordinates.
-        let atlas_w = width as f32 / 3.0;
-        let atlas_h = height as f32 / 3.0;
         let verts = [
             Vertex {
                 world: [left, top],
@@ -67,19 +64,19 @@ impl Scene {
             },
             Vertex {
                 world: [right, top],
-                atlas: [atlas_w, 0.0],
+                atlas: [1.0, 0.0],
                 opacity: 1.0,
                 feather: 0.0,
             },
             Vertex {
                 world: [left, bottom],
-                atlas: [0.0, atlas_h],
+                atlas: [0.0, 1.0],
                 opacity: 1.0,
                 feather: 0.0,
             },
             Vertex {
                 world: [right, bottom],
-                atlas: [atlas_w, atlas_h],
+                atlas: [1.0, 1.0],
                 opacity: 1.0,
                 feather: 0.0,
             },

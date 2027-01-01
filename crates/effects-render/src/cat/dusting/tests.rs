@@ -5,7 +5,9 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
     let mut snow = Snow::new(400., 240., DENSITIES[0].1, fps as f32);
     snow.set_power_scale(0.);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-    cat.set_frames(Some(FrameSet::parse(bytes.to_vec()).unwrap()));
+    cat.set_frames(Some(
+        FrameSet::parse(bytes.to_vec(), CatCoat::Ginger).unwrap(),
+    ));
     let mut frame = Frame {
         state: State::Shake,
         stage: Stage::Clip,
@@ -26,9 +28,9 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
         if after < before.0 {
             // Independently integrate the entire mask, including texels outside
             // the optimized joint bounds.
-            let pixels = cat.drawing.preview_frame().unwrap().1;
+            let mask = cat.drawing.preview_frame().unwrap().1;
             let [hi, lo] = [before.0, after].map(front);
-            for m in pixels[pixels.len() / 2..].chunks_exact(4) {
+            for m in mask.chunks_exact(4) {
                 let a = f32::from(m[3]);
                 let cover = |t: f32| ((t * a - f32::from(m[2])) / EDGE).clamp(0., a);
                 lost += f64::from(cover(hi) - cover(lo)) / 1020.;
@@ -84,8 +86,8 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
 
 #[test]
 fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     for amount in [0., 0.1, 0.5, 1.] {
         let mut samples = Vec::new();
         for fps in [15, 30, 60] {
@@ -109,8 +111,8 @@ fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
 
 #[test]
 fn stroll_lift_and_reduced_motion_let_the_snow_fall_without_a_throw() {
-    let dir = testing::require_cat_frames!();
-    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let bytes = testing::captured();
     for (state, stage, duration) in [
         (State::Walk, Stage::Clip, SHED_MS),
         (State::Carried, Stage::Clip, 550),
@@ -125,7 +127,9 @@ fn stroll_lift_and_reduced_motion_let_the_snow_fall_without_a_throw() {
             snow.set_reduce_motion(reduced);
             snow.set_power_scale(0.);
             let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-            cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            cat.set_frames(Some(
+                FrameSet::parse(bytes.clone(), CatCoat::Ginger).unwrap(),
+            ));
             let mut frame = Frame {
                 state,
                 stage,
@@ -176,20 +180,18 @@ fn stroll_lift_and_reduced_motion_let_the_snow_fall_without_a_throw() {
 
 #[test]
 fn mask_loss_uses_premultiplied_red_and_the_actual_swinging_quad() {
-    let [w, height] = FrameSet::SIZE;
-    let h = height / 3;
-    let layer = w * h * 4;
-    let mut pixels = vec![0; layer * 2];
+    let [w, h] = FrameSet::SIZE;
+    let mut mask = vec![0; w * h * 4];
     let mut drawing = Drawing::default();
     drawing.release.centers = [[90., 60.], [90., 60.]];
     drawing.vertices[4].world = [2., 3.];
     drawing.vertices[5].world = [2., 3. + w as f32 / 2.];
     drawing.vertices[6].world = [2. + h as f32 / 2., 3.];
-    let i = layer + (40 * w + 90) * 4;
+    let i = (40 * w + 90) * 4;
     // One lost half-covered texel, one still present, one never covered.
-    pixels[i..i + 12].copy_from_slice(&[128, 0, 64, 128, 255, 160, 0, 255, 255, 0, 255, 255]);
+    mask[i..i + 12].copy_from_slice(&[128, 0, 64, 128, 255, 160, 0, 255, 255, 0, 255, 255]);
     let mut drops = vec![];
-    drawing.lost_snow(&pixels, [20., 50.], 0.7, 0.2, |at, area, head| {
+    drawing.lost_snow(&mask, [20., 50.], 0.7, 0.2, |at, area, head| {
         drops.push((at, area, head))
     });
     assert_eq!(drops, [([42.25, 98.25], 128. / 1020., true)]);

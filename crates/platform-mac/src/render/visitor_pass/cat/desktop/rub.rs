@@ -5,7 +5,7 @@ use effects_core::{SnowmanStyle, objects::Saved};
 #[test]
 fn a_stroll_to_the_snowman_and_one_cheek_rub() {
     let path = std::env::var_os("MISTLE_RUB_BGRA");
-    let _ = testing::require_cat_frames!(path.is_some());
+    testing::require_cat_frames!(path.is_some());
     let mut film = path.map(|p| BufWriter::new(std::fs::File::create(p).unwrap()));
     let fps = if film.is_some() { 60 } else { 15 };
     let dock = Rect::new(24., 240., 572., 60.);

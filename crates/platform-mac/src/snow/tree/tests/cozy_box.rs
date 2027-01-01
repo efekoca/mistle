@@ -81,18 +81,18 @@ fn still_cozy_box_shares_the_dock_with_tree_and_ball() {
 
 #[test]
 fn still_cozy_box_places_the_cat_between_the_cushion_and_the_blanket() {
-    let dir = testing::require_cat_frames!();
-    let mut frames = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    testing::require_cat_frames!();
+    let mut studio = crate::snow::cat::Studio::new(effects_core::CatCoat::Ginger);
     let canvas = Canvas::sized(3, 160, 105);
     let base = Some([80., 91.]);
     canvas.scene.set_cozy_box(base, false, false);
     let empty = canvas.pixels();
     for (track, name) in [("sleep", "sleep"), ("rest", "sit")] {
-        let (bgra, size, origin) = frames.still(track, 0.5);
+        let (bgra, size, origin) = studio.still((track, 0.5), 6., false);
         canvas.scene.set_cat_quad_frame(
             size,
-            bgra,
-            size.map(|v| v as f32 / 2.),
+            &bgra,
+            size.map(|v| v as f32 / 6.),
             origin,
             [85.5, 74.1],
             [[0.; 4]; 2],

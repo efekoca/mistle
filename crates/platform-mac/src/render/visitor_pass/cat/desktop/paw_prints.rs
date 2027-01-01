@@ -273,7 +273,7 @@ fn check_trail(stage: &mut Stage, windows: &[Window], slot: usize, width: usize,
 
 #[test]
 fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_them() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
 
     // 1. Floor and Dock walking with real 3D cat frames.
     for dock in [None, Some(Rect::new(40.0, 128.0, 400.0, 52.0))] {
@@ -448,7 +448,7 @@ fn a_pile_from_another_display_does_not_inherit_old_paw_prints() {
 
 #[test]
 fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut totals = Vec::new();
     for hz in [15usize, 30, 60] {
         let mut stage = Stage::new([480, 180], 2, hz, None);
@@ -489,7 +489,7 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
 
 #[test]
 fn snowfall_start_plays_3d_watch_on_metal_after_delay() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     let mut stage = Stage::new([320, 180], 2, 30, None);
     let mut desk = Desk::new(320.0, 180.0, &[]);
     stage.snow.set_power_scale(0.0);
@@ -619,7 +619,7 @@ fn compare_cat_layers(plain: &Stage, printed: &Stage, i: i32) -> (Vec<u8>, Vec<u
 
 #[test]
 fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     const WIDTH: usize = 480;
     const HEIGHT: usize = 180;
     const DEPTH: usize = 6;
@@ -672,7 +672,7 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
 
 #[test]
 fn planted_soles_have_no_gap_above_snow_and_liftoff_reveals_prints_under_the_cat() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     const WIDTH: usize = 320;
     const HEIGHT: usize = 120;
     const SCALE: usize = 2;
@@ -791,7 +791,7 @@ fn planted_soles_have_no_gap_above_snow_and_liftoff_reveals_prints_under_the_cat
 
 #[test]
 fn rest_hollows_reveal_progressively_as_kiri_rises_from_sit_and_sleep() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     const WIDTH: usize = 320;
     const HEIGHT: usize = 120;
     const DEPTH: f32 = 6.0;
@@ -900,7 +900,7 @@ fn rest_hollows_reveal_progressively_as_kiri_rises_from_sit_and_sleep() {
 
 #[test]
 fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
-    let _ = testing::require_cat_frames!();
+    testing::require_cat_frames!();
     // One 80 pt stroll fits in each direction. On the second outing Kiri
     // has to turn, retrace her steps and sit down in her first hollow.
     let setup = || {
@@ -1033,7 +1033,7 @@ fn capture_walk_timing_video() {
     let Some(path) = std::env::var_os("MISTLE_PAW_TIMING_BGRA") else {
         return;
     };
-    let _ = testing::require_cat_frames!(true);
+    testing::require_cat_frames!(true);
     let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
     let mut stage = Stage::new([320, 120], 2, 60, None);
     let mut desk = Desk::new(320., 120., &[]);
@@ -1077,7 +1077,7 @@ fn capture_rest_imprint_video() {
     if sit_path.is_none() && sleep_path.is_none() {
         return;
     }
-    let _ = testing::require_cat_frames!(true);
+    testing::require_cat_frames!(true);
     let record = |path: std::ffi::OsString,
                   timing: CatTiming,
                   rest_state: State,

@@ -64,7 +64,7 @@ export function createStage(canvas, coat = 'ginger') {
       m.opacity = opacity * weight * touch * Math.min(1, Math.exp(-2.65 * (anchor.p.y - h)));
     });
     return (value) => {
-      weight = value;
+      weight = blob.userData.weight = value;
       blob.visible = weight > 0;
     };
   }

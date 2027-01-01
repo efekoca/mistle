@@ -250,33 +250,14 @@ fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
     return vec4f(rgb, a);
 }
 
-// On the curled back a single texel can span several screen pixels.
-// Reconstruct only magnified, translucent edges with a cubic B-spline.
-// Pair the four weights on each axis into two hardware linear samples.
+// Her picture has two texels for each pixel. Four taps, set half a texel apart then, take the same
+// share of them wherever she is, so that no edge shimmers as she moves by parts of a pixel.
 fn cat_sample(at: vec2f, pixel: f32) -> vec4f {
-    let color = tree_sample(at, pixel);
-    let edge = min(color.a, 1.0 - color.a);
-    if pixel >= 1.0 || edge <= 0.0 {
-        return color;
-    }
-    let p = 3.0 * at - 0.5;
-    let f = fract(p);
-    let g = 1.0 - f;
-    let w0 = g * g * g / 6.0;
-    let w1 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0;
-    let w2 = (4.0 + g * g * (3.0 * g - 6.0)) / 6.0;
-    let w3 = f * f * f / 6.0;
-    let size = vec2f(textureDimensions(tree_atlas));
-    let lo = (floor(p) - 0.5 + w1 / (w0 + w1)) / size;
-    let hi = (floor(p) + 1.5 + w3 / (w2 + w3)) / size;
-    let w = w2 + w3;
-    let top = mix(tree_tap(lo), tree_tap(vec2f(hi.x, lo.y)), w.x);
-    let bottom = mix(tree_tap(vec2f(lo.x, hi.y)), tree_tap(hi), w.x);
-    let filtered = mix(top, bottom, w.y);
-    // Recover the edge contrast without changing premultiplied fur hues.
-    let crisp = filtered * (filtered.a * (3.0 - 2.0 * filtered.a));
-    let weight = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(0.6, 1.0, pixel));
-    return mix(color, crisp, weight);
+    let texel = 1.0 / vec2f(textureDimensions(tree_atlas));
+    let uv = at * texel;
+    let d = 0.25 * max(pixel - 1.0, 0.0) * texel;
+    let e = vec2f(d.x, -d.y);
+    return 0.25 * (tree_tap(uv - d) + tree_tap(uv + d) + tree_tap(uv - e) + tree_tap(uv + e));
 }
 
 // The cat stands in front of the tree and the snowmen, which stand on the piles. So lay the snow
@@ -338,7 +319,8 @@ fn over_dock(pt: vec2f, front: bool) -> bool {
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     let px = max(fwidth(in.world.y), 1e-3);
-    let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
+    let at = in.atlas * vec2f(textureDimensions(tree_atlas));
+    let pixel = min(max(length(dpdx(at)), length(dpdy(at))), 3.0);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var shown: f32;
     if over_dock(in.world, front) {
@@ -353,10 +335,10 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
         return vec4f(0.0);
     }
     if in.feather > 0.0 {
-        let snow = cat_snow(tree_sample(in.atlas, pixel), in.feather, pixel);
+        let snow = cat_snow(tree_sample(at / 3.0, pixel), in.feather, pixel);
         return in_snow(snow * shown, in.world, px, u32(in.clip.y));
     }
-    let color = cat_sample(in.atlas, pixel);
+    let color = cat_sample(at, pixel);
     return in_snow(color * (in.opacity * shown), in.world, px, u32(in.clip.y));
 }
 
