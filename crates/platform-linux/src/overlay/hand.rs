@@ -219,8 +219,9 @@ impl Overlay {
     }
 
     /// From its next picture on, output `id`'s surface takes the pointer and fingers inside `areas`
-    /// but not where one of `covers` is; everything else goes to what is under it.
-    pub fn reach(&mut self, id: u32, areas: &[Rect], covers: impl Iterator<Item = Rect>) {
+    /// but not where one of `covers` is; everything else goes to what is under it. Whether that is
+    /// new.
+    pub fn reach(&mut self, id: u32, areas: &[Rect], covers: impl Iterator<Item = Rect>) -> bool {
         let covers = covers.filter(|c| areas.iter().any(|a| c.intersects(a)));
         let reach = Reach {
             inside: areas.iter().copied().map(whole).collect(),
@@ -229,7 +230,7 @@ impl Overlay {
         let handle = self.queue.handle();
         let compositor = self.state.compositor.clone();
         let Some(cover) = self.cover(id, Place::Front).filter(|c| c.reach != reach) else {
-            return;
+            return false;
         };
         let region = compositor.create_region(&handle, ());
         for &[x, y, w, h] in &reach.inside {
@@ -241,6 +242,7 @@ impl Overlay {
         cover.surface.set_input_region(Some(&region));
         region.destroy();
         cover.reach = reach;
+        true
     }
 }
 

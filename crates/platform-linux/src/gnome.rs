@@ -30,6 +30,29 @@ const IMPORTS: [(&str, &str); 3] = [
 ];
 const LIBRARIES: [&str; 5] = ["Gio", "GLib", "Meta", "Shell", "St"];
 
+/// When GNOME has to look again for what is under the pointer. It doesn't notice that a surface
+/// takes the pointer elsewhere than before.
+#[derive(Default)]
+pub struct Look {
+    left: u8,
+    pointer: Option<[f64; 2]>,
+}
+
+impl Look {
+    pub fn changed(&mut self) {
+        // The first may come before the surface's next picture does.
+        self.left = 2;
+    }
+
+    /// Whether it is now, with the pointer at `pointer`: one that rests looks at nothing new.
+    pub fn due(&mut self, pointer: Option<[f64; 2]>) -> bool {
+        let moved = std::mem::replace(&mut self.pointer, pointer) != pointer;
+        let due = moved && self.left > 0;
+        self.left -= u8::from(due);
+        due
+    }
+}
+
 /// The version of GNOME in "50.1".
 fn major(version: &str) -> Option<u32> {
     version.split(['.', ' ']).next()?.parse().ok()
@@ -166,6 +189,17 @@ mod tests {
         for name in [SERVICE, PATH, INTERFACE] {
             assert!(BODY.contains(&format!("\"{name}\"")), "{name}");
         }
+    }
+
+    #[test]
+    fn gnome_looks_again_once_the_pointer_moves_after_a_change() {
+        let mut look = Look::default();
+        let mut at = |x: f64| look.due(Some([x, 0.0]));
+        assert!(!at(1.0) && !at(2.0));
+        look.changed();
+        let mut at = |x: f64| look.due(Some([x, 0.0]));
+        assert!(!at(2.0), "it rests");
+        assert!(at(3.0) && at(4.0) && !at(5.0));
     }
 
     #[test]

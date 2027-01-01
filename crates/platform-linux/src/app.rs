@@ -409,6 +409,7 @@ struct App {
     zone: i64,
     start: Instant,
     pace: Pace,
+    look: gnome::Look,
 }
 
 pub fn run(options: Options) -> Result<(), String> {
@@ -634,6 +635,7 @@ fn attend(
         zone: 0,
         start,
         pace: Pace::new(start),
+        look: gnome::Look::default(),
     };
     let tray = {
         let mailbox = mailbox.clone();
@@ -1422,6 +1424,11 @@ impl App {
         if ready.is_empty() {
             return Ok(Some((beat + interval).saturating_duration_since(now)));
         }
+        if let Some(gnome) = self.feed.as_ref().and_then(Feed::gnome)
+            && self.look.due(self.feed.as_ref().and_then(Feed::pointer))
+        {
+            gnome.look();
+        }
         let seconds = self.seconds(now);
         let weather = self.control.weather(seconds, local_minutes);
         let snapshot = self.windows.snapshot(seconds);
@@ -1695,7 +1702,9 @@ impl App {
         if !self.desktop.holding() {
             let windows = object_windows(layer, &local.windows);
             let covers = windows.iter().map(|w| w.frame).chain(panel);
-            self.overlay.reach(id, &areas, covers);
+            if self.overlay.reach(id, &areas, covers) {
+                self.look.changed();
+            }
         }
         let cat = resident.as_ref().map(|r| &r.cat);
         let drawing = cat.and_then(|cat| cat.visible());

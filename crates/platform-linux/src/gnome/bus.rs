@@ -324,6 +324,11 @@ impl Shell {
         }
     }
 
+    /// Has GNOME look again for what is under the pointer.
+    pub fn look(&self) {
+        self.send("look", "null");
+    }
+
     pub fn repeat(&self) {
         let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         for (topic, value) in &*said {

@@ -191,6 +191,8 @@ class Mistle {
         else if (topic === "idle") this._watchIdle(value);
         else if (topic === "menu") this._show(value);
         else if (topic === "away") value.windows ? this._hideAll(value) : this._showAll(value);
+        // GNOME does so after every layout, and this one is over nothing.
+        else if (topic === "look") Main.layoutManager.dummyCursor.queue_relayout();
     }
 
     // Learns which connector is where.
