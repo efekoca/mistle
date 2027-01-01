@@ -357,7 +357,7 @@ function Get-ValidatedCat3D {
         throw "Expected the cat's file at '$path', but found a directory."
     }
 
-    $expectedMagic = "MCAT3D20"
+    $expectedMagic = "MCAT3D21"
     $header = [byte[]]::new($expectedMagic.Length)
     $stream = [System.IO.File]::OpenRead($path)
     try {

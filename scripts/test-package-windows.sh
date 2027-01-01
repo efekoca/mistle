@@ -41,8 +41,8 @@ version 1.2.3
 refuses "Missing the cat" -Store
 mkdir "$tmp/assets/art/cat-3d"
 echo MCAT3D19 > "$tmp/assets/art/cat-3d/kiri.mcat"
-refuses "expected MCAT3D20" -Store
-echo MCAT3D20 > "$tmp/assets/art/cat-3d/kiri.mcat"
+refuses "expected MCAT3D21" -Store
+echo MCAT3D21 > "$tmp/assets/art/cat-3d/kiri.mcat"
 for argument in -NoWallpapers -SelfSign "-Version 2.0.0.0" "-TargetArch x64" "-IdentityName Other"; do
     refuses "Cannot combine -Store" -Store $argument
 done

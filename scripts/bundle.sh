@@ -61,7 +61,8 @@ rm -rf "$framework"/{,Versions/B/}{Headers,PrivateHeaders,Modules,XPCServices}
 swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
 cat=assets/art/cat-3d/kiri.mcat
 if [[ -f $cat ]]; then
-    [[ "$(head -c 8 "$cat")" == MCAT3D20 ]] || { echo "Build the cat again: $cat is from another version" >&2; exit 1; }
+    signature=$(sed -n 's/.*SIGNATURE.*b"\(MCAT3D[0-9]*\)".*/\1/p' crates/effects-render/src/cat/frames.rs)
+    [[ -n $signature && "$(head -c 8 "$cat")" == "$signature" ]] || { echo "Build the cat again: $cat is from another version" >&2; exit 1; }
     mkdir "$app/Contents/Resources/Cat3D"
     cp "$cat" "$app/Contents/Resources/Cat3D/"
 else
