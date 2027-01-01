@@ -24,7 +24,7 @@ libc = "0.2"
 bytemuck = "1.25.2"
 effects-render = { path = "../effects-render" }
 ash = { version = "0.38", default-features = false, features = ["std", "debug", "loaded"] }
-libloading = "0.8"
+libloading = "0.9"
 wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
 wayland-cursor = "0.31.14"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
