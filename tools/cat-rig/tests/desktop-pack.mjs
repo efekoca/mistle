@@ -1,12 +1,12 @@
+// Checks the packed cat: what the app reads of each frame, and that movements which follow one another meet.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adler32, codes, lengths } from '../desktop-codec.mjs';
 import { fallTracks } from '../desktop-fall.js';
-import { coats } from '../coats.js';
 import { flightTracks, floor, height, tracks, width } from '../desktop.js';
 import { reactions } from '../desktop-idle.js';
+import { decode, read } from './mcat.mjs';
 import { analyzeSwings } from './motion-swings.mjs';
 
 const dir = process.argv[2] ?? process.env.MISTLE_CAT_CAPTURES ?? fileURLToPath(new URL('../../../assets/art/cat-3d/', import.meta.url));
@@ -32,63 +32,25 @@ const turnBases = {
 };
 const turnSwaps = [['turn', 'turnOut'], ['sitTurn', 'sitTurnOut'], ['spin', 'spinOut'], ['alight', 'alightOut', 0]];
 
-// Decode independently of the packer's grouping and prediction choices.
-const symbols = new Int16Array(2048).fill(-1);
-for (let i = 0; i < codes.length; i++) {
-  for (let j = codes[i]; j < symbols.length; j += 1 << lengths[i]) {
-    assert.equal(symbols[j], -1, 'ambiguous prefix');
-    symbols[j] = i;
+// How far apart two frames hold the model, each number in its own unit. A turn and its opposite are the same. The
+// numbers after these set up the light, the camera and fur that is out of sight.
+const moving = 377;
+const quats = [...Array.from({ length: 46 }, (_, i) => 7 * i + 3), ...[0, 1, 2, 3].map((i) => 336 + 4 * i)];
+function apart(a, b) {
+  const other = Float64Array.from(b.row);
+  for (const q of quats) {
+    if ([0, 1, 2, 3].reduce((sum, k) => sum + a.row[q + k] * b.row[q + k], 0) < 0)
+      for (let k = 0; k < 4; k++) other[q + k] *= -1;
   }
-}
-
-function decode(stream, length, base) {
-  const body = stream.subarray(0, -4);
-  assert.equal(adler32(body), stream.readUInt32LE(body.length), 'damaged frame');
-  const size = body.readUInt32LE(1);
-  const table = length / (width * 2);
-  assert(size >= table && size <= length + table && (size - table) % 4 === 0);
-  const raw = Buffer.alloc(size);
-  let start = 17;
-  const lanes = Array.from({ length: 4 }, (_, i) => {
-    const end = i === 3 ? body.length : start + body.readUInt32LE(5 + 4 * i);
-    assert(end <= body.length && end >= start + 3);
-    const bytes = body.subarray(start, end);
-    start = end;
-    return { bytes, bit: 0 };
-  });
-  for (let i = 0, j = 0; i < size; j++) {
-    const lane = lanes[j % 4];
-    const bits = lane.bytes.readUInt32LE(lane.bit >> 3) >>> (lane.bit & 7);
-    const symbol = symbols[bits & 2047];
-    assert(symbol >= 0);
-    lane.bit += lengths[symbol];
-    if (symbol < 256) raw[i++] = (symbol >> 1) ^ -(symbol & 1);
-    else i += symbol - 254;
-    assert(i <= size);
-  }
-  for (const { bytes, bit } of lanes) assert.equal(Math.ceil(bit / 8) + 3, bytes.length);
-  const frame = base ? Buffer.from(base) : Buffer.alloc(length);
-  const n = (size - table) / 4;
-  let at = table;
-  for (let row = 0; row < table / 2; row++) {
-    const left = raw[2 * row], count = raw[2 * row + 1];
-    assert(left + count <= width);
-    for (let x = left; x < left + count; x++, at++) {
-      const dst = 4 * (row * width + x);
-      const green = raw[at + n];
-      for (let c = 0; c < 4; c++) {
-        const predict = base ? base[dst + c] : x === left ? 0 : frame[dst + c - 4];
-        frame[dst + c] = predict + raw[at + c * n] + (c === 0 || c === 2 ? green : 0);
-      }
-    }
-  }
-  assert.equal(at, table + n);
-  return frame;
+  let most = 0;
+  for (let i = 0; i < moving; i++) most = Math.max(most, Math.abs(a.row[i] - other[i]) * cat.scales[i]);
+  return most;
 }
 
 function checkBlink(frames, label) {
+  const same = (a, b) => apart(a, b) === 0;
   const closed = frames[(frames.length - 1) / 2];
-  assert(!closed.equals(frames[0]), label + ' missing closure');
+  assert(!same(closed, frames[0]), label + ' missing closure');
   for (const fps of [15, 20, 30, 60]) {
     const step = 1000 / fps;
     for (const duration of [150, 180]) {
@@ -96,7 +58,7 @@ function checkBlink(frames, label) {
         let seen = false;
         for (let ms = offset; ms < duration; ms += step) {
           const index = Math.round((frames.length - 1) * ms / duration);
-          if (closed.equals(frames[index])) seen = true;
+          if (same(closed, frames[index])) seen = true;
         }
         assert(seen, [label, fps, duration, offset].join(' '));
       }
@@ -131,24 +93,17 @@ function checkTurnSteps(samples, label) {
   }
 }
 
-function checkTurnSwap(first, second, label) {
-  let diff = 0, tone = 0, visible = 0;
+// Turned the other way, the outline is the same one in a mirror.
+function checkTurnSwap({ edges: a }, { edges: b }, label) {
+  let off = 0, rows = 0;
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const a = (y * width + x) * 4;
-      const b = (y * width + (width - 1 - x)) * 4;
-      if (!first[a + 3] && !second[b + 3]) continue;
-      visible++;
-      for (let c = 0; c < 4; c++) diff += Math.abs(first[a + c] - second[b + c]);
-      tone += first[a] + first[a + 1] + first[a + 2] - second[b] - second[b + 1] - second[b + 2];
-    }
+    const [left, right] = [a[2 * y], a[2 * y + 1]];
+    if (left === right && b[2 * y] === b[2 * y + 1]) continue;
+    off += Math.abs(left - (width - b[2 * y + 1])) + Math.abs(right - (width - b[2 * y]));
+    rows++;
   }
-  assert(visible > 0, label + ' empty swap frame');
-  const mean = diff / (visible * 4);
-  const shift = Math.abs(tone) / (visible * 3);
-  // Eyes stay open in the air, so their highlights change sides. Off the wall only one of the cheeks shows.
-  const [far, off] = label.includes('alight') ? [8.5, 3] : [label.includes('spin') ? 7 : 6, 2];
-  assert(mean < far && shift < off, [label, 'mirror', mean.toFixed(2), shift.toFixed(2)].join(' '));
+  const mean = off / rows / 2;
+  assert(rows > 0 && mean < 0.5, [label, 'mirror', mean.toFixed(2)].join(' '));
 }
 
 function checkWashTempo(samples, label) {
@@ -284,26 +239,14 @@ function checkScratchRhythm(samples, label) {
   );
 }
 
-function checkFrame(pixels, values, coat, track, index) {
-  const label = [coat, track, index].join('/');
-  assert.equal(pixels.length, width * height * (track === 'cradle' ? 12 : 8), label);
+function checkFrame({ values, solid, edges }, cover, track, index) {
+  const label = track + '/' + index;
   const [shift, travel, x, y] = values.slice(21);
   assert(shift >= 0 && shift <= 9 && travel >= 0 && travel <= 1, label);
   if (track === 'spring' && index === 42) assert.deepEqual([travel, shift, x, y], [1, 0, 24, -8]);
   if (track === 'cradle') {
     if (index === 0) assert.deepEqual([x, y], [24, -8]);
     assert(y <= -8 && x > 0, label);
-    // The ball straddles the depth cut, showing both
-    // the ball and the embracing paw in the same projected circle.
-    if (index === 116) {
-      let front = 0, back = 0;
-      for (let j = 0; j < width * height; j++) {
-        if (Math.hypot(j % width - width / 2 - x * 2, Math.floor(j / width) - floor - y * 2) > 16) continue;
-        if (pixels[width * height * 8 + j * 4 + 3] > 128) front++;
-        else back++;
-      }
-      assert(front > 20 && back > 100, label + ' occlusion ' + [front, back]);
-    }
   }
   if (track.endsWith('wat') && index === 24) assert(Math.hypot(x - 21, y + 7) < 0.2, label);
   assert(values.every(Number.isFinite), label);
@@ -313,25 +256,26 @@ function checkFrame(pixels, values, coat, track, index) {
   const load = weights.reduce((a, b) => a + b);
   const flying = reaching || Object.hasOwn(flightTracks, track) && load === 0;
   assert(Math.abs(load - (flying ? 0 : 1)) < 1e-5, label);
-  for (let j = 0; j < pixels.length; j += 4) {
-    const a = pixels[j + 3];
-    if (reaching && j >= width * height * 4 && a > 0)
-      assert(pixels[j + 3 - width * height * 4] >= 128, label + ' snow outside fur');
-    if (pixels[j] > a || pixels[j + 1] > a || pixels[j + 2] > a) assert.fail(label + ' invalid alpha');
+  for (let j = 0; j < cover.length; j += 4) {
+    const px = (j / 4) % width, py = Math.floor(j / 4 / width), a = cover[j + 3];
+    if (reaching && a > 0) assert(px >= edges[2 * py] && px < edges[2 * py + 1], label + ' snow outside fur');
+    if (cover[j] > a || cover[j + 1] > a || cover[j + 2] > a) assert.fail(label + ' invalid alpha');
   }
+  const inside = (row, x) => {
+    for (let k = 0; k < row.length; k += 2) if (x >= row[k] && x < row[k + 1]) return true;
+    return false;
+  };
   for (let k = 0; k < 3; k++) {
-    const cx = width / 2 + 2 * values[12 + k * 2], cy = floor + 2 * values[13 + k * 2];
+    const cx = width / 4 + values[12 + k * 2], cy = floor / 2 + values[13 + k * 2];
     const scale = values[18 + k];
     assert(scale >= 0.5 && scale <= 1, label);
-    const [rx, ry] = [[24, 18], [14, 14], [16, 14]][k];
-    // Check the interior as well as the edge in the actual packed BGRA plane.
-    for (const r of [0, 0.5, 0.99999]) {
+    const [rx, ry] = [[12, 9], [7, 7], [8, 7]][k];
+    // The region was fitted to pixels, and a run ends at a whole point.
+    for (const r of [0, 0.4, 0.8]) {
       for (let i = 0; i < 128; i++) {
         const theta = Math.PI * i / 64;
-        const x = Math.floor(cx + r * scale * rx * Math.cos(theta));
-        const y = Math.floor(cy + r * scale * ry * Math.sin(theta));
-        assert(x >= 0 && x < width && y >= 0 && y < height, label);
-        assert(pixels[(y * width + x) * 4 + 3] >= 192, label + ' pick region ' + k);
+        const x = cx + r * scale * rx * Math.cos(theta), y = cy + r * scale * ry * Math.sin(theta);
+        assert(inside(solid[Math.floor(y)], x), label + ' pick region ' + k);
       }
     }
   }
@@ -341,98 +285,59 @@ assert.equal(Object.keys(tracks).length, 130);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
-for (const coat of Object.keys(coats)) {
-  const data = await readFile(resolve(dir, coat + '.mcat'));
-  // The resident hides the preview if even one coat exceeds its per-file limit.
-  assert(data.length <= 80 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D19');
-  let offset = 8, total = 0;
-  const edges = {};
-  const support = {};
-  const hanging = [];
-  for (const [track, count] of Object.entries(tracks)) {
-    assert.equal(data.toString('ascii', offset, offset + 12).replace(/\0+$/, ''), track);
-    assert.equal(data.readUInt32LE(offset + 12), count);
-    offset += 16;
-    edges[track] = [];
-    const blink = [];
-    const steps = [];
-    const gestureSamples = [];
-    const entries = Array.from({ length: count }, () => {
-      const metadata = data.subarray(offset, offset + 100);
-      const size = data.readUInt32LE(offset + 100);
-      offset += 104;
-      const stream = data.subarray(offset, offset + size);
-      assert.equal(stream.length, size);
-      offset += size;
-      return { metadata, stream };
-    });
-    const length = width * height * (track === 'cradle' ? 12 : 8);
-    let key, cached;
-    for (let i = 0; i < count; i++) {
-      const { metadata, stream } = entries[i];
-      const values = Array.from({ length: 25 }, (_, j) => metadata.readFloatLE(j * 4));
-      const reference = i - i % 256 + stream[0];
-      assert(reference < count && entries[reference].stream[0] === reference % 256, 'invalid reference');
-      if (key !== reference) {
-        cached = decode(entries[reference].stream, length);
-        key = reference;
-      }
-      const frame = key === i ? cached : decode(stream, length, cached);
-      checkFrame(frame, values, coat, track, i);
-      if (['blink', 'loafBlink', 'frontBlink'].includes(track)) blink.push(frame);
-      if (turnBases[track]) {
-        if (i === 0) {
-          assert.deepEqual(values.slice(0, 12), support[turnBases[track]], [coat, track, 'start support'].join(' '));
-        }
-        steps.push(values);
-      }
-      if (track === 'hang') hanging.push(values);
-      if (track === 'hangHalf' || track === 'hangShut') {
-        assert.deepEqual(values, hanging[i], track + ' must retain sway and contacts');
-      }
-      if (gestures.includes(track)) {
-        gestureSamples.push(values);
-        // A raised paw can transfer its load to the others during grooming.
-        if (i === 0 || i === count - 1) {
-          const neutral = values.slice(0, 12).every((v, j) => Math.abs(v - support.rest[j]) < 1e-5);
-          assert(neutral, [coat, track, i, 'rest support'].join(' '));
-        }
-      } else if (reactions[track]) {
-        const [base] = reactions[track];
-        assert.deepEqual(values.slice(0, 12), support[base], track + ' moved its support');
-      } else if (i === count - 1) support[track] = values.slice(0, 12);
-      if (i === 0 || i === count - 1) edges[track].push(frame.subarray(0, width * height * 8));
-      total++;
+const cat = read(await readFile(resolve(dir, 'kiri.mcat')));
+assert.equal(cat.offset, cat.data.length);
+assert(cat.data.length < 16 * 1024 * 1024, 'the cat has grown to ' + cat.data.length);
+assert.deepEqual(cat.tracks.map(({ id, count }) => [id, count]), Object.entries(tracks));
+const ends = {}, support = {}, clips = {};
+let total = 0;
+for (const { id, frames } of cat.tracks) {
+  const samples = frames.map((f) => f.values), count = frames.length;
+  clips[id] = frames;
+  let key, cached;
+  for (const [i, frame] of frames.entries()) {
+    const reference = i - i % 256 + frame.stream[0];
+    assert(reference < count && frames[reference].stream[0] === reference % 256, 'invalid reference');
+    if (key !== reference) {
+      cached = decode(frames[reference].stream, width * height * 4);
+      key = reference;
     }
-    if (blink.length) checkBlink(blink, coat + '/' + track);
-    if (steps.length) checkTurnSteps(steps, coat + '/' + track);
-    if (track === 'wash') checkWashTempo(gestureSamples, coat + '/' + track);
-    else if (track === 'scratch') checkScratchRhythm(gestureSamples, coat + '/' + track);
-    else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
+    checkFrame(frame, key === i ? cached : decode(frame.stream, width * height * 4, cached), id, i);
+    total++;
   }
-  assert.equal(offset, data.length);
-  assert.equal(total, 8769);
-  assert(edges.brace[0].subarray(0, width * height * 4).equals(
-    edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
-  for (const [a, b, start = -1] of turnSwaps) {
-    checkTurnSwap(edges[a].at(-1), edges[b].at(start), [coat, a, b].join('/'));
+  const paws = (i) => samples.at(i).slice(0, 12);
+  if (['blink', 'loafBlink', 'frontBlink'].includes(id)) checkBlink(frames, id);
+  if (turnBases[id]) {
+    assert.deepEqual(paws(0), support[turnBases[id]], id + ' start support');
+    checkTurnSteps(samples, id);
   }
-  for (const [id, [base]] of Object.entries(reactions)) {
-    const excursion = id.endsWith('Left') || id.endsWith('Right');
-    for (const end of excursion ? [0] : [0, 1]) {
-      const ref = edges[base].at(-1);
-      const change = edges[id][end].reduce((n, v, i) => n + Math.abs(v - ref[i]), 0);
-      assert(change <= 4 * 255, [coat, id, end, change].join(' '));
+  if (id === 'hangHalf' || id === 'hangShut') {
+    assert.deepEqual(samples, clips.hang.map((f) => f.values), id + ' must retain sway and contacts');
+  }
+  if (gestures.includes(id)) {
+    // A raised paw can transfer its load to the others during grooming.
+    for (const i of [0, -1]) {
+      assert(paws(i).every((v, j) => Math.abs(v - support.rest[j]) < 1e-5), [id, i, 'rest support'].join(' '));
     }
-  }
-  for (const s of chains) {
-    const chain = s.split(' ');
-    for (let n = 1; n < chain.length; n++) {
-      const a = edges[chain[n - 1]].at(-1), b = edges[chain[n]][0];
-      const error = a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0);
-      assert(error <= 4 * 255, [coat, chain[n - 1], chain[n], error].join(' '));
-    }
-  }
-  console.log(coat, total, 'captures, hit regions and clip joins passed');
+  } else if (reactions[id]) {
+    const [base] = reactions[id];
+    for (let i = 0; i < count; i++) assert.deepEqual(paws(i), support[base], id + ' moved its support');
+  } else support[id] = paws(-1);
+  if (id === 'wash') checkWashTempo(samples, id);
+  else if (id === 'scratch') checkScratchRhythm(samples, id);
+  else if (id === 'preen' || id === 'watch') checkPlantedSupport(samples, id);
+  ends[id] = [frames[0], frames.at(-1)];
 }
+assert.equal(total, 8769);
+assert.equal(apart(ends.brace[0], ends.lower[1]), 0, 'airborne contact');
+for (const [a, b, start = -1] of turnSwaps) checkTurnSwap(ends[a][1], ends[b].at(start), a + '/' + b);
+const meet = (a, b, label) => assert(apart(a, b) < 0.001, label + ' ' + apart(a, b));
+for (const [id, [base]] of Object.entries(reactions)) {
+  const excursion = id.endsWith('Left') || id.endsWith('Right');
+  for (const end of excursion ? [0] : [0, 1]) meet(ends[base][1], ends[id][end], base + ' and ' + id);
+}
+for (const s of chains) {
+  const chain = s.split(' ');
+  for (let n = 1; n < chain.length; n++) meet(ends[chain[n - 1]][1], ends[chain[n]][0], chain[n - 1] + ' and ' + chain[n]);
+}
+console.log(total, 'frames, hit regions and clip joins passed');

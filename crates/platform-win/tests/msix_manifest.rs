@@ -744,15 +744,10 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
         "Get-ValidatedCat3D must not write logs to the output pipeline"
     );
     for required in [
-        "if (-not (Test-Path -LiteralPath $Dir))",
+        r#"Join-Path $Dir "kiri.mcat""#,
         "return $null",
-        "-PathType Container",
-        r#""ginger", "grey", "black", "white""#,
-        ".mcat",
         "-PathType Leaf",
-        "Incomplete 3D cat asset set",
-        "Length -le 0",
-        r#""MCAT3D19""#,
+        r#""MCAT3D20""#,
         "[System.IO.File]::OpenRead",
         "-cne $expectedMagic",
     ] {
@@ -763,7 +758,7 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
     }
 
     assert!(ps1.contains(r#"$cat3dSource = Join-Path $homeArtSource "cat-3d""#));
-    assert!(ps1.contains("$cat3dSet = Get-ValidatedCat3D -Dir $cat3dSource"));
+    assert!(ps1.contains("$catFile = Get-ValidatedCat3D -Dir $cat3dSource"));
 
     let layout_start = ps1
         .find(r#"$layout = Join-Path $staging "layout-$arch""#)
@@ -777,7 +772,7 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
     assert!(layout_start < makepri_new && makepri_new < makeappx_pack);
 
     let before_makepri = strip_ps1_comment_lines(&ps1[layout_start..makepri_new]);
-    for forbidden in ["Cat3D", "$cat3dSet"] {
+    for forbidden in ["Cat3D", "$catFile"] {
         assert!(
             !before_makepri.contains(forbidden),
             "`{forbidden}` must not be staged before makepri new"
@@ -791,11 +786,10 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
     let after_pri_check = &between_new_and_pack[pri_check..];
     for expected in [
         r#"Join-Path $layout "Mistle.exe""#,
-        "if ($null -ne $cat3dSet)",
+        "if ($null -ne $catFile)",
         r#"$layoutCat3d = Join-Path $layout "Cat3D""#,
-        r#"$stagedCatPath = Join-Path $layoutCat3d $catFile.FileName"#,
-        "Copy-Item -LiteralPath $catFile.FullName -Destination $stagedCatPath -Force",
-        "$verifiedCat3d = Get-ValidatedCat3D -Dir $layoutCat3d",
+        "Copy-Item -LiteralPath $catFile.FullName -Destination $layoutCat3d -Force",
+        "$stagedCat = Get-ValidatedCat3D -Dir $layoutCat3d",
     ] {
         assert!(
             after_pri_check.contains(expected),
@@ -803,33 +797,13 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
         );
     }
 
-    let cat3d_dir = std::env::var_os("MISTLE_CAT_CAPTURES")
-        .map_or_else(|| repo.join("assets/art/cat-3d"), std::path::PathBuf::from);
-    if cat3d_dir.exists() {
-        assert!(
-            cat3d_dir.is_dir(),
-            "expected {} to be a directory",
-            cat3d_dir.display()
-        );
-        for coat in ["ginger", "grey", "black", "white"] {
-            let path = cat3d_dir.join(format!("{coat}.mcat"));
-            let meta = fs::metadata(&path)
-                .unwrap_or_else(|e| panic!("missing 3D cat asset {}: {e}", path.display()));
-            assert!(
-                meta.is_file() && meta.len() >= 8,
-                "invalid or empty 3D cat asset {}",
-                path.display()
-            );
-            let mut file = fs::File::open(&path).expect("open 3D cat asset");
-            let mut magic = [0u8; 8];
-            file.read_exact(&mut magic)
-                .unwrap_or_else(|e| panic!("read header of {}: {e}", path.display()));
-            assert_eq!(
-                &magic,
-                b"MCAT3D19",
-                "unexpected magic in {}",
-                path.display()
-            );
-        }
+    let path = std::env::var_os("MISTLE_CAT_CAPTURES")
+        .map_or_else(|| repo.join("assets/art/cat-3d"), std::path::PathBuf::from)
+        .join("kiri.mcat");
+    if let Ok(mut file) = fs::File::open(&path) {
+        let mut magic = [0u8; 8];
+        file.read_exact(&mut magic)
+            .unwrap_or_else(|e| panic!("read header of {}: {e}", path.display()));
+        assert_eq!(&magic, b"MCAT3D20", "{}", path.display());
     }
 }

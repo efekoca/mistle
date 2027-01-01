@@ -30,9 +30,7 @@ git fetch --quiet origin main --tags
 ! git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || fail "$tag already exists."
 grep -qx "version = \"$version\"" Cargo.toml || fail "Set the version in Cargo.toml to $version."
 scripts/notices.py --check
-for coat in ginger grey black white; do
-    [[ -f "assets/art/cat-3d/$coat.mcat" ]] || fail "Render the cat first: $coat.mcat is missing."
-done
+[[ -f assets/art/cat-3d/kiri.mcat ]] || fail "Build the cat first: kiri.mcat is missing."
 notes=$(awk -v head="## $version" 'index($0, "## ") == 1 { on = $0 == head; next } on' CHANGELOG.md)
 [[ -n "${notes//[[:space:]]/}" ]] || fail "CHANGELOG.md has no \"## $version\" section."
 

@@ -38,9 +38,11 @@ version() { printf '[workspace.package]\nversion = "%s"\n' "$1" > "$tmp/Cargo.to
 holds() { grep -qF "$2" "$1/AppxManifest.xml" || fail "$1 lacks $2"; }
 
 version 1.2.3
-refuses "Missing 3D cat assets" -Store
+refuses "Missing the cat" -Store
 mkdir "$tmp/assets/art/cat-3d"
-for coat in ginger grey black white; do echo MCAT3D19 > "$tmp/assets/art/cat-3d/$coat.mcat"; done
+echo MCAT3D19 > "$tmp/assets/art/cat-3d/kiri.mcat"
+refuses "expected MCAT3D20" -Store
+echo MCAT3D20 > "$tmp/assets/art/cat-3d/kiri.mcat"
 for argument in -NoWallpapers -SelfSign "-Version 2.0.0.0" "-TargetArch x64" "-IdentityName Other"; do
     refuses "Cannot combine -Store" -Store $argument
 done
@@ -86,7 +88,7 @@ for arch in x64 arm64; do
     holds "$msix" "ProcessorArchitecture=\"$arch\""
     grep -qx agent "$msix/Mistle.exe" || fail "$arch packaged a stale agent"
     grep -qx home "$msix/Helpers/Home.exe" || fail "$arch packaged a stale Home"
-    for file in Helpers/Home/ui/index.html Cat3D/white.mcat Wallpapers/day.jpg LICENSE; do
+    for file in Helpers/Home/ui/index.html Cat3D/kiri.mcat Wallpapers/day.jpg LICENSE; do
         [[ -s "$msix/$file" ]] || fail "$arch lacks $file"
     done
 done

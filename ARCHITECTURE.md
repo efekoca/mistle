@@ -104,9 +104,11 @@ An earlier run came out at 69 ms while the Mac was busy with something else, so 
 
 ## Kiri
 
-Kiri is a 3D model, but the agent doesn't render one. The [rig](tools/cat-rig) draws every pose ahead of time and packs them into one file per coat. The agent maps that file and unpacks the frame it needs.
+Kiri is a 3D model. The [rig](tools/cat-rig) works out every movement ahead of time and packs the model, the coats and the numbers of each frame into one file. Whenever the pose or the size changes, the GPU draws the cat into a picture of its own, sharp at any size, and the screen shows that picture like any other. Between two poses there is nothing to draw.
 
-Those files are too large for Git. Tests that need them say `SKIP` when they're missing, and fail if `MISTLE_REQUIRE_CAT=1` is set. The release script sets it.
+What is drawn for a pose, and in what order, is one list for all systems, [`paint.rs`](crates/effects-render/src/cat/model/paint.rs). Each system only turns it into calls of its own graphics library. A test draws the same 24 poses everywhere and holds them against the Mac's.
+
+The file isn't in Git. Tests that need it say `SKIP` when it's missing, and fail if `MISTLE_REQUIRE_CAT=1` is set. The release script sets it.
 
 ## Where to start reading
 

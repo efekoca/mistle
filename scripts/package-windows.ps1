@@ -349,76 +349,28 @@ function Get-ValidatedHomeArt {
 function Get-ValidatedCat3D {
     param([Parameter(Mandatory = $true)][string]$Dir)
 
-    if (-not (Test-Path -LiteralPath $Dir)) {
+    $path = Join-Path $Dir "kiri.mcat"
+    if (-not (Test-Path -LiteralPath $path)) {
         return $null
     }
-    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) {
-        throw "Expected 3D cat assets directory at '$Dir', but found a non-directory entry."
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Expected the cat's file at '$path', but found a directory."
     }
 
-    $coats = @("ginger", "grey", "black", "white")
-    $expectedFiles = @($coats | ForEach-Object { "$($_).mcat" })
-    $missing = @()
-    foreach ($fileName in $expectedFiles) {
-        $filePath = Join-Path $Dir $fileName
-        if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
-            $missing += $fileName
-        }
+    $expectedMagic = "MCAT3D20"
+    $header = [byte[]]::new($expectedMagic.Length)
+    $stream = [System.IO.File]::OpenRead($path)
+    try {
+        $bytesRead = $stream.Read($header, 0, $header.Length)
     }
-    if ($missing.Count -gt 0) {
-        throw "Incomplete 3D cat asset set in '$Dir': missing $($missing -join ', '). Expected all four coats ($($expectedFiles -join ', ')), or remove '$Dir' to package without the cat."
+    finally {
+        $stream.Dispose()
     }
-
-    $expectedMagic = "MCAT3D19"
-    $magicLength = $expectedMagic.Length
-    $files = @()
-    foreach ($fileName in $expectedFiles) {
-        $filePath = Join-Path $Dir $fileName
-        $item = Get-Item -LiteralPath $filePath
-        if ($item.Length -le 0) {
-            throw "3D cat asset '$filePath' is empty."
-        }
-        if ($item.Length -lt $magicLength) {
-            throw "Invalid 3D cat asset '$filePath': expected $magicLength-byte $expectedMagic signature, found $($item.Length) byte(s)."
-        }
-
-        $header = [byte[]]::new($magicLength)
-        $bytesRead = 0
-        $stream = [System.IO.File]::OpenRead($item.FullName)
-        try {
-            while ($bytesRead -lt $magicLength) {
-                $n = $stream.Read($header, $bytesRead, $magicLength - $bytesRead)
-                if ($n -le 0) {
-                    break
-                }
-                $bytesRead += $n
-            }
-        }
-        finally {
-            $stream.Dispose()
-        }
-
-        $signature = if ($bytesRead -eq $magicLength) {
-            [System.Text.Encoding]::ASCII.GetString($header, 0, $magicLength)
-        }
-        else {
-            ""
-        }
-        if ($signature -cne $expectedMagic) {
-            throw "Invalid 3D cat asset '$filePath': expected $expectedMagic signature."
-        }
-
-        $files += [pscustomobject]@{
-            FileName = $fileName
-            FullName = $item.FullName
-            Length   = $item.Length
-        }
+    if ([System.Text.Encoding]::ASCII.GetString($header, 0, $bytesRead) -cne $expectedMagic) {
+        throw "Invalid cat file '$path': expected $expectedMagic at its start."
     }
 
-    return @{
-        Dir   = (Get-Item -LiteralPath $Dir).FullName
-        Files = @($files)
-    }
+    return Get-Item -LiteralPath $path
 }
 
 function Copy-DirectoryContents {
@@ -480,16 +432,15 @@ $homeUiSet = Get-ValidatedHomeUi -Dir $homeUiSource
 Write-Output "[i] Validated Home UI in ${homeUiSource}: $($homeUiSet.FileCount) file(s)."
 $homeArtSet = Get-ValidatedHomeArt -Dir $homeArtSource
 Write-Output "[i] Validated Home art in ${homeArtSource}: $($homeArtSet.RootFiles.Count) root file(s), $($homeArtSet.IconFiles.Count) icon SVG(s), $($homeArtSet.EolinFiles.Count) Eolin PNG(s)."
-$cat3dSet = Get-ValidatedCat3D -Dir $cat3dSource
-if ($null -ne $cat3dSet) {
-    $cat3dNames = ($cat3dSet.Files | ForEach-Object { $_.FileName }) -join ", "
-    Write-Output "[i] Validated 3D cat assets in ${cat3dSource}: $($cat3dSet.Files.Count) coat(s) ($cat3dNames)."
+$catFile = Get-ValidatedCat3D -Dir $cat3dSource
+if ($null -ne $catFile) {
+    Write-Output "[i] Validated the cat: $($catFile.FullName), $($catFile.Length) bytes."
 }
 elseif ($Store) {
-    throw "Missing 3D cat assets: $cat3dSource. Render them with npm run build:desktop in tools/cat-rig."
+    throw "Missing the cat: $cat3dSource has no kiri.mcat. Build it with npm run build:desktop in tools/cat-rig."
 }
 else {
-    Write-Output "[i] Optional 3D cat assets directory not found at ${cat3dSource}; packaging without the cat."
+    Write-Output "[i] No kiri.mcat in ${cat3dSource}; packaging without the cat."
 }
 
 $wallpaperSet = $null
@@ -603,7 +554,7 @@ try {
             throw "Expected only 'resources.pri' in '$layout', found: $found"
         }
 
-        # Stage binaries, Home UI, Home art assets, optional 3D cat assets, and wallpapers AFTER makepri new.
+        # Stage binaries, Home UI, Home art assets, the cat, and wallpapers AFTER makepri new.
         Copy-Item -LiteralPath $agentExePath -Destination (Join-Path $layout "Mistle.exe")
         Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $layout
         Copy-Item -LiteralPath (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.txt") -Destination $layout
@@ -641,23 +592,13 @@ try {
             Copy-Item -LiteralPath $eolinFile -Destination $layoutHomeArtPng
         }
 
-        if ($null -ne $cat3dSet) {
+        if ($null -ne $catFile) {
             $layoutCat3d = Join-Path $layout "Cat3D"
             New-Item -ItemType Directory -Path $layoutCat3d -Force | Out-Null
-            foreach ($catFile in $cat3dSet.Files) {
-                $stagedCatPath = Join-Path $layoutCat3d $catFile.FileName
-                Copy-Item -LiteralPath $catFile.FullName -Destination $stagedCatPath -Force
-                if (-not (Test-Path -LiteralPath $stagedCatPath -PathType Leaf)) {
-                    throw "Expected staged 3D cat asset at $stagedCatPath"
-                }
-                $stagedCatItem = Get-Item -LiteralPath $stagedCatPath
-                if ($stagedCatItem.Length -ne $catFile.Length) {
-                    throw "Staged 3D cat asset '$stagedCatPath' size mismatch (expected $($catFile.Length) byte(s), got $($stagedCatItem.Length))."
-                }
-            }
-            $verifiedCat3d = Get-ValidatedCat3D -Dir $layoutCat3d
-            if (($null -eq $verifiedCat3d) -or ($verifiedCat3d.Files.Count -ne $cat3dSet.Files.Count)) {
-                throw "Expected $($cat3dSet.Files.Count) verified 3D cat asset(s) in '$layoutCat3d'."
+            Copy-Item -LiteralPath $catFile.FullName -Destination $layoutCat3d -Force
+            $stagedCat = Get-ValidatedCat3D -Dir $layoutCat3d
+            if (($null -eq $stagedCat) -or ($stagedCat.Length -ne $catFile.Length)) {
+                throw "The cat did not arrive whole in '$layoutCat3d'."
             }
         }
 

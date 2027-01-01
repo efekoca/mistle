@@ -9,9 +9,9 @@ Bug reports with a short recording are as useful as code, and small fixes are we
 
 `cargo run -p agent` starts the overlay. `scripts/bundle.sh` builds the complete Mac app and leaves the copy in your Applications folder alone.
 
-### Kiri's frames
+### Kiri
 
-The cat is rendered ahead of time. Those files are 60 to 75 MB per coat, so they're not in Git. Without them everything builds and only the cat is missing. Tests that need the frames say `SKIP` in their output. To render them yourself you need Node 22 or later and Chrome:
+The cat's model and movements are packed into one file of about 11 MB that isn't in Git. Without it everything builds and only the cat is missing. Tests that need it say `SKIP` in their output. To build it you need Node 22 or later and Chrome:
 
 ```sh
 cd tools/cat-rig
@@ -19,7 +19,7 @@ npm ci
 npm run build:desktop -- ../../assets/art/cat-3d
 ```
 
-This renders all four coats, and Mistle wants all four. With one missing it leaves the cat out, and `scripts/bundle.sh` stops until the folder is complete or gone.
+That takes less than a minute. Do it again after you change something in `tools/cat-rig`. Changes in [`shaders/kiri.wgsl`](shaders/kiri.wgsl) don't need it.
 
 ## Before you open a pull request
 

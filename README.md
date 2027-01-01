@@ -68,7 +68,7 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac, Direct3D 11 o
 | [`crates/home-linux`](crates/home-linux) | the same page in a Linux window |
 | [`apps/home`](apps/home) | Home for the Mac |
 | [`shaders`](shaders) | WGSL, compiled to Metal and HLSL at build time |
-| [`tools/cat-rig`](tools/cat-rig) | the 3D rig that Kiri's frames are rendered from |
+| [`tools/cat-rig`](tools/cat-rig) | the 3D rig where Kiri's body and movements are made |
 | [`site`](site) | the website, [getmistle.app](https://getmistle.app) |
 
 Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 42 to 48 ms with Kiri on screen. A paused display does no GPU work at all.
@@ -85,7 +85,7 @@ cargo test --workspace       # draws scenes off screen and checks the pixels
 scripts/bundle.sh            # the whole app, in target/bundle/Mistle.app
 ```
 
-Kiri's rendered frames are too large for Git, so a source build runs without the cat until you add them. [CONTRIBUTING.md](CONTRIBUTING.md) explains how, along with everything else you need before you send a change.
+Kiri's file isn't in Git, so a source build runs without the cat until you build it, which takes less than a minute. [CONTRIBUTING.md](CONTRIBUTING.md) explains how, along with everything else you need before you send a change.
 
 ## Privacy
 

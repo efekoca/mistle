@@ -59,14 +59,13 @@ cp assets/LICENSE.md "$app/Contents/Resources/Art-LICENSE.md"
 rm -rf "$framework"/{,Versions/B/}{Headers,PrivateHeaders,Modules,XPCServices}
 
 swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
-# Source-only builds without captures omit the cat.
-if [[ -d assets/art/cat-3d ]]; then
+cat=assets/art/cat-3d/kiri.mcat
+if [[ -f $cat ]]; then
+    [[ "$(head -c 8 "$cat")" == MCAT3D20 ]] || { echo "Build the cat again: $cat is from another version" >&2; exit 1; }
     mkdir "$app/Contents/Resources/Cat3D"
-    for coat in ginger grey black white; do
-        file="assets/art/cat-3d/$coat.mcat"
-        [[ "$(head -c 8 "$file")" == MCAT3D19 ]] || { echo "Invalid cat capture: $file" >&2; exit 1; }
-        cp "$file" "$app/Contents/Resources/Cat3D/"
-    done
+    cp "$cat" "$app/Contents/Resources/Cat3D/"
+else
+    echo "$cat is missing: this copy has no cat." >&2
 fi
 cp assets/art/Tree.png assets/art/Gifts.png assets/art/Snowman.png assets/art/flakes.svg assets/art/flakes.json \
     crates/effects-core/src/tr.json "$helper/Contents/Resources/"

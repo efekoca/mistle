@@ -31,7 +31,7 @@ stub scripts/release-mac.sh 'if [[ "$1" == notarize ]]; then
 else mkdir "$2"; echo signed > "$2/Mistle.dmg"; echo sign >> "$STEPS"; fi'
 stub scripts/appcast.sh 'echo appcast >> "$STEPS"
 echo "<a url=\"https://x/v0.1.0/Mistle-0.1.0.dmg\"/>" > "$1/appcast.xml"'
-touch assets/art/cat-3d/{ginger,grey,black,white}.mcat
+touch assets/art/cat-3d/kiri.mcat
 printf 'version = "0.1.0"\n' > Cargo.toml
 printf '# Changelog\n\n## 0.1.0\n\nFirst.\n' > CHANGELOG.md
 echo target > .gitignore

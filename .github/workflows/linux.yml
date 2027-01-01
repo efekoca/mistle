@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Pack this published release, with Kiri's frames from its Mac app. Empty packs the branch, with the frames of the latest release.
+        description: Pack this published release, with Kiri from its Mac app. Empty packs the branch, with Kiri from the latest release.
         default: ""
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   art:
-    name: Wallpapers and Kiri's frames
+    name: Wallpapers and Kiri
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -24,14 +24,14 @@ jobs:
           ref: ${{ inputs.release }}
           persist-credentials: false
       - run: scripts/export-windows-wallpapers.sh art/wallpapers
-      - name: Kiri's frames, from the Mac app
+      - name: Kiri, from the Mac app
         run: |
           gh release download $RELEASE -p Mistle.dmg -D "$RUNNER_TEMP"
           hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/Mistle.dmg"
           mkdir -p art/cat-3d
-          find "$RUNNER_TEMP/dmg" -name '*.mcat' -exec cp {} art/cat-3d \;
+          find "$RUNNER_TEMP/dmg" -name kiri.mcat -exec cp {} art/cat-3d \;
           hdiutil detach -quiet "$RUNNER_TEMP/dmg"
-          shasum -a 256 art/cat-3d/{ginger,grey,black,white}.mcat
+          shasum -a 256 art/cat-3d/kiri.mcat
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}

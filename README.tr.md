@@ -68,7 +68,7 @@ Kar GPU’da hesaplanır ve çizilir. Aynı WGSL shader’ları Mac’te Metal, 
 | [`crates/home-linux`](crates/home-linux) | aynı arayüzün Linux penceresi |
 | [`apps/home`](apps/home) | Mac için Home |
 | [`shaders`](shaders) | derleme sırasında Metal ve HLSL’e çevrilen WGSL shader’ları |
-| [`tools/cat-rig`](tools/cat-rig) | Kiri’nin karelerinin render edildiği 3B rig |
+| [`tools/cat-rig`](tools/cat-rig) | Kiri’nin bedeninin ve hareketlerinin yapıldığı 3B rig |
 | [`site`](site) | web sitesi ([getmistle.app](https://getmistle.app/tr/)) |
 
 Bilgisayarı yormamak da bir özellik ve bunun bir bütçesi var. Referans sahnemizde (60 Hz’lik tek bir Retina ekran, 3.000 kar tanesi ve saniyede 30 kare) ajan saniyede en fazla 50 ms işlemci süresi kullanabilir. Kiri ekrandayken yapılan son ölçümde 42 ile 48 ms arasında çıktı. Duraklatılan ekranda GPU hiç çalışmaz.
@@ -85,7 +85,7 @@ cargo test --workspace       # sahneleri ekran dışında çizip pikselleri dene
 scripts/bundle.sh            # uygulamanın tamamı, target/bundle/Mistle.app içinde
 ```
 
-Kiri’nin render edilmiş kareleri Git için fazla büyük. Bu yüzden kaynaktan derlediğiniz uygulama siz bu dosyaları ekleyene kadar kedisiz çalışır. Bunları nasıl ekleyeceğinizi ve değişiklik göndermeden önce bilmeniz gerekenleri [CONTRIBUTING.md](CONTRIBUTING.md) anlatır (İngilizce).
+Kiri’nin dosyası Git’te değil. Bu yüzden kaynaktan derlediğiniz uygulama siz bu dosyayı üretene kadar kedisiz çalışır. Üretmek bir dakikadan kısa sürer. Bunu nasıl yapacağınızı ve değişiklik göndermeden önce bilmeniz gerekenleri [CONTRIBUTING.md](CONTRIBUTING.md) anlatır (İngilizce).
 
 ## Gizlilik
 
