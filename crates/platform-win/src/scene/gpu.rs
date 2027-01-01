@@ -1269,7 +1269,7 @@ impl Scene {
         ran_granular
     }
 
-    fn draw_box(&mut self, frame: effects_render::atlas::CozyBox, after_cat: bool) {
+    fn draw_box(&mut self, next: usize, frame: effects_render::atlas::CozyBox, after_cat: bool) {
         let Some(pass) = self.cozy_box_gpu.get_or_init("cozy box", || {
             tree::SpritePass::cozy_box(&self.shared.device, &self.shared.context)
         }) else {
@@ -1278,10 +1278,10 @@ impl Scene {
         };
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        self.unseen.cozy_box |= !pass.draw(&self.shared, frame.layers(after_cat));
+        self.unseen.cozy_box |= !pass.draw(&self.shared, next, frame.layers(after_cat));
     }
 
-    fn draw_tree(&mut self, frame: tree::Frame) {
+    fn draw_tree(&mut self, next: usize, frame: tree::Frame) {
         let Some(pass) = self.tree_gpu.get_or_init("tree", || {
             tree::Pass::new(&self.shared.device, &self.shared.context)
         }) else {
@@ -1290,7 +1290,7 @@ impl Scene {
         };
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        self.unseen.tree = !pass.draw(&self.shared, frame);
+        self.unseen.tree = !pass.draw(&self.shared, next, frame);
     }
 
     fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
@@ -1493,7 +1493,7 @@ impl Scene {
             pass.draw(&self.shared, next);
         }
         if let Some(frame) = self.tree {
-            self.draw_tree(frame);
+            self.draw_tree(next, frame);
         }
         let dressed = snowman::is_active(params.ball_count, self.snowmen)
             && if let Some(pass) = self.snowman_gpu.get_or_init("snowman", || {
@@ -1513,10 +1513,10 @@ impl Scene {
         let inside = self.cozy_box.is_some_and(|frame| frame.inside);
         let mut drew_cat = false;
         if let Some(frame) = self.cozy_box {
-            self.draw_box(frame, false);
+            self.draw_box(next, frame, false);
             if inside {
                 drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
-                self.draw_box(frame, true);
+                self.draw_box(next, frame, true);
             }
         }
         self.draw_balls(params, next, dressed, !(params.held_balls | grasp));

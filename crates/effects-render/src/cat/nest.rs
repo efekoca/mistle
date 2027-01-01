@@ -2,7 +2,7 @@
 use super::*;
 use effects_core::{cat::SEAT, objects::Desk};
 
-/// Like SLOTS, but no snow lies before her either. Matches piles_near_cat.
+/// Like SLOTS, but she sinks into the snow with the box. Matches piles_near_cat.
 const BOXED: u32 = SLOTS as u32 + 2;
 /// Points from the middle of the box to either side within which she can be let down into it, and
 /// how high over its foot the paws have to be to get there.

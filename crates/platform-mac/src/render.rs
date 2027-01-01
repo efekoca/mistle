@@ -1190,16 +1190,10 @@ mod tests {
             );
             assert!(desk.grab(trunk, 0.));
             snow.set_desktop(&mut desk, layer);
-            assert_eq!(
-                snow.params().foreground_tree != 0,
-                layer != ObjectLayer::Behind
-            );
+            assert_eq!(snow.params().stand_flags != 0, layer != ObjectLayer::Behind);
             desk.release(0.1);
             snow.set_desktop(&mut desk, layer);
-            assert_eq!(
-                snow.params().foreground_tree != 0,
-                layer == ObjectLayer::Front
-            );
+            assert_eq!(snow.params().stand_flags != 0, layer == ObjectLayer::Front);
         }
 
         for layer in [ObjectLayer::Behind, ObjectLayer::Moving, ObjectLayer::Front] {

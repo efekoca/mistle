@@ -151,6 +151,45 @@ fn nothing_that_stands_on_the_snow_hides_the_cat() {
 }
 
 #[test]
+fn what_stands_beside_the_cat_is_in_the_same_snow() {
+    let _ = testing::require_cat_frames!();
+    let shelf = Rect::new(8., 128., 240., 48.);
+    for (scale, dock) in [(1, None), (2, None), (2, Some(shelf))] {
+        let mut scene = Scene::new(scale, dock);
+        let at = Some([128., scene.base]);
+        let tree = Tree {
+            enabled: true,
+            ..Tree::default()
+        };
+        let surface = (scene.base as usize - SNOW as usize) * scale;
+        let row = 4 * W * scale;
+        scene.stage.snow.set_over_dock([dock.is_some(); 2]);
+        for (name, set) in [
+            (
+                "The tree",
+                &(|s: &Scene, at| s.stage.scene.set_tree(tree, at, 0.6, 0., true))
+                    as &dyn Fn(&Scene, Option<[f64; 2]>),
+            ),
+            ("The box", &|s, at| {
+                s.stage.scene.set_cozy_box(at, false, false)
+            }),
+        ] {
+            set(&scene, at);
+            let both = scene.draw();
+            let rows = |from: usize, to: usize| row * from..row * to;
+            let above = rows(surface - 8 * scale, surface - 4 * scale);
+            assert!(both[above.clone()] != scene.alone[above], "{name}");
+            let below = rows(surface + 2 * scale, scene.base as usize * scale);
+            assert!(
+                both[below.clone()] == scene.alone[below],
+                "{name} stands before the snow"
+            );
+            set(&scene, None);
+        }
+    }
+}
+
+#[test]
 fn hesper_reaches_around_the_cat() {
     let _ = testing::require_cat_frames!();
     for scale in [1, 2] {

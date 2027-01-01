@@ -136,7 +136,8 @@ struct Params {
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
     foreground_balls: u32,
-    foreground_tree: u32,
+    // Bit 0: the tree is before the windows. Bits 1 and 2: it and the Cozy Box are over the Dock.
+    stand_flags: u32,
     scoop_radii: vec2f,
     // Horizontal and vertical radii in points, ground contact and a seed fixed to the snow.
     ball_shape: array<vec4f, 24>,

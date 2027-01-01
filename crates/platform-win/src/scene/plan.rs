@@ -1185,7 +1185,7 @@ mod tests {
         check_scalar("dock_glass", offset_of!(Params, dock_glass), 16);
         check_array("balls", offset_of!(Params, balls), size_of::<[f32; 4]>());
         check_scalar("foreground_balls", offset_of!(Params, foreground_balls), 4);
-        check_scalar("foreground_tree", offset_of!(Params, foreground_tree), 4);
+        check_scalar("stand_flags", offset_of!(Params, stand_flags), 4);
         check_scalar("scoop_radii", offset_of!(Params, scoop_radii), 8);
         check_array(
             "ball_shape",

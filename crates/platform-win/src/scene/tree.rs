@@ -447,6 +447,7 @@ mod sys {
 
     struct TreeFrame<'a> {
         shared: &'a Shared,
+        next: usize,
         uniforms: &'a ID3D11Buffer,
         atlas_srv: &'a ID3D11ShaderResourceView,
     }
@@ -462,8 +463,9 @@ mod sys {
 
         fn srv(&self, resource: TreeResource) -> Option<ID3D11ShaderResourceView> {
             match resource {
+                TreeResource::Core(core) => self.shared.core_srv(core, self.next),
                 TreeResource::Atlas => Some(self.atlas_srv.clone()),
-                TreeResource::Core(_) | TreeResource::Sprites | TreeResource::LinearSampler => None,
+                TreeResource::Sprites | TreeResource::LinearSampler => None,
             }
         }
 
@@ -519,6 +521,7 @@ mod sys {
         fn batch(
             &self,
             shared: &Shared,
+            next: usize,
             atlas_srv: &ID3D11ShaderResourceView,
             sprites: &[Sprite; CAPACITY],
             count: usize,
@@ -528,6 +531,7 @@ mod sys {
             }
             let bindings = TreeFrame {
                 shared,
+                next,
                 uniforms: &self.uniforms,
                 atlas_srv,
             };
@@ -543,10 +547,10 @@ mod sys {
         }
 
         /// False when the sprites could not reach the GPU.
-        pub(crate) fn draw(&self, shared: &Shared, sprites: &[Sprite]) -> bool {
+        pub(crate) fn draw(&self, shared: &Shared, next: usize, sprites: &[Sprite]) -> bool {
             let mut padded = [Sprite::default(); CAPACITY];
             padded[..sprites.len()].copy_from_slice(sprites);
-            self.batch(shared, &self.atlas, &padded, sprites.len())
+            self.batch(shared, next, &self.atlas, &padded, sprites.len())
         }
     }
 
@@ -584,20 +588,20 @@ mod sys {
         }
 
         /// False when the tree itself could not be drawn.
-        pub(crate) fn draw(&mut self, shared: &Shared, frame: Frame) -> bool {
+        pub(crate) fn draw(&mut self, shared: &Shared, next: usize, frame: Frame) -> bool {
             let gifts = frame.layout.build_gifts();
             let (batch, _) = self.cache.prepare(frame);
             let pass = &self.sprites;
             if gifts.count == 0 {
-                return pass.batch(shared, &pass.atlas, &batch.sprites, batch.count);
+                return pass.batch(shared, next, &pass.atlas, &batch.sprites, batch.count);
             }
             // The gifts go between the base and the decorations.
-            let drawn = pass.batch(shared, &pass.atlas, &batch.sprites, 1);
+            let drawn = pass.batch(shared, next, &pass.atlas, &batch.sprites, 1);
             if drawn
-                && pass.batch(shared, &self.gifts, &gifts.sprites, gifts.count)
+                && pass.batch(shared, next, &self.gifts, &gifts.sprites, gifts.count)
                 && batch.count > 1
             {
-                pass.draw(shared, &batch.sprites[1..batch.count]);
+                pass.draw(shared, next, &batch.sprites[1..batch.count]);
             }
             drawn
         }
@@ -609,10 +613,10 @@ mod sys {
         use effects_core::tree::{LightMode, Lights, Tree, TreeGift, TreeGifts};
         use effects_render::Snow;
 
-        use crate::scene::Scene;
         use crate::scene::gpu::test_support::{
-            create_offscreen_target, create_warp_device, readback_bgra,
+            create_offscreen_target, create_seed_pile_buffer, create_warp_device, readback_bgra,
         };
+        use crate::scene::{PileCopy, Scene};
 
         const FULL: Tree = Tree {
             enabled: true,
@@ -623,6 +627,57 @@ mod sys {
             ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
             plain: false,
         };
+
+        #[test]
+        fn warp_the_tree_and_the_box_end_at_the_surface_of_the_snow() {
+            const WIDTH: usize = 192;
+            const HEIGHT: usize = 240;
+            const SNOW: usize = 12;
+
+            let (device, context, _debug) = create_warp_device();
+            let (target, rtv, staging) =
+                create_offscreen_target(&device, WIDTH as u32, HEIGHT as u32);
+            let seed = create_seed_pile_buffer(&device, SNOW as u32 * 256);
+            let draw = |place: &dyn Fn(&mut Scene)| {
+                let mut scene = Scene::new(&device, &context).expect("create D3D11 scene");
+                place(&mut scene);
+                let mut snow = Snow::new(WIDTH as f32, HEIGHT as f32, DENSITIES[0].1, 30.0);
+                snow.set_power_scale(0.0);
+                for step in 0..3 {
+                    let copy = (step == 0).then_some(PileCopy {
+                        source: &seed,
+                        src_slot: 0,
+                        dst_slot: 0,
+                    });
+                    let params = *snow.step(&[], &[]);
+                    assert!(scene.render(
+                        &rtv,
+                        WIDTH as u32,
+                        HEIGHT as u32,
+                        &params,
+                        copy.as_slice()
+                    ));
+                }
+                readback_bgra(&context, &target, &staging, WIDTH, HEIGHT)
+            };
+            let at = Some([96.0, HEIGHT as f64]);
+            let alone = draw(&|_| {});
+            let tree = draw(&|scene| {
+                scene.set_tree(FULL, &TreeGifts::default(), at, 1.0, 2.0, false);
+            });
+            let cozy_box = draw(&|scene| scene.set_cozy_box(at, false, false));
+            let rows = |from: usize, to: usize| from * WIDTH * 4..to * WIDTH * 4;
+            let surface = HEIGHT - SNOW;
+            for (name, both) in [("The tree", tree), ("The box", cozy_box)] {
+                let above = rows(surface - 8, surface - 4);
+                assert!(both[above.clone()] != alone[above], "{name} is missing");
+                let below = rows(surface + 2, HEIGHT);
+                assert!(
+                    both[below.clone()] == alone[below],
+                    "{name} stands before the snow"
+                );
+            }
+        }
 
         #[test]
         fn warp_tree_renders_premultiplied_and_stays_lazy_when_skipped() {
@@ -1207,7 +1262,7 @@ mod tests {
         }
 
         assert_eq!(plan.vs_srv_slots, 0);
-        assert_eq!(plan.ps_srv_slots, 1);
+        assert_eq!(plan.ps_srv_slots, 3);
         assert_eq!(
             tree_resource(0, 0),
             Some(TreeResource::Core(ResourceId::Params))

@@ -324,6 +324,7 @@ impl Snow {
         let grasp = desk.grasp_index().map_or(0, |i| 1 << i);
         self.params.held_balls = desk.near_balls() & !grasp;
         self.set_foreground(balls & !grasp, tree);
+        self.set_over_dock(desk.over_dock());
         if layer == ObjectLayer::Behind {
             self.set_scoop_radii(radii);
         }

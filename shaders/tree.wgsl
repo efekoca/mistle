@@ -69,11 +69,31 @@ fn tree_sample(at: vec2f, width: f32) -> vec4f {
     return sum / (width * width);
 }
 
+fn ground(dock_flag: u32) -> u32 {
+    return select(0u, DOCK, (params.stand_flags & dock_flag) != 0u);
+}
+
+fn box_ground() -> u32 {
+    return ground(4u);
+}
+
+// What stands in the pile of `slot` ends at its surface. The snow below is already drawn.
+fn sunk(color: vec4f, world: vec2f, slot: u32) -> vec4f {
+    let px = max(fwidth(world.y), 1e-3);
+    let span = pile_span(slot);
+    let surf = params.surface[slot];
+    if world.y < span.x || world.y > span.y || world.x < surf.x0 || world.x >= surf.x0 + surf.width {
+        return color;
+    }
+    let snow = shade_pile(slot, world, px);
+    return (snow * color.a + color * (1.0 - snow.a)) * (1.0 - smoothstep(0.85, 0.97, snow.a));
+}
+
 // The two unlit box sprites use the glow channel for their own window layer.
 @fragment
 fn cozy_box_fs(in: TreeOut) -> @location(0) vec4f {
     let shown = object_visibility(in.world, in.glow > 0.0, fwidth(in.world.y));
-    return tree_sample(in.atlas, fwidth(in.atlas.y) * 3.0) * shown;
+    return sunk(tree_sample(in.atlas, fwidth(in.atlas.y) * 3.0) * shown, in.world, box_ground());
 }
 
 // How much the light brightens the branches instead of veiling them.
@@ -94,7 +114,7 @@ fn thrown_light(in: TreeOut) -> vec4f {
 @fragment
 fn tree_fs(in: TreeOut) -> @location(0) vec4f {
     let pixel = fwidth(in.atlas.y) * 3.0;
-    let shown = object_visibility(in.world, params.foreground_tree != 0u, fwidth(in.world.y));
+    let shown = object_visibility(in.world, (params.stand_flags & 1u) != 0u, fwidth(in.world.y));
     if shown <= 0.0 {
         return vec4f(0.0);
     }
@@ -106,5 +126,5 @@ fn tree_fs(in: TreeOut) -> @location(0) vec4f {
         let bright = tree_sample(in.atlas + vec2f(100.0, 0.0), pixel);
         color = mix(color, bright, in.glow);
     }
-    return color * shown;
+    return sunk(color * shown, in.world, ground(2u));
 }

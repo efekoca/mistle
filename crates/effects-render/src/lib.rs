@@ -341,7 +341,8 @@ pub struct Params {
     pub balls: [[f32; 4]; BALLS],
     /// Bit i follows the same drawing order as balls. Only active objects cross app windows.
     pub foreground_balls: u32,
-    pub foreground_tree: u32,
+    /// Bit 0: the tree is before the windows. Bits 1 and 2: it and the Cozy Box are over the Dock.
+    pub stand_flags: u32,
     /// Check the roller's centre against the same window mask as its pixels.
     pub scoop_radii: [f32; 2],
     /// Under-load half extents, contact strength and a stable surface seed.
@@ -894,7 +895,12 @@ impl Snow {
     pub fn set_foreground(&mut self, balls: u32, tree: bool) {
         const { assert!(BALLS <= u32::BITS as usize) };
         self.params.foreground_balls = balls;
-        self.params.foreground_tree = u32::from(tree);
+        self.params.stand_flags = u32::from(tree);
+    }
+
+    /// Whose snow the tree and the Cozy Box stand in. Set after the foreground.
+    pub fn set_over_dock(&mut self, [tree, cozy_box]: [bool; 2]) {
+        self.params.stand_flags |= u32::from(tree) << 1 | u32::from(cozy_box) << 2;
     }
 
     pub fn set_scoop_radii(&mut self, radii: [f64; 2]) {
@@ -2775,14 +2781,14 @@ mod tests {
         let p = snow.step(&[], &[]);
         assert_eq!(p.scoop, [20.0, 90.0]);
         assert_eq!(p.dock_scoop, [180.5, 240.0]);
-        assert_eq!((p.foreground_balls, p.foreground_tree), (5, 1));
+        assert_eq!((p.foreground_balls, p.stand_flags), (5, 1));
         assert_eq!(p.scoop_radii, [10., 12.]);
 
         snow.set_objects(std::iter::empty(), None);
         let p = snow.step(&[], &[]);
         assert_eq!(p.scoop, [0.0; 2]);
         assert_eq!(p.dock_scoop, [0.0; 2]);
-        assert_eq!((p.foreground_balls, p.foreground_tree), (0, 0));
+        assert_eq!((p.foreground_balls, p.stand_flags), (0, 0));
         assert_eq!(p.scoop_radii, [0.; 2]);
     }
 
@@ -3274,7 +3280,7 @@ mod tests {
             dock_glass,
             balls,
             foreground_balls,
-            foreground_tree,
+            stand_flags,
             scoop_radii,
             ball_shape,
             ball_seams,

@@ -122,7 +122,7 @@ fn the_box_has_its_own_window_layer_and_the_plow_passes_behind() {
     canvas.params = *snow.step(&[window], &[]);
     canvas.params.count = 0;
     for front in [false, true] {
-        canvas.params.foreground_tree = u32::from(!front);
+        canvas.params.stand_flags = u32::from(!front);
         canvas.scene.set_cozy_box(Some(BASE), false, front);
         assert_eq!(
             pixel(&canvas.pixels(), 96., 220.)[3],

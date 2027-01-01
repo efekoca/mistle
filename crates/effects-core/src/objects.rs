@@ -1362,6 +1362,15 @@ impl Desk {
         }
     }
 
+    /// Whether the tree and the Cozy Box stand on the Dock, or would if they came down.
+    pub fn over_dock(&self) -> [bool; 2] {
+        let dock = shelf(self.last_dock, self.floor);
+        [self.tree_base(), self.cozy_box_base()].map(|base| {
+            dock.zip(base)
+                .is_some_and(|(d, [x, _])| (d.x..d.x + d.width).contains(&x))
+        })
+    }
+
     /// The object and ball under `at`, the one drawn last first.
     fn under(&self, at: [f64; 2]) -> Option<(usize, usize)> {
         if self.unseen.balls {
