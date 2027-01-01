@@ -78,13 +78,20 @@ impl Motion {
             && let Some((to, d)) = target.zip(dock)
         {
             let from = self.shown(to);
-            self.speed[0] = (self.speed[0].max(0.) + dt * 14000.).min(1050.);
+            // Ease off before turning the corner or coming to rest on the far side.
+            let remaining = if self.by[1] > 0. {
+                self.by[1]
+            } else {
+                self.by[0].abs()
+            };
+            let limit = (18. * remaining).clamp(360., 960.);
+            self.speed[0] = (self.speed[0].max(0.) + dt * 14000.).min(limit);
             // A fast sweep must not leave the object chasing the hand across the screen.
             let excess = self.by[0].abs() - reach[0] - reach[1];
             let travel = dt * self.speed[0].max(22. * excess);
             let next = if self.by[1] < 0. {
                 // Retain the fall speed on release, but don't descend through the glass.
-                let x = around([from[0], d.y], [to[0], d.y], d, reach, travel)[0];
+                let x = from[0] - self.by[0].clamp(-travel, travel);
                 let clear = x + reach[1] <= d.x || x - reach[0] >= d.x + d.width;
                 let base = if clear { to[1] } else { to[1].min(d.y) };
                 [x, settle(from[1], &mut self.speed[1], base, dt)]
@@ -269,6 +276,28 @@ mod tests {
             d.step_on_desktop(1., Some(DOCK), &[]);
             assert!(!d.following_hand());
         }
+    }
+
+    #[test]
+    fn a_box_released_above_the_corner_slows_down_before_it_drops_past_the_glass() {
+        let mut d = Desk::new(1512., 982., &[]);
+        d.set_cozy_box(true);
+        d.step_on_desktop(1., Some(DOCK), &[]);
+        let [x, y] = d.cozy_box_base().unwrap();
+        assert!(d.grab([x, y - 17.], 0.));
+        d.drag([420., 843.], 0.5);
+        d.release(0.6);
+        let mut was = [420., 860.];
+        for _ in 0..100 {
+            d.step_on_desktop(DT, Some(DOCK), &[]);
+            let [x, y] = d.cozy_box_base().unwrap();
+            assert!(x >= 374. && x <= was[0] && y >= was[1]);
+            assert!(x <= 374. || y <= DOCK.y);
+            assert!((was[0] - x).hypot(y - was[1]) < 5.5, "{was:?} to {x}, {y}");
+            was = [x, y];
+        }
+        assert_eq!(was, [374., 982.]);
+        assert!(!d.following_hand());
     }
 
     #[test]
