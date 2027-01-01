@@ -17,6 +17,12 @@ struct SizeScale {
     func percent(at place: Double) -> Int {
         100 + Self.step * Int((place * span(place) / Double(Self.step)).rounded())
     }
+
+    /// The next size up or down, or nothing past the ends.
+    func neighbor(of percent: Int, up: Bool) -> Int? {
+        let next = percent + (up ? Self.step : -Self.step)
+        return sizes.contains(next) ? next : nil
+    }
 }
 
 /// The place of a slider while it is dragged. Its size is sent once, on release.
@@ -28,11 +34,9 @@ struct SizeEdit {
             draft = place
             return nil
         }
-        // Keyboard and accessibility adjustments arrive outside a drag, and may be less than a step.
-        let way = place < scale.place(of: saved) ? -SizeScale.step : SizeScale.step
-        let percent = scale.percent(at: place)
-        let next = percent == saved ? saved + way : percent
-        return place == scale.place(of: saved) || !scale.sizes.contains(next) ? nil : next
+        // The keys arrive outside a drag. They move by a part of the slider, which may be less than a step or several.
+        let here = scale.place(of: saved)
+        return place == here ? nil : scale.neighbor(of: saved, up: place > here)
     }
 
     mutating func editingChanged(_ editing: Bool, on scale: SizeScale, saved: Int) -> Int? {
@@ -72,6 +76,9 @@ struct SizeRow: View {
             .controlSize(.small)
             .accessibilityLabel(name)
             .accessibilityValue(tr("{0} percent", percent))
+            .accessibilityAdjustableAction { way in
+                if let size = scale.neighbor(of: saved, up: way == .increment) { send(size) }
+            }
             .help(help)
             Text(label: tr("{0}%", percent)).homeFont(12).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
                 .accessibilityHidden(true)

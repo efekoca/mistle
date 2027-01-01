@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { app, button, sent, state, tick } from "./fake-dom.mjs";
+import { app, button, host, sent, state, tick } from "./fake-dom.mjs";
 
 await import("../ui/app.js");
 const { sizeAt, sizePlace } = await import("../ui/js/size-row.js");
@@ -73,6 +73,54 @@ test("each key moves by five, and no further than the ends", () => {
   }
 });
 
+// It changes the value itself and presses no key.
+test("a screen reader reaches every size", () => {
+  for (const [id, sizes] of RANGES) {
+    for (const nudge of [0.02, 0.1]) {
+      for (const way of [1, -1]) {
+        for (let size = sizes[0]; size <= sizes[1]; size += 5) {
+          open({ [`${id}_size`]: size });
+          const place = Math.min(1, Math.max(-1, sizePlace(size, sizes) + way * nudge));
+          move(id, place);
+          move(id, place, "change");
+          tick();
+          const next = Math.min(sizes[1], Math.max(sizes[0], size + way * 5));
+          assert.equal(shown(id), `${next} percent`, `${id} from ${size}`);
+        }
+      }
+    }
+  }
+});
+
+test("a drag that ends near its start stays there", () => {
+  open();
+  const before = sent.length;
+  slider("cat").listeners.pointerdown();
+  move("cat", 0.02);
+  move("cat", 0.02, "change");
+  tick();
+  assert.equal(shown("cat"), "100 percent");
+  assert.equal(sent.length, before);
+});
+
+test("a late answer does not move it back, and a refusal does", () => {
+  open();
+  press("cat", "ArrowRight");
+  press("cat", "ArrowRight");
+  open({ cat_size: 105 });
+  assert.equal(shown("cat"), "110 percent");
+  press("cat", "ArrowRight");
+  assert.deepEqual(sent.at(-1).command, { type: "set_cat_size", percent: 115 });
+  press("cat", "PageDown");
+  press("cat", "ArrowRight");
+  press("cat", "ArrowRight");
+  assert.deepEqual(sent.at(-1).command, { type: "set_cat_size", percent: 105 }, "the agent may be on its way from there");
+  press("cat", "End");
+  host({ type: "agent_message", message: { type: "error", message: "no" } });
+  tick();
+  assert.equal(shown("cat"), "105 percent");
+});
+
 test("the button beside it goes back to 100%", () => {
   open({ cat_size: 180 });
   assert.equal(shown("cat"), "180 percent");
@@ -86,6 +134,8 @@ test("no size of the cat from the agent, no row for it", () => {
   open({ cat_size: undefined });
   assert.equal(slider("cat"), undefined);
   assert.ok(slider("tree"));
+  open({ cat_size: 250, tree_size: 50 });
+  assert.equal(slider("cat") ?? slider("tree"), undefined);
   open({ cat_enabled: false });
   assert.equal(slider("cat").attributes.disabled, "");
   assert.ok([...app].some((node) => node.textContent === "Size"));

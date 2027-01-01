@@ -63,7 +63,7 @@ import {
   renderPostcardPngBase64,
   startPostcardMp4Export,
 } from "../postcard-render.js";
-import { createSizeRow, sizeShown } from "../size-row.js";
+import { CAT_SIZES, TREE_SIZES, createSizeRow, knownSize, sizeShown } from "../size-row.js";
 import { openTreeEditorModal, renderTreeThumbnail } from "../tree-render.js";
 
 function looksLikeRecipeCodeFormat(code) {
@@ -1046,7 +1046,7 @@ function renderTreeCard({
   requestRender,
 }) {
   const tree = state.tree;
-  const savedSize = state.tree_size;
+  const savedSize = knownSize(state.tree_size, TREE_SIZES);
   const percent = sizeShown(uiState.sizeDrafts, "tree", savedSize) ?? 100;
   const padForGifts = Boolean(treeGifts.enabled && treeGifts.items.length > 0);
 
@@ -1162,7 +1162,7 @@ function renderTreeCard({
     controls.push(
       createSizeRow({
         id: "tree",
-        sizes: [60, 150],
+        sizes: TREE_SIZES,
         saved: savedSize,
         drafts: uiState.sizeDrafts,
         words: {
@@ -1860,15 +1860,16 @@ function renderCatCard({ cat, uiState, send, requestRender }) {
     ),
   ];
 
-  if (cat.size != null) {
+  const savedSize = knownSize(cat.size, CAT_SIZES);
+  if (savedSize != null) {
     children.push(
       h(
         "div",
         { className: "top-rule" },
         createSizeRow({
           id: "cat",
-          sizes: [80, 200],
-          saved: cat.size,
+          sizes: CAT_SIZES,
+          saved: savedSize,
           drafts: uiState.sizeDrafts,
           disabled: !cat.enabled,
           words: {

@@ -945,6 +945,7 @@ onHostMessage((msg) => {
         scheduleRender(nextFocusId);
       } else if (inner.type === "error") {
         if (store.uiState.catNameDraft?.sent) store.uiState.catNameDraft = null;
+        store.uiState.sizeDrafts = {};
         // It may be the answer to the last of several resets.
         hideTreeReset();
         if (

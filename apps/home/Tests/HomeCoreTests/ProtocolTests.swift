@@ -507,13 +507,18 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(edit.editingChanged(false, on: scale, saved: 150))
     }
 
-    func testKeysMoveTheSizeByAtLeastOneStep() {
+    func testKeysMoveTheSizeByOneStep() {
         // They need no drag callbacks.
         let scale = SizeScale(sizes: 80...200)
         var edit = SizeEdit()
         XCTAssertEqual(edit.set(0.01, on: scale, saved: 100), 105)
         XCTAssertEqual(edit.set(-0.01, on: scale, saved: 100), 95)
-        XCTAssertEqual(edit.set(0.2, on: scale, saved: 100), 120)
+        var size = 100
+        while let next = edit.set(scale.place(of: size) + 0.1, on: scale, saved: size) {
+            XCTAssertEqual(next, size + 5)
+            size = next
+        }
+        XCTAssertEqual(size, 200)
         XCTAssertNil(edit.set(0, on: scale, saved: 100))
         XCTAssertNil(edit.set(1, on: scale, saved: 200))
         XCTAssertNil(edit.set(-1, on: scale, saved: 80))
