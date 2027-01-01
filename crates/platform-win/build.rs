@@ -108,14 +108,7 @@ fn main() {
         fs::create_dir_all(&dxbc_dir).expect("create dxbc output dir");
     }
 
-    let wgsl = build_srgb_wgsl();
-
-    let module = naga::front::wgsl::parse_str(&wgsl)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
-    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
-
+    let (module, info) = parse(&build_srgb_wgsl());
     let plow_scratch = struct_span(&module, "PlowScratch");
     let params_bytes = struct_span(&module, "Params");
     assert_eq!(
@@ -123,12 +116,18 @@ fn main() {
         size_of::<effects_render::Params>(),
         "WGSL Params layout differs from effects_render::Params"
     );
+    // Kiri's own shader binds other things, so it is a module of its own.
+    let kiri = parse(&build_srgb_kiri());
 
-    let mut entries = Vec::with_capacity(module.entry_points.len());
-    for ep in &module.entry_points {
+    let mut entries = Vec::new();
+    let all = [(&module, &info), (&kiri.0, &kiri.1)];
+    let all = all
+        .into_iter()
+        .flat_map(|(module, info)| module.entry_points.iter().map(move |ep| (module, info, ep)));
+    for (module, info, ep) in all {
         let (compacted, compacted_info) = pipeline_constants::process_overrides(
-            &module,
-            &info,
+            module,
+            info,
             Some((ep.stage, &ep.name)),
             &naga::back::PipelineConstants::default(),
         )
@@ -508,6 +507,48 @@ fn convert_hex_colors(src: &str, expected_count: usize, label: &str) -> (String,
         );
     }
     (out, count)
+}
+
+fn parse(wgsl: &str) -> (naga::Module, naga::valid::ModuleInfo) {
+    let module =
+        naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
+    (module, info)
+}
+
+/// Kiri's light is worked out in sRGB, so her colours only have to stay there.
+fn build_srgb_kiri() -> String {
+    let wgsl = replace_exact(
+        effects_render::cat::model::WGSL,
+        "let c = vec3f(
+        0.82246197 * s.r + 0.17753803 * s.g,
+        0.0331942 * s.r + 0.9668058 * s.g,
+        0.01708263 * s.r + 0.07239744 * s.g + 0.91051993 * s.b,
+    );",
+        "let c = s;",
+        1,
+        "kiri.wgsl",
+    );
+    // The light around the flake, and the shade on the ball in her lap.
+    convert_encoded_vec3s(
+        wgsl,
+        &[
+            (
+                "vec3f(0.08627451, 0.54901961, 0.93333333)",
+                [0.08627451, 0.54901961, 0.93333333],
+                1,
+            ),
+            (
+                "vec3f(0.11372549, 0.18823529, 0.31372549)",
+                [0.11372549, 0.18823529, 0.31372549],
+                1,
+            ),
+        ],
+        "kiri.wgsl",
+    )
+    .0
 }
 
 /// Concatenates the shared WGSL sources after converting every non-white Display P3 color

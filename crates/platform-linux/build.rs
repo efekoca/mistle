@@ -61,11 +61,8 @@ fn main() {
         include_str!("../../shaders/skein.wgsl"),
     ]
     .join("\n");
-    let module = naga::front::wgsl::parse_str(&wgsl)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
-    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+    // Kiri's own shader binds other things, so it is a module of its own.
+    let modules = [parse(&wgsl), parse(effects_render::cat::model::WGSL)];
 
     let options = spv::Options {
         lang_version: (1, 3),
@@ -76,10 +73,13 @@ fn main() {
     };
     let mut table = String::from("pub const ENTRY_POINTS: &[Entry] = &[\n");
     let (mut buffers, mut group) = (0, 0);
-    for ep in &module.entry_points {
+    let all = modules
+        .iter()
+        .flat_map(|(module, info)| module.entry_points.iter().map(move |ep| (module, info, ep)));
+    for (module, info, ep) in all {
         let (compact, compact_info) = pipeline_constants::process_overrides(
-            &module,
-            &info,
+            module,
+            info,
             Some((ep.stage, &ep.name)),
             &naga::back::PipelineConstants::default(),
         )
@@ -140,6 +140,15 @@ pub const WORKGROUP: u32 = {group};"
     )
     .unwrap();
     fs::write(out.join("spirv.rs"), table).expect("write the entry point table");
+}
+
+fn parse(wgsl: &str) -> (naga::Module, naga::valid::ModuleInfo) {
+    let module =
+        naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
+    (module, info)
 }
 
 /// Plasma's panel is about as high as the Windows taskbar, and lower than the Mac's Dock, so the

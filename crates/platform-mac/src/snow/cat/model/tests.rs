@@ -79,6 +79,25 @@ fn finish(commands: &Commands) {
     assert!(done, "{:?}", commands.error());
 }
 
+#[test]
+fn she_looks_the_same_on_every_system() {
+    testing::require_cat_frames!();
+    let mut studio: Option<(CatCoat, Studio)> = None;
+    let mut unused = Pen::ALL.to_vec();
+    for likeness in testing::likenesses() {
+        let coat = likeness.coat;
+        let (_, studio) = match &mut studio {
+            Some(s) if s.0 == coat => s,
+            s => s.insert((coat, Studio::new(coat))),
+        };
+        let (pixels, size, _) = studio.still(likeness.pose, likeness.density, likeness.before_ball);
+        likeness.check("mac", &pixels, size, false);
+        let strokes = studio.posed.strokes(likeness.before_ball);
+        strokes.for_each(|(pen, _)| unused.retain(|&p| p != pen));
+    }
+    assert_eq!(unused, [Pen::Shade], "the poses leave some pens out");
+}
+
 /// The app finds her by an outline that was made along with the file, not by what it draws.
 #[test]
 fn she_fills_the_outline_that_the_app_knows() {

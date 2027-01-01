@@ -1,7 +1,7 @@
 use super::{Cat, FrameSet, assets, frames, model};
 use effects_core::{CatCoat, objects::CatTarget};
-use miniz_oxide::deflate::compress_to_vec_zlib;
-use std::path::PathBuf;
+use miniz_oxide::{deflate::compress_to_vec_zlib, inflate::decompress_to_vec_zlib};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// A synthetic cat with all 130 tracks, for tests that do not inspect the real one: a grey block.
@@ -146,6 +146,129 @@ pub fn captures_path() -> PathBuf {
             PathBuf::from,
         )
         .join(assets::FILE)
+}
+
+/// A picture of the cat that every system has to draw alike.
+#[derive(Clone, Copy, Debug)]
+pub struct Likeness {
+    pub coat: CatCoat,
+    pub pose: (&'static str, f64),
+    pub density: f32,
+    /// Only what lies before the ball in her lap.
+    pub before_ball: bool,
+}
+
+/// Each coat and pen at the densities of small, sharp and enlarged screens, sorted by coat.
+pub fn likenesses() -> Vec<Likeness> {
+    let all = |coat, pose, density| Likeness {
+        coat,
+        pose,
+        density,
+        before_ball: false,
+    };
+    let ginger = |pose, density| all(CatCoat::Ginger, pose, density);
+    vec![
+        ginger(("rest", 0.), 1.6),
+        ginger(("rest", 0.), 4.),
+        ginger(("rest", 0.), 8.),
+        ginger(("walk", 0.3), 2.),
+        ginger(("walk", 0.3), 4.),
+        ginger(("walk", 0.8), 5.),
+        ginger(("sleep", 0.5), 4.),
+        ginger(("yawn", 0.5), 4.),
+        ginger(("wash", 0.5), 4.),
+        ginger(("scratch", 0.5), 4.),
+        ginger(("hang", 0.), 4.),
+        ginger(("alight", 0.5), 4.),
+        ginger(("climb", 0.5), 4.),
+        ginger(("flake", 0.35), 4.),
+        ginger(("flake", 0.5), 6.),
+        ginger(("flake", 0.7), 4.),
+        ginger(("cradle", 0.5), 4.),
+        Likeness {
+            before_ball: true,
+            ..ginger(("cradle", 0.5), 4.)
+        },
+        all(CatCoat::Grey, ("rest", 0.), 4.),
+        all(CatCoat::Grey, ("curl", 0.5), 3.),
+        all(CatCoat::Black, ("rest", 0.), 4.),
+        all(CatCoat::Black, ("walk", 0.3), 3.),
+        all(CatCoat::White, ("rest", 0.), 4.),
+        all(CatCoat::White, ("loaf", 0.), 3.),
+    ]
+}
+
+impl Likeness {
+    fn file(&self) -> String {
+        let (track, at) = self.pose;
+        let part = if self.before_ball { "-front" } else { "" };
+        format!("{:?}-{track}-{at}-{}{part}", self.coat, self.density).to_lowercase()
+    }
+
+    /// Keeps what `system` drew, premultiplied BGRA, in `target/stills/kiri` and holds it against
+    /// the Mac's picture, if `MISTLE_KIRI_LIKENESS` names the folder that has those.
+    pub fn check(&self, system: &str, pixels: &[u8], size: [usize; 2], srgb: bool) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/stills/kiri");
+        let folder = root.join(system);
+        std::fs::create_dir_all(&folder).unwrap();
+        let heading = size.map(|n| n as u32);
+        let packed = compress_to_vec_zlib(pixels, 6);
+        let kept = [bytemuck::bytes_of(&heading), &packed].concat();
+        std::fs::write(folder.join(self.file()), kept).unwrap();
+
+        let Some(model) = std::env::var_os("MISTLE_KIRI_LIKENESS") else {
+            return;
+        };
+        let model = std::fs::read(Path::new(&model).join(self.file())).unwrap();
+        assert_eq!(&model[..8], bytemuck::bytes_of(&heading), "{self:?}");
+        let mut model = decompress_to_vec_zlib(&model[8..]).unwrap();
+        if srgb {
+            model.chunks_exact_mut(4).for_each(to_srgb);
+        }
+        let [mut sum, mut shown, mut far] = [0u32; 3];
+        for (a, b) in pixels.chunks_exact(4).zip(model.chunks_exact(4)) {
+            let off = (0..4).map(|i| u32::from(a[i].abs_diff(b[i])));
+            let most = off.clone().max().unwrap();
+            sum += off.sum::<u32>();
+            shown += u32::from(a[3].max(b[3]) > 0);
+            far += u32::from(most > 32);
+        }
+        let mean = f64::from(sum) / f64::from(4 * shown.max(1));
+        let far = f64::from(far) / f64::from(shown.max(1));
+        println!(
+            "{}: mean {mean:.2}, {:.2}% far off",
+            self.file(),
+            100. * far
+        );
+        assert!(mean < 1.5 && far < 0.01, "{self:?}: {mean:.2}, {far:.4}");
+    }
+}
+
+/// A premultiplied Display P3 pixel, B, G, R, A, in sRGB.
+fn to_srgb(pixel: &mut [u8]) {
+    let alpha = f32::from(pixel[3]).max(1.);
+    let [r, g, b] = [2, 1, 0].map(|i| {
+        let c = f32::from(pixel[i]) / alpha;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let light = [
+        -0.0196376 * r - 0.0786361 * g + 1.0982735 * b,
+        -0.0420569 * r + 1.0420571 * g,
+        1.2249401 * r - 0.2249404 * g,
+    ];
+    for (out, c) in pixel.iter_mut().zip(light) {
+        let c = c.clamp(0., 1.);
+        let code = if c <= 0.003_130_8 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        };
+        *out = (code * alpha).round() as u8;
+    }
 }
 
 pub fn require_captures(test: &str, force: bool) -> bool {
