@@ -13,7 +13,7 @@ struct FrameMetrics {
 }
 
 fn attach_black(screen: &ScreenRender, bytes: &[u8]) {
-    let captures = FrameSet::parse(bytes.to_vec(), CatCoat::Ginger).expect("valid black.mcat");
+    let captures = FrameSet::parse(bytes.to_vec(), CatCoat::Ginger).expect("valid kiri.mcat");
     screen.scene.with_cat(|resident| {
         resident
             .expect("expected resident before attaching 3D frames")

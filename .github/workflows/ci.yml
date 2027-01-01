@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           cargo test --locked --workspace -- --show-output | tee "$RUNNER_TEMP/tests.log"
-          echo "$(grep -c '^SKIP' "$RUNNER_TEMP/tests.log" || true) tests need Kiri's rendered frames and were skipped." >> "$GITHUB_STEP_SUMMARY"
+          echo "$(grep -c '^SKIP' "$RUNNER_TEMP/tests.log" || true) tests need Kiri's model and were skipped." >> "$GITHUB_STEP_SUMMARY"
       - name: The drawn art matches its sources
         run: cargo test --locked -p effects-render --features bake bake
       - name: Test Home
