@@ -239,6 +239,27 @@ fn a_ball_in_the_cats_paws_does_not_block_front_layer_gathering() {
 }
 
 #[test]
+fn a_wide_cut_leaves_the_snow_under_a_window_intact() {
+    let mut stage = Stage::new(1);
+    let mut desk = Desk::new(W as f64, H as f64, &[]);
+    let windows = [Window {
+        id: 1,
+        frame: Rect::new(50., 50., 96., 230.),
+        seen: 0.,
+    }];
+    stage.snow.set_pointer(0., [152., 269.]);
+    stage.paint(&windows, &[seed(&stage, 0, DEPTH)]);
+    stage.snow.set_pointer(0.05, [164., 269.]);
+    stage
+        .snow
+        .step_objects(&mut desk, ObjectLayer::Behind, &windows, 0.05, Some(0));
+    stage.paint(&windows, &[]);
+    let heights = stage.scene.test_heights(&stage.queue);
+    assert!(heights[0][66..73].iter().all(|&h| h == DEPTH));
+    assert!(heights[0][76..82].iter().all(|&h| h < DEPTH));
+}
+
+#[test]
 fn metered_sweep_to_the_left() {
     let mut stage = Stage::new(1);
     let mut desk = Desk::new(W as f64, H as f64, &[]);
@@ -364,7 +385,7 @@ fn sloppy_stroke_waypoints() -> Vec<[f64; 2]> {
         cur = [cur[0] + dx, cur[1] + dy];
         pts.push(cur);
     }
-    // 5 pt back-step (147.4 -> 142.4) over 4 frames: clump stays parked.
+    // 5 pt back-step over four frames.
     let back = [cur[0] - 5.0, cur[1] - 1.5];
     push_lerp(&mut pts, cur, back, 4);
     cur = back;
@@ -376,7 +397,7 @@ fn sloppy_stroke_waypoints() -> Vec<[f64; 2]> {
     let dipped = [high_b[0] + 6.0, base - 3.];
     push_lerp(&mut pts, high_b, dipped, 4);
     cur = dipped;
-    // Finish in snow at ~180..270 pt/s with +-3 pt jitter until the 8 pt ball forms.
+    // Finish in snow at ~180..270 pt/s with +-3 pt jitter.
     for &(dx, dy) in &[
         (6.0, -1.5),
         (6.0, -1.5),
@@ -392,7 +413,7 @@ fn sloppy_stroke_waypoints() -> Vec<[f64; 2]> {
         cur = [cur[0] + dx, cur[1] + dy];
         pts.push(cur);
     }
-    // Hold briefly so the finished 8 pt snowball is clearly visible.
+    // Hold briefly so the finished snowball is clearly visible.
     for _ in 0..24 {
         pts.push(cur);
     }
