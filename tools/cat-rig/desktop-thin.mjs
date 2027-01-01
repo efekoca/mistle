@@ -70,6 +70,8 @@ export function thin(part, cuff, recorded, along) {
   // and the seam would open.
   const places = Float32Array.from(pos, (v) => Math.round(v * 1e4) / 1e4 + 0);
   const [kept] = MeshoptSimplifier.simplifyWithAttributes(Uint32Array.from(index), places, 3, held, columns.length,
-    columns.map(({ weight }) => weight / extent), still && Uint8Array.from(still), 0, (part.skinned ? bending : reach) / extent);
+    columns.map(({ weight }) => weight / extent), still && Uint8Array.from(still), 0, (part.skinned ? bending : reach) / extent,
+    // The two shells of an ear meet at their rims, and each is thinned on its own.
+    ['LockBorder']);
   return kept;
 }
