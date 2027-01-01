@@ -1,3 +1,4 @@
+mod replay;
 use super::*;
 use effects_core::objects::{NEW_RADIUS, SNOWBALL_AREA};
 use effects_render::{COLS, DOCK};
@@ -13,7 +14,7 @@ fn seed(stage: &Stage, slot: usize, depth: u32) -> (Buffer, usize, usize) {
     let mut heights = [depth; COLS];
     if slot == DOCK {
         // Taper to the angle of repose so nothing slides off the shelf.
-        let n = SHELF.width as usize / 2;
+        let n = stage.snow.dock().unwrap().width as usize / 2;
         for (i, h) in heights[..n].iter_mut().enumerate() {
             *h = depth.min((i + 1).min(n - i) as u32 * 128);
         }
