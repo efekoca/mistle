@@ -251,6 +251,8 @@ struct Fur {
     // On a cuff: its place on the bare paw.
     @location(4) sole: vec3f,
     @location(5) @interpolate(flat) part: u32,
+    // Read here and not per pixel: an old Mesa has nothing for the pixels beside a triangle, and the sheet blurs there.
+    @location(6) @interpolate(flat) map: vec4f,
 }
 
 @vertex
@@ -277,6 +279,7 @@ fn kiri_vs(@builtin(vertex_index) index: u32) -> Fur {
     }
     out.sole = v.pos - vec3f(0.0, 0.0, part.socket.y);
     out.part = v.part;
+    out.map = part.map;
     out.pos = frame.clip * vec4f(at.world, 1.0);
     return out;
 }
@@ -452,7 +455,7 @@ fn kiri_fs(in: Fur) -> @location(0) vec4f {
     let part = parts[in.part];
     let n = normalize(in.normal);
     let bend = max(abs(dpdx(n)), abs(dpdy(n)));
-    let texel = sheet(part.map, in.uv);
+    let texel = sheet(in.map, in.uv);
     let d = beans(in.sole);
     let feather = max(0.053, fwidth(d));
     var base = part.color.rgb;
@@ -502,13 +505,13 @@ fn pelt_fs(in: Fur) -> @location(0) vec4f {
     let part = parts[in.part];
     let n = normalize(in.normal);
     let bend = max(abs(dpdx(n)), abs(dpdy(n)));
-    var base = part.color.rgb * sheet(part.map, in.uv);
+    var base = part.color.rgb * sheet(in.map, in.uv);
     let fold = frame.fold.x;
     if fold > 0.0 {
         let a = 2.0 * abs(in.uv.x - 0.5);
         let t = in.uv.y;
         let back = 1.0 - smoothstep(0.394, 0.547, t);
-        let spine = sheet(part.map, vec2f(0.5 + (in.uv.x - 0.5) * (1.0 + 0.42 * back * fold), t));
+        let spine = sheet(in.map, vec2f(0.5 + (in.uv.x - 0.5) * (1.0 + 0.42 * back * fold), t));
         base = mix(base, spine, back * (1.0 - smoothstep(0.48, 0.59, a)));
         let hip = smoothstep(0.279, 0.361, a) * (1.0 - smoothstep(0.681, 0.82, a)) * back * smoothstep(0.024, 0.146, t);
         var at = vec2f(0.5 - clamp(0.588 - 0.923 * t, 0.0, 0.499), clamp(0.563 + 1.57 * (0.53 - a) + 0.188 * (t - 0.18), 0.04, 0.98));
