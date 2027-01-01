@@ -45,6 +45,8 @@ pub struct Splat {
 }
 
 pub struct CatBody<'a> {
+    /// How many times as large as in her rig she is.
+    pub size: f64,
     pub spine: [[f64; 2]; 2],
     /// Captures have a head socket and can rebound a fast incoming ball.
     /// Vector art only has spine sockets and keeps its original hit response.
@@ -59,12 +61,13 @@ pub struct CatBody<'a> {
 impl CatBody<'_> {
     // Each spine socket sits inside a roughly 22 pt wide chest or haunch.
     fn reach(&self, b: Ball, head: bool) -> [f64; 2] {
-        let [x, y] = b.axes();
-        if head && self.rebound_speed.is_some() {
-            [x + 14., y + 12.]
+        let fur = if head && self.rebound_speed.is_some() {
+            [14., 12.]
         } else {
-            [x + 11., y + 11.]
-        }
+            [11., 11.]
+        };
+        let axes = b.axes();
+        [0, 1].map(|i| axes[i] + fur[i] * self.size)
     }
 
     pub fn touching(&self, desk: &Desk, id: u64) -> bool {
@@ -203,7 +206,9 @@ impl CatBody<'_> {
 impl Desk {
     /// The first object on either side has to be the snowman itself. No rolling a
     /// loose ball into the stack to make room for the last step.
-    pub fn snowman(&self, [x, ground]: [f64; 2], view: View<'_>) -> Option<cat::Snowman> {
+    /// The cat's place and the snowman's are in its own points.
+    pub fn snowman(&self, from: [f64; 2], view: View<'_>) -> Option<cat::Snowman> {
+        let [x, ground] = from.map(|v| v * self.cat_size);
         let distance = |o: &Object| (o.bottom().x - x).abs();
         [-1., 1.]
             .into_iter()
@@ -220,7 +225,7 @@ impl Desk {
                 o.balls.len() >= 2
                     && o.widest() == o.bottom().r
                     // A wall can pinch off the spread, a hard landing can flatten the base.
-                    && (0.35..=0.85).contains(&o.bottom().spread)
+                    && (0.35..=0.85).contains(&(o.bottom().spread / self.cat_size))
                     && !o.near
                     && o.flight.is_none()
                     && !self.holding_balls(o.id)
@@ -231,13 +236,16 @@ impl Desk {
                 let b = o.bottom();
                 cat::Snowman {
                     id: o.id,
-                    x: b.x,
-                    radius: b.r,
-                    ground,
+                    x: b.x / self.cat_size,
+                    radius: b.r / self.cat_size,
+                    ground: from[1],
                 }
             })
-            .filter(|m| m.fits(x))
-            .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+            .filter(|m| m.fits(from[0]))
+            .min_by(|a, b| {
+                let away = |m: &cat::Snowman| (m.x - from[0]).abs();
+                away(a).total_cmp(&away(b))
+            })
     }
 
     pub fn held_snowman(&self) -> Option<Ball> {
@@ -349,14 +357,15 @@ impl Desk {
 
     /// A paw sends the ball off at `vel`. One larger than a toy only rolls, and slower.
     pub fn bat_with_velocity(&mut self, id: u64, paw: [f64; 2], vel: [f64; 2], view: View<'_>) {
-        let big = |o: &Object| o.id == id && o.bottom().r > TOY;
+        let toy = TOY * self.cat_size;
+        let big = |o: &Object| o.id == id && o.bottom().r > toy;
         let toes = if self.objects.iter().any(big) {
-            vel[0].signum() * TOES
+            vel[0].signum() * TOES * self.cat_size
         } else {
             0.
         };
         if let Some(i) = self.touched(id, [paw[0] + toes, paw[1]], view) {
-            let size = self.objects[i].bottom().r / TOY;
+            let size = self.objects[i].bottom().r / toy;
             let rolling = size > 1.;
             self.objects[i].flight = Some(Flight {
                 vel: if rolling {

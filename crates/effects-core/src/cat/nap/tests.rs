@@ -186,7 +186,7 @@ fn far_off(seed: u64) -> CatSchedule {
     let mut cat = drowsy(seed, x, Facing::Right);
     cat.set_box(Some(base), true);
     assert!(cat.to_spot().is_none());
-    cat.nap.offer = Trip::plan([1500., 982.], None, x, [base, 982.]);
+    cat.nap.offer = Trip::plan([1500., 982.], None, x, [base, 982.], 1.);
     cat
 }
 

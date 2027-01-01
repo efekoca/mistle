@@ -1,6 +1,6 @@
 //! Lossless storage for embedded texture atlases.
 
-pub const COZY_BOX_SIZE: [usize; 2] = [324, 246];
+pub const COZY_BOX_SIZE: [usize; 2] = [648, 492];
 pub const TREE_SIZE: [usize; 2] = [1200, 732];
 pub const GIFTS_SIZE: [usize; 2] = [324, 132];
 pub const PLOW_SIZE: [usize; 2] = [660, 309];
@@ -26,16 +26,16 @@ pub struct CozyBox {
 }
 
 impl CozyBox {
-    pub fn new([x, y]: [f64; 2], inside: bool, foreground: bool) -> Self {
-        let [width, height] = COZY_BOX_SIZE.map(|n| n as f32 / 3.);
+    pub fn new([x, y]: [f64; 2], scale: f64, inside: bool, foreground: bool) -> Self {
+        let [width, height] = COZY_BOX_SIZE.map(|n| n as f32 / 6.);
         Self {
             inside,
             sprites: [0., height / 2.].map(|v| TreeSprite {
-                origin: [x as f32 - 52., y as f32 - 38.],
+                origin: [x - 52. * scale, y - 38. * scale].map(|n| n as f32),
                 size: [width, height / 2.],
                 tile: [0., v],
                 glow: f32::from(foreground),
-                scale: 1.,
+                scale: scale as f32,
             }),
         }
     }

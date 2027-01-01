@@ -133,17 +133,19 @@ fn press_paw() {
         }
         let surf = params.surface[slot];
         let x = stamp.x - surf.x0;
+        let reach = 3.0 * params.cat_size;
         let end = min(x, surf.width - x);
-        if end < 3.0 || (slot != 0u && end < surface_corner(slot).y + 3.0) {
+        if end < reach || (slot != 0u && end < surface_corner(slot).y + reach) {
             continue;
         }
         if stamp.w > 0.0 {
             press_rest(slot, x, stamp.w, stamp.z);
             continue;
         }
-        let center = round(x * surf.inv_col_w * 2.0) * 0.5;
+        let u = x * surf.inv_col_w;
+        let center = select(round(u * 2.0) * 0.5, floor(u) + 0.5, paw_step() == 1.0);
         let n = i32(surface_columns(slot));
-        let radius = 3.0 * surf.inv_col_w;
+        let radius = reach * surf.inv_col_w;
         let lo = max(0, i32(floor(center - radius)));
         let hi = min(n, i32(ceil(center + radius)));
         let mid = track_index(slot, min(u32(center), COLS - 1u));
@@ -165,7 +167,7 @@ fn press_paw() {
             if h <= PAW_MIN || h > PRESSED || tracks[j] != 0u {
                 continue;
             }
-            let offset = u32((f32(c) + 0.5 - center) * 2.0 + 3.0);
+            let offset = u32((f32(c) + 0.5 - center) / paw_step() + 3.0);
             tracks[j] = flags | (offset << 10u) | (h >> 4u);
         }
     }

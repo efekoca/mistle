@@ -27,7 +27,7 @@ impl Scene {
         stage.snow.step(&[], &[]);
         let anchor = stage
             .scene
-            .with_cat(|cat| cat.unwrap().drawing.uniforms.anchor);
+            .with_cat(|cat| cat.unwrap().drawing.uniforms().anchor);
         let mut scene = Self {
             stage,
             scale,
@@ -171,7 +171,7 @@ fn what_stands_beside_the_cat_is_in_the_same_snow() {
                     as &dyn Fn(&Scene, Option<[f64; 2]>),
             ),
             ("The box", &|s, at| {
-                s.stage.scene.set_cozy_box(at, false, false)
+                s.stage.scene.set_cozy_box(at, 1., false, false)
             }),
         ] {
             set(&scene, at);
@@ -200,6 +200,7 @@ fn hesper_reaches_around_the_cat() {
             approach: 5.,
             stroke: 0.5,
             crown: [63., -30.],
+            size: 1.,
             ground: 0.,
             breath: 0.,
         };

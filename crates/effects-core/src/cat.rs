@@ -1,4 +1,5 @@
-//! One cat on a monotonic active clock. Positions and spans are in screen points.
+//! One cat on a monotonic active clock. Positions and spans are in points of her rig: a cat drawn
+//! twice as large goes twice as far on the screen with each step.
 
 mod beats;
 mod behavior;
@@ -10,12 +11,13 @@ pub mod purr;
 mod retreat;
 mod rub;
 mod shove;
+mod size;
 #[cfg(test)]
 mod tests;
 mod timing;
 mod walk;
 
-use crate::visit::{ENTRANCE, MEETING};
+use crate::visit;
 use State::*;
 use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
@@ -31,6 +33,7 @@ pub(crate) use nap::box_room;
 pub use nap::{Boxed, SEAT};
 pub use rub::Snowman;
 pub use shove::strain;
+pub use size::{SIZES, valid_size};
 pub use timing::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,6 +308,8 @@ enum AfterSnow {
 
 pub struct CatSchedule {
     timing: CatTiming,
+    /// How many times as large as in her rig she is drawn. The world has to be that much smaller.
+    size: f64,
     seed: u64,
     rng: Random,
     local_hour: u8,
@@ -377,6 +382,7 @@ impl CatSchedule {
     pub fn new(seed: u64, x: f64, timing: CatTiming) -> Self {
         Self {
             timing,
+            size: 1.,
             seed,
             rng: Random(seed),
             local_hour: 12,
@@ -445,7 +451,11 @@ impl CatSchedule {
         let last = right - margin;
         let stroll = self.timing.stroll_distance();
         let beside = !dock && right < surface.floor[1];
-        let room = if beside { MEETING + stroll } else { margin };
+        let room = if beside {
+            self.visitors(visit::meeting) + stroll
+        } else {
+            margin
+        };
         if last - left - room < stroll {
             return None;
         }
@@ -1029,6 +1039,43 @@ impl CatSchedule {
         self.x = x.clamp(left, width - margin) - dx;
     }
 
+    /// Draws her `size` times as large from now on, in the same place.
+    pub fn resize(&mut self, size: f64) {
+        let by = self.size / size;
+        self.size = size;
+        self.x *= by;
+        self.arrival = self.arrival.map(|x| x * by);
+    }
+
+    /// Whether she may grow or shrink right now. A leap, a fall or a game is aimed at the world
+    /// around her, so it ends first.
+    pub fn resizable(&self) -> bool {
+        !self.over_rim()
+            && !matches!(
+                self.state,
+                Crouch
+                    | Bat
+                    | Pounce
+                    | Hug
+                    | Shove
+                    | Carried
+                    | Dangle
+                    | Land
+                    | Startled
+                    | Shy
+                    | Alarm
+                    | Spin
+                    | Dash
+                    | Leap
+                    | Climb
+                    | Alight
+                    | Hop
+                    | HopOut
+                    | Vault
+                    | Rub
+            )
+    }
+
     /// Carry the current stride with its support, without counting it as a step.
     /// A newly shortened edge must still fit the steps needed to plant the paws.
     pub fn follow_edge(&mut self, dx: f64, span: [f64; 2]) -> bool {
@@ -1086,7 +1133,13 @@ impl CatSchedule {
         let [left, right] = self.span;
         let spare = right - left - self.timing.edge_margin - 2. * self.timing.stroll_distance();
         let visited = self.on_lane && !self.retreating() && to < self.x;
-        self.room(distance) && !(visited && to - left < ENTRANCE.min(spare))
+        let entrance = self.visitors(visit::entrance);
+        self.room(distance) && !(visited && to - left < entrance.min(spare))
+    }
+
+    /// The room that a visitor needs beside her.
+    fn visitors(&self, room: fn(f64) -> f64) -> f64 {
+        room(self.size) / self.size
     }
 
     fn still_arriving(&self) -> bool {
@@ -1127,7 +1180,7 @@ impl CatSchedule {
 
     /// She can still shake off her snow before Hesper is there.
     fn has_time_before_guest(&self) -> bool {
-        let far = |x: f64| (x - self.x).abs() > PASSING + crate::visit::GAP;
+        let far = |x: f64| (x - self.x).abs() > PASSING + self.visitors(visit::gap);
         self.expects_guest() && self.guest.is_some_and(far)
     }
 

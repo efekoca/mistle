@@ -1,5 +1,6 @@
 #!/bin/bash
-# Two rows with the same ground point, so the cat can sit between them.
+# Two rows with the same ground point, so the cat can sit between them. At six pixels for each
+# point it stays sharp when it is drawn twice as large.
 set -euo pipefail
 cd "$(dirname "$0")/../../assets/art"
 tmp=$(mktemp -d)
@@ -22,7 +23,7 @@ chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 
 "$chrome" --headless=new --disable-gpu --hide-scrollbars --user-data-dir="$tmp/profile" \
     --disable-background-networking --force-color-profile=srgb --default-background-color=00000000 \
-    --window-size=108,82 --force-device-scale-factor=3 \
+    --window-size=108,82 --force-device-scale-factor=6 \
     --screenshot="$tmp/CozyBox.png" "file://$tmp/box.svg" 2>/dev/null
 
 if [[ "${1-}" == --check ]]; then

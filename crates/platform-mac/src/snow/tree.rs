@@ -265,12 +265,13 @@ impl Scene {
         Some(())
     }
 
-    pub fn set_cozy_box(&self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+    /// It is drawn `scale` times as large as in its atlas.
+    pub fn set_cozy_box(&self, base: Option<[f64; 2]>, scale: f64, inside: bool, foreground: bool) {
         if base.is_none() && self.cozy_box.get().is_some() {
             self.cozy_box_gpu.take();
         }
         self.cozy_box
-            .set(base.map(|at| atlas::CozyBox::new(at, inside, foreground)));
+            .set(base.map(|at| atlas::CozyBox::new(at, scale, inside, foreground)));
     }
 
     pub(super) fn draw_box(

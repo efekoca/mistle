@@ -95,7 +95,15 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let space = cat.space();
     let mut visit = Plan::new(SIZE, None, &[], None, Arrival::Invited)
         .unwrap()
-        .meet(CatPlace { space, seat: None }, &[], None)
+        .meet(
+            CatPlace {
+                size: 1.,
+                space,
+                seat: None,
+            },
+            &[],
+            None,
+        )
         .start();
     let mut blink = 0;
     let mut watching = false;
@@ -146,7 +154,7 @@ fn hesper_comes_to_the_cat_and_strokes_it_whatever_it_was_doing() {
                 dock,
                 fade: None,
             };
-            let f = cat.step_at(&snow, idle, (visit, &plow), now, &[], view);
+            let f = cat.step_at((&snow).into(), idle, (visit, &plow), now, &[], view);
             (f.state, f.x, f.facing)
         };
         // The walk is over and the cat back in its seat by the time Hesper is there.

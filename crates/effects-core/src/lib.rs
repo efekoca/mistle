@@ -61,6 +61,11 @@ impl Rect {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    /// Everything about it `by` times as large, its distance from the origin too.
+    pub fn scaled(self, by: f64) -> Rect {
+        Rect::new(self.x * by, self.y * by, self.width * by, self.height * by)
+    }
+
     /// The same rectangle in coordinates whose origin is `origin`'s top-left corner.
     pub fn relative_to(&self, origin: &Rect) -> Rect {
         Rect::new(
@@ -432,6 +437,11 @@ pub struct Settings {
         deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
+    pub cat_size: Option<u16>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cat_coat: Option<CatCoat>,
     #[serde(
         deserialize_with = "saved_preference",
@@ -532,6 +542,11 @@ impl Settings {
 
     pub fn cat_purr(&self) -> bool {
         self.cat_purr.unwrap_or(false)
+    }
+
+    /// Of the cat and the Cozy Box, in percent.
+    pub fn cat_size(&self) -> u16 {
+        self.cat_size.filter(|&p| cat::valid_size(p)).unwrap_or(100)
     }
 
     pub fn cat_coat(&self) -> CatCoat {

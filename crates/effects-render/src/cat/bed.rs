@@ -158,11 +158,10 @@ impl Bed {
         }
         // During Dock loss the GPU keeps its row but clears the surface uniform.
         let surface = if slot == DOCK as u32 {
-            let [x0, width] = if snow.dock().is_some() {
-                dock_surface(snow)
-            } else {
-                [u.from_dock_x0, u.from_dock_width]
-            };
+            let left = [u.from_dock_x0, u.from_dock_width];
+            let [x0, width] = snow
+                .dock()
+                .map_or(left, |d| [d.x, d.width].map(|v| v as f32));
             Surface {
                 x0,
                 ..Surface::with_width(width)

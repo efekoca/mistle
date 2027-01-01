@@ -137,6 +137,7 @@ fn beside_the_dock_a_visit_looks_as_it_does_on_a_dock() {
     let cat = CatPlace {
         space: Rect::new(112., 92., 96., 52.),
         seat: Some(160.),
+        size: 1.,
     };
     // The same 288 pt of ground at the same height, first as a Dock, then beside one.
     let mut stages = [

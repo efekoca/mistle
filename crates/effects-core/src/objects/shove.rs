@@ -136,7 +136,9 @@ impl Desk {
             }
             // One already on the move keeps clear, one at rest waits to be pushed.
             let (near, give) = match o.flight {
-                Some(f) if b.r >= HEAVY && f.vel[0].abs() < cat.hit_speed => (AIR, 0.),
+                Some(f) if b.r >= HEAVY * self.cat_size && f.vel[0].abs() < cat.hit_speed => {
+                    (AIR, 0.)
+                }
                 Some(_) => (0., 0.),
                 None => (0., FUR),
             };
@@ -187,7 +189,7 @@ impl Desk {
             };
             let fixed = ahead().filter(|o| !self.loose(o) || heavy(o)).map(|o| {
                 let stops = heavy(o);
-                let wide = o.widest() + if stops { CLEAR } else { 0. };
+                let wide = o.widest() + if stops { CLEAR * self.cat_size } else { 0. };
                 (o.bottom().x - sign * wide, stops)
             });
             fixed

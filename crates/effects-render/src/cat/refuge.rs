@@ -17,10 +17,12 @@ use effects_core::{
 
 /// Heights over the lane at which to catch hold, best first.
 const HOLDS: [f64; 3] = [60., 46., 32.];
-/// Hanging this high, the cat clears the plow's roof even while its claws slip, as long as they
-/// have caught again at the second height.
-const CLEAR: f64 = 109.;
-const ROOF: f64 = 99.;
+/// How high the plow's roof is on the screen.
+pub(super) const ROOF: f64 = 90.;
+/// Hanging this far over it, the cat clears it even while its claws slip, as long as they have
+/// caught again at the second height.
+const CLEAR: f64 = 19.;
+const CAUGHT: f64 = 9.;
 /// Points up the edge per stroke, and what the cat takes up above and out from its last hold.
 const STROKE: f64 = 26.;
 const HEAD: f64 = 24.;
@@ -79,8 +81,8 @@ const CREEP: f64 = 2.4e-4;
 const EYES: f64 = 18.;
 const NEAR: f64 = 200.;
 const GONE: f64 = 220.;
-/// How far the middle of the plow is below its head.
-const BELOW_HEAD: f64 = 107.;
+/// How high its head is over the lane then.
+const LOOKOUT: f64 = 152.;
 /// The share of a stroke by which its claws have slipped by then, and the most they may slip.
 const SLIP: f64 = 0.5;
 const SLACK: f64 = 0.9;
@@ -99,6 +101,8 @@ pub(super) struct Lane {
     pub(super) dock: bool,
     /// The plow drives here.
     pub(super) plowed: bool,
+    /// How high its roof is.
+    pub(super) roof: f64,
 }
 
 /// The ways off a Dock on which there is nothing to climb.
@@ -277,16 +281,15 @@ impl Wall {
             let strokes = ((high - HEAD - height) / stroke).floor().min(3.);
             let top = height + strokes * stroke;
             let over_plow = lane.plowed && (lane.span[0]..=lane.span[1]).contains(&x);
-            (low <= height + BELOW && strokes >= 1. && (!over_plow || top >= CLEAR)).then_some(
-                Self {
+            (low <= height + BELOW && strokes >= 1. && (!over_plow || top >= lane.roof + CLEAR))
+                .then_some(Self {
                     edge,
                     side,
                     hold: [x, lane.y - height],
                     slope,
                     strokes: strokes as u8,
-                    slip: ((top - ROOF) / stroke).clamp(SLIP, SLACK),
-                },
-            )
+                    slip: ((top - lane.roof - CAUGHT) / stroke).clamp(SLIP, SLACK),
+                })
         })
     }
 
@@ -336,14 +339,14 @@ impl Flight {
     pub(super) fn grip(
         &mut self,
         f: &Frame<'_>,
-        plow: &Plow,
+        (plow, size): (&Plow, f64),
         travel: impl Fn(Pose) -> f32,
     ) -> Grip {
         let wall = self.wall;
         let side = wall.side.sign();
         let tracks = self.tracks();
         let hang = (f.state == State::Climb && f.stage == Stage::Hold)
-            .then(|| self.hang(f.local_ms, plow));
+            .then(|| self.hang(f.local_ms, plow, size));
         let stared = self.watch.and_then(|w| w.stared).unwrap_or(0.);
         let top = f64::from(wall.strokes) - (CREEP * stared).min(SLIP);
         let seen = self.watch.map_or(0., |w| w.seen);
@@ -375,7 +378,7 @@ impl Flight {
     }
 
     /// The pose this long after the climb.
-    fn hang(&mut self, ms: f64, plow: &Plow) -> Pose {
+    fn hang(&mut self, ms: f64, plow: &Plow, size: f64) -> Pose {
         let side = self.wall.side;
         let tracks = self.tracks();
         let now = ms - SETTLE_MS;
@@ -387,24 +390,26 @@ impl Flight {
         let share = |out: f64| (out + before) / (NEAR + GONE);
         // The share of its way past at which the eyes find the plow when its middle is here. On a
         // slope the whole pose leans, and the gaze with it.
+        let below = LOOKOUT - 0.5 * ROOF / size;
         let gaze = |middle: f64| {
             let lean = side.sign() * self.wall.slope.atan();
-            let bearing = ((middle - eyes) / BELOW_HEAD).atan() + lean;
-            share(BELOW_HEAD * bearing.clamp(-1.2, 1.2).tan())
+            let bearing = ((middle - eyes) / below).atan() + lean;
+            share(below * bearing.clamp(-1.2, 1.2).tan())
         };
         // That share, the one that the plow has really covered, and what it adds per millisecond.
         let way = plow
             .sight()
             .zip(plow.approach())
             .map(|(middle, [tip, speed])| {
-                let pace = speed / 1000. / (NEAR + GONE);
-                [gaze(middle), share(tip - 0.5 * plow.length() - eyes), pace]
+                let pace = speed / size / 1000. / (NEAR + GONE);
+                let covered = (tip - 0.5 * plow.length()) / size;
+                [gaze(middle / size), share(covered - eyes), pace]
             });
         let w = self.watch.get_or_insert_with(|| {
             // How long it stays in sight, if it never gets close enough to pass.
             let faint = plow
                 .leaves()
-                .filter(|&[_, end]| self.beside.is_some() || gaze(end) < FAINT)
+                .filter(|&[_, end]| self.beside.is_some() || gaze(end / size) < FAINT)
                 .map(|[seconds, _]| 1000. * seconds + GONE_MS);
             let comes = way.map_or(0., |[_, past, pace]| (-past / pace).max(0.));
             let wait = faint.unwrap_or(comes);
@@ -484,14 +489,14 @@ impl Cat {
     /// hold off.
     pub(super) fn find_refuge(
         &self,
-        snow: &Snow,
+        world: World<'_>,
         view: View<'_>,
         plow: &Plow,
         [lane, beyond]: [Lane; 2],
         from: f64,
     ) -> Option<(Refuge, Flight, f64)> {
         self.drawing.preview_frame()?;
-        let [tip, speed] = plow.approach()?;
+        let [tip, speed] = plow.approach()?.map(|v| v / world.size);
         let found = if !lane.plowed {
             let dock = view.dock?;
             let near = [dock.x - from, from - dock.x - dock.width];
@@ -501,7 +506,7 @@ impl Cat {
                 return None;
             }
             let [gone, _] = plow.leaves()?;
-            self.best_edge(snow, view, (lane, None), from, |_, leap, [alarm, run]| {
+            self.best_edge(world, view, (lane, None), from, |_, leap, [alarm, run]| {
                 let away = leap == from || (leap > from) == (near[0] < 0.);
                 let left = gone - alarm - run;
                 let ok = left > 0.3 && (away || (leap - from).abs() <= BACK);
@@ -534,7 +539,7 @@ impl Cat {
                 end: lane.span[1],
                 height: beyond.y - lane.y,
             });
-            let search = |lane, off| self.best_edge(snow, view, (lane, off), from, time(lane));
+            let search = |lane, off| self.best_edge(world, view, (lane, off), from, time(lane));
             search(lane, None).or_else(|| {
                 if !lane.dock || beyond.dock || !close {
                     return None;
@@ -550,7 +555,7 @@ impl Cat {
     /// and, if it is time to go now, how long the plow has to hold off.
     fn best_edge(
         &self,
-        snow: &Snow,
+        world: World<'_>,
         view: View<'_>,
         (lane, off): (Lane, Option<Off>),
         from: f64,
@@ -560,7 +565,7 @@ impl Cat {
         let mut best: Option<Found> = None;
         let mut consider = |holds: &mut dyn Iterator<Item = Wall>| {
             let Some((wall, refuge)) = holds
-                .filter(|&wall| self.in_sight(snow, view, wall))
+                .filter(|&wall| self.in_sight(world, view, wall))
                 .find_map(|wall| Some((wall, leap(wall, lane, off, from, boxed)?)))
             else {
                 return;
@@ -587,7 +592,7 @@ impl Cat {
                     leap: refuge.leap,
                     reach: refuge.reach,
                     takeoff: lane.y,
-                    origin: self.edge(wall, snow, view).unwrap_or_default().0,
+                    origin: self.edge(wall, world, view).unwrap_or_default().0,
                     beside,
                     dive: refuge.dive(from).zip(view.dock),
                     watch: None,
@@ -601,7 +606,7 @@ impl Cat {
             }
             for window in view.windows {
                 let f = window.frame;
-                if snow.fade_window != Some(window.id) && self.climbable(window) {
+                if world.snow.fade_window != Some(window.id) && self.climbable(world, window) {
                     let x = if side == Facing::Right {
                         f.x
                     } else {
@@ -615,7 +620,7 @@ impl Cat {
             // The floor ends at the sides of the screen, and so does a taskbar. A Dock does not.
             // The plow comes in on the left.
             let end = usize::from(side == Facing::Right);
-            let x = [0., f64::from(snow.params().screen[0])][end];
+            let x = [0., world.screen[0]][end];
             let ends = (lane.span[end] - x).abs() < 1. || matches!(off, Some(Off::Across));
             if ends && !(lane.plowed && side == Facing::Left) {
                 consider(&mut Wall::holds(
@@ -631,8 +636,8 @@ impl Cat {
         best
     }
 
-    fn climbable(&self, window: &effects_core::Window) -> bool {
-        crate::catches_snow(&window.frame)
+    fn climbable(&self, world: World<'_>, window: &effects_core::Window) -> bool {
+        world.catches_snow(&window.frame)
             && self
                 .window_perches
                 .as_ref()
@@ -640,14 +645,14 @@ impl Cat {
     }
 
     /// Nothing may cover the edge. Behind the windows, nothing may cover the cat on it either.
-    fn in_sight(&self, snow: &Snow, view: View<'_>, wall: Wall) -> bool {
-        let behind = snow.params().foreground_balls & (1 << 31) == 0;
+    fn in_sight(&self, world: World<'_>, view: View<'_>, wall: Wall) -> bool {
+        let behind = !world.in_front();
         let above = match wall.edge {
             Edge::Window(id) => view.windows.iter().position(|w| w.id == id).unwrap_or(0),
             _ => 0,
         };
         let [edge, body] = [0., BODY].map(|out| wall.strip(out));
-        let [width, _] = snow.params().screen.map(f64::from);
+        let [width, _] = world.screen;
         let own = |id| wall.edge == Edge::Window(id);
         (wall.edge == Edge::Screen || body.y >= 0. && body.x >= 0. && body.x + body.width <= width)
             && !view.dock.is_some_and(|d| d.intersects(&edge))
@@ -659,7 +664,7 @@ impl Cat {
     }
 
     /// The point the hold moves with, and the lower and the upper end of the edge.
-    fn edge(&self, wall: Wall, snow: &Snow, view: View<'_>) -> Option<([f64; 2], [f64; 2])> {
+    fn edge(&self, wall: Wall, world: World<'_>, view: View<'_>) -> Option<([f64; 2], [f64; 2])> {
         match wall.edge {
             Edge::Tree => self.tree.map(|t| {
                 let [x, y] = t.base;
@@ -669,14 +674,14 @@ impl Cat {
             Edge::Window(id) => view
                 .windows
                 .iter()
-                .find(|w| w.id == id && self.climbable(w))
+                .find(|w| w.id == id && self.climbable(world, w))
                 .map(|w| {
                     let f = w.frame;
                     let right = f64::from(u8::from(wall.side == Facing::Left)) * f.width;
                     ([f.x + right, f.y], [f.y + f.height, f.y])
                 }),
             Edge::Screen => {
-                let [width, height] = snow.params().screen.map(f64::from);
+                let [width, height] = world.screen;
                 Some(([width, height], [height, 0.]))
             }
         }
@@ -685,7 +690,7 @@ impl Cat {
     /// Follow the edge and wait for the plow to pass.
     pub(super) fn keep_hold(
         &mut self,
-        snow: &Snow,
+        world: World<'_>,
         view: View<'_>,
         plow: &Plow,
         lane_at: impl Fn(f64) -> Lane,
@@ -712,7 +717,7 @@ impl Cat {
             let on = if self.state == State::Dash { 40. } else { 0. };
             landing(here + sign * on, lane_at(here))
         };
-        let Some((origin, [low, high])) = self.edge(flight.wall, snow, view) else {
+        let Some((origin, [low, high])) = self.edge(flight.wall, world, view) else {
             return (!jumping).then_some(Way::Lost(fall));
         };
         for (i, at) in flight.wall.hold.iter_mut().enumerate() {
@@ -735,12 +740,14 @@ impl Cat {
         let lost = moved
             || apart
             || !flight.wall.fits([low.min(lane.y), high])
-            || !self.in_sight(snow, view, flight.wall)
+            || !self.in_sight(world, view, flight.wall)
             || self.state != State::Climb && !(20. ..=farthest).contains(&reach);
         let edge = flight.wall.hold[0].max(flight.wall.top()[0]);
         let clear = plow.on_dock() != Some(lane.dock)
             || plow.sight().is_none()
-            || plow.bounds().is_some_and(|b| b.x > edge + LANDING);
+            || plow
+                .bounds()
+                .is_some_and(|b| b.x / world.size > edge + LANDING);
         if lost {
             return Some(Way::Lost(fall));
         }

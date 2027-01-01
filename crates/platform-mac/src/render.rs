@@ -326,6 +326,7 @@ impl Ticker {
                             }
                             cat.limit_window_perches(s.work_area.get(), panels);
                             cat.set_purr(crate::control::CAT_PURR.load(Relaxed));
+                            cat.set_size(crate::control::cat_size());
                             Some(cat::Play {
                                 cat,
                                 idle,
@@ -356,7 +357,8 @@ impl Ticker {
                     }
                     let inside = s.scene.cat_in_box();
                     let front = desk.cozy_box_front(layer, inside);
-                    s.scene.set_cozy_box(desk.cozy_box_base(), inside, front);
+                    s.scene
+                        .set_cozy_box(desk.cozy_box_base(), desk.cat_size(), inside, front);
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
@@ -658,7 +660,7 @@ pub(crate) fn remove_cat() {
 }
 
 pub(crate) fn remove_cozy_box() {
-    for_each_scene(|scene| scene.set_cozy_box(None, false, false));
+    for_each_scene(|scene| scene.set_cozy_box(None, 1., false, false));
 }
 
 fn for_each_scene(f: impl Fn(&Scene) + 'static) {
@@ -744,10 +746,11 @@ impl ScreenRender {
                     s.scene.update_cat(
                         coat,
                         || {
-                            cat::Cat::new(
+                            cat::Cat::sized(
                                 CACurrentMediaTime().to_bits(),
                                 snow,
                                 CatTiming::default(),
+                                crate::control::cat_size(),
                             )
                             .arriving(snow)
                         },

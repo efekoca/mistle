@@ -24,7 +24,9 @@ fn still_cozy_box_on_the_floor_is_seamless_and_releases_its_texture() {
         let canvas = Canvas::sized(scale, 160, 80);
         let blank = canvas.pixels();
         assert!(canvas.scene.cozy_box_gpu.borrow().get().is_none());
-        canvas.scene.set_cozy_box(Some([80., 80.]), false, false);
+        canvas
+            .scene
+            .set_cozy_box(Some([80., 80.]), 1., false, false);
         let pixels = canvas.pixels();
         assert!(canvas.scene.tree_gpu.get().is_none());
         assert!(canvas.scene.cozy_box_gpu.borrow().get().is_some());
@@ -45,7 +47,7 @@ fn still_cozy_box_on_the_floor_is_seamless_and_releases_its_texture() {
                 );
             }
         }
-        canvas.scene.set_cozy_box(None, false, false);
+        canvas.scene.set_cozy_box(None, 1., false, false);
         assert!(canvas.scene.cozy_box_gpu.borrow().get().is_none());
         assert!(blank == canvas.pixels());
     }
@@ -74,7 +76,7 @@ fn still_cozy_box_shares_the_dock_with_tree_and_ball() {
     canvas.params = *snow.step(&[], &[]);
     canvas.params.count = 0;
     canvas.scene.set_tree(FULL, desk.tree_base(), 1., 0., true);
-    canvas.scene.set_cozy_box(Some(base), false, false);
+    canvas.scene.set_cozy_box(Some(base), 1., false, false);
     let pixels = canvas.pixels();
     save_on("cozy_box_dock", 800, pixels, [138, 85, 55], 488);
 }
@@ -85,7 +87,7 @@ fn still_cozy_box_places_the_cat_between_the_cushion_and_the_blanket() {
     let mut studio = crate::snow::cat::Studio::new(effects_core::CatCoat::Ginger);
     let canvas = Canvas::sized(3, 160, 105);
     let base = Some([80., 91.]);
-    canvas.scene.set_cozy_box(base, false, false);
+    canvas.scene.set_cozy_box(base, 1., false, false);
     let empty = canvas.pixels();
     for (track, name) in [("sleep", "sleep"), ("rest", "sit")] {
         let (bgra, size, origin) = studio.still((track, 0.5), 6., false);
@@ -97,9 +99,9 @@ fn still_cozy_box_places_the_cat_between_the_cushion_and_the_blanket() {
             [85.5, 74.1],
             [[0.; 4]; 2],
         );
-        canvas.scene.set_cozy_box(base, true, false);
+        canvas.scene.set_cozy_box(base, 1., true, false);
         let inside = canvas.pixels();
-        canvas.scene.set_cozy_box(base, false, false);
+        canvas.scene.set_cozy_box(base, 1., false, false);
         let outside = canvas.pixels();
         assert!(inside != outside && inside != empty);
         for y in 75 * 3..80 * 3 {
@@ -123,14 +125,14 @@ fn the_box_has_its_own_window_layer_and_the_plow_passes_behind() {
     canvas.params.count = 0;
     for front in [false, true] {
         canvas.params.stand_flags = u32::from(!front);
-        canvas.scene.set_cozy_box(Some(BASE), false, front);
+        canvas.scene.set_cozy_box(Some(BASE), 1., false, front);
         assert_eq!(
             pixel(&canvas.pixels(), 96., 220.)[3],
             if front { 255 } else { 0 }
         );
     }
     canvas.params.rects = 0;
-    canvas.scene.set_cozy_box(Some(BASE), false, false);
+    canvas.scene.set_cozy_box(Some(BASE), 1., false, false);
     let alone = canvas.pixels();
     canvas.scene.set_plow(Some(effects_core::plow::Pose {
         anchor: [96., 232.],

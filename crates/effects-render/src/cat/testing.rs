@@ -120,8 +120,8 @@ fn synthetic() -> Vec<u8> {
 /// Where the head, the chest and the hips are on the screen.
 pub fn parts(cat: &Cat, target: &CatTarget) -> [[f64; 2]; 3] {
     cat.drawing.parts.map(|part| {
-        let [x, y] = part.expect("a drawn cat").center;
-        [target.anchor[0] + x, target.anchor[1] + y]
+        let at = part.expect("a drawn cat").center;
+        [0, 1].map(|i| target.anchor[i] + at[i] * cat.size())
     })
 }
 

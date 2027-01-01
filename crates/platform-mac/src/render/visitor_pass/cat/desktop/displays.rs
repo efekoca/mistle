@@ -62,7 +62,7 @@ fn step_screen(
                 .preview_frame()
                 .expect("3D black capture must stay active")
                 .0;
-            (cat.state(), cat.drawing.uniforms.anchor[1], index)
+            (cat.state(), cat.drawing.uniforms().anchor[1], index)
         })
     })
 }

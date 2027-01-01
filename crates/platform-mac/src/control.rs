@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -43,6 +43,7 @@ pub(crate) static WINDOW_SNOW: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_SNOW);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 pub(crate) static COZY_BOX: AtomicBool = AtomicBool::new(false);
 pub(crate) static CAT_PURR: AtomicBool = AtomicBool::new(false);
+static CAT_SIZE: AtomicU16 = AtomicU16::new(100);
 static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
 static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
 /// The saved profile never picked a wind, so the default breeze rests over the day.
@@ -58,6 +59,11 @@ pub(crate) fn cat_settings() -> (bool, CatCoat) {
         _ => CatCoat::Ginger,
     };
     (CAT_ENABLED.load(Relaxed), coat)
+}
+
+/// How many times as large as in her rig she is drawn.
+pub(crate) fn cat_size() -> f64 {
+    f64::from(CAT_SIZE.load(Relaxed)) / 100.
 }
 
 pub(crate) fn cat_unavailable() {
@@ -927,6 +933,7 @@ fn show() {
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     let enabled = settings.cat_enabled() && crate::snow::cat_available();
     CAT_PURR.store(enabled && settings.cat_purr(), Relaxed);
+    CAT_SIZE.store(settings.cat_size(), Relaxed);
     let show_box = enabled && settings.cozy_box();
     if COZY_BOX.swap(show_box, Relaxed) && !show_box {
         crate::hit::hide_cozy_box();
@@ -1118,6 +1125,7 @@ fn state(c: &Control) -> (State, SnowballState) {
         cat_enabled: cat_available.then(|| s.cat_enabled()),
         cozy_box: cat_available.then(|| s.cozy_box()),
         cat_purr: cat_available.then(|| s.cat_purr()),
+        cat_size: cat_available.then(|| s.cat_size()),
         cat_coat: cat_available.then(|| s.cat_coat()),
         cat_name: cat_available.then(|| s.cat_name().to_owned()),
         cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),

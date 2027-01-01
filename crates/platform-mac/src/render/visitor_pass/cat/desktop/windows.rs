@@ -278,7 +278,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     assert_eq!(tick(&mut stage, &mut desk, &windows[..1], 3.4), State::Land);
     let anchor = stage
         .scene
-        .with_cat(|cat| cat.unwrap().drawing.uniforms.anchor);
+        .with_cat(|cat| cat.unwrap().drawing.uniforms().anchor);
     assert_eq!(anchor, [300., 97.]);
     draw(&stage, &[]);
     for i in 1..=45 {
@@ -291,7 +291,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     }
     let anchor = stage
         .scene
-        .with_cat(|cat| cat.unwrap().drawing.uniforms.anchor);
+        .with_cat(|cat| cat.unwrap().drawing.uniforms().anchor);
     assert_eq!(anchor, [300., 192.]);
 }
 
@@ -329,7 +329,7 @@ fn black_coat_keeps_its_snow_mask_when_a_window_closes() {
             let (id, snow) = drawing.preview_frame().unwrap();
             let [w, _] = FrameSet::SIZE;
             let [x, y] = std::array::from_fn(|k| {
-                ((drawing.uniforms.anchor[k] + drawing.vertices()[0].world[k]) * 2.).round()
+                ((drawing.uniforms().anchor[k] + drawing.vertices()[0].world[k]) * 2.).round()
                     as usize
             });
             let (mut dark, mut mask, mut white) = (0, 0, 0);

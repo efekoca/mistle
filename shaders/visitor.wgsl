@@ -145,8 +145,8 @@ struct CatVertex {
     feather: f32,
 }
 
-// No corner of a turned frame lies further from the anchor.
-const CAT_REACH: f32 = 128.0;
+// No corner of a turned frame lies further from the anchor, even at her largest.
+const CAT_REACH: f32 = 256.0;
 
 @group(0) @binding(18) var<uniform> cat: Cat;
 @group(0) @binding(19) var<storage, read> cat_vertices: array<CatVertex, CAT_MAX_VERTICES>;
@@ -235,6 +235,16 @@ fn cat_vertex(vert: CatVertex) -> VisitorOut {
 @vertex
 fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
     return cat_vertex(cat_vertices[v]);
+}
+
+// The outline of the snow is a texel and a half wide. Drawn larger, it stays as narrow on the
+// screen as it is then.
+fn crisp(mask: vec4f, pixel: f32) -> vec4f {
+    let narrow = min(params.cat_size, 1.5 / pixel);
+    if narrow <= 1.0 {
+        return mask;
+    }
+    return mask * (saturate((mask.a - 0.5) * narrow + 0.5) / max(mask.a, 1e-3));
 }
 
 // RG carry the arrival of the grain and its lower facet, weighted by the
@@ -335,7 +345,7 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
         return vec4f(0.0);
     }
     if in.feather > 0.0 {
-        let snow = cat_snow(tree_sample(at / 3.0, pixel), in.feather, pixel);
+        let snow = cat_snow(crisp(tree_sample(at / 3.0, pixel), pixel), in.feather, pixel);
         return in_snow(snow * shown, in.world, px, u32(in.clip.y));
     }
     let color = cat_sample(at, pixel);

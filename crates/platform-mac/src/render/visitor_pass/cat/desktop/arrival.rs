@@ -82,7 +82,7 @@ fn a_dock_without_room_beside_it_is_jumped_onto_from_above() {
         }
         let at = stage
             .scene
-            .with_cat(|cat| cat.unwrap().drawing.uniforms.anchor[1]);
+            .with_cat(|cat| cat.unwrap().drawing.uniforms().anchor[1]);
         assert!(at >= y && at <= dock.y as f32, "{i}: {y} -> {at}");
         y = at;
     }

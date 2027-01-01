@@ -257,6 +257,9 @@ impl Snow {
                 let before = play.cat.coat();
                 let result = play.step(self, desk, windows, layer, now);
                 play.cat.shed(self, before, layer);
+                let size = play.cat.size() as f32;
+                self.params.forget_prints = u32::from(size != self.params.cat_size);
+                self.params.cat_size = size;
                 desk.sort_around(play.cat.drawn());
                 result
             }

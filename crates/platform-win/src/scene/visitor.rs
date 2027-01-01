@@ -443,6 +443,7 @@ mod sys {
                     approach: 2.1,
                     stroke: 0.0,
                     crown: [63.0, -30.0],
+                    size: 1.,
                     ground: 0.0,
                     breath: 0.0,
                 }),

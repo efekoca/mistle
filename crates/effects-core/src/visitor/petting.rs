@@ -29,6 +29,15 @@ pub(crate) const STEP: f32 = CYCLE / 2.;
 const NEAR: f32 = 6.8;
 /// From the shoulder of the lantern arm to its hand.
 const ARM: [f32; 2] = [21., -2.];
+/// Hesper strokes the cheek of a larger cat, as its head is out of reach.
+pub(crate) const HEAD_HIGH: f32 = 1.25;
+/// From the top of its head.
+const CHEEK: [f32; 2] = [-12., 14.5];
+const CHIN: [f32; 2] = [-8.5, 18.];
+/// How far its head and hat lean back for each time the cat is larger.
+const LOOK: [f32; 2] = [32., 12.];
+/// From the end of the sleeve to the middle of the hand.
+const WRIST: f32 = 4.;
 const THIGH: f32 = 11.;
 const SHIN: f32 = 15.;
 /// From the ankle to the middle, the heel and the toe of a sole.
@@ -44,6 +53,8 @@ pub struct Petting {
     pub stroke: f32,
     /// The top of the cat's head, from the ground anchor.
     pub crown: [f32; 2],
+    /// How many times as large as in its rig the cat is.
+    pub size: f32,
     /// How much higher the ground is where the lantern goes.
     pub ground: f32,
     /// Breath time, as in a stand.
@@ -181,20 +192,30 @@ impl Petting {
         let shoulder = delta(JOINTS[ARM_FAR].pivot, JOINTS[TORSO].pivot);
         let shoulder = transform(hip, turn(torso), shoulder);
         let [x, y] = self.crown;
-        let on_head = [
-            x + lerp(-1., 5., s),
-            y - 3.4 + 0.8 * s + 0.6 * press - 2.8 * clear,
-        ];
+        let high = self.size > HEAD_HIGH;
+        let on_fur = if high {
+            // From the cheek down to the chin.
+            let chin = mix(CHEEK, CHIN, s).map(|v| v * self.size);
+            [x + chin[0] - 4. * clear, y + chin[1] - 0.8 * press + clear]
+        } else {
+            [
+                x + lerp(-1., 5., s),
+                y - 3.4 + 0.8 * s + 0.6 * press - 2.8 * clear,
+            ]
+        };
         let handle = [LANTERN_AT, -HANDLE - self.ground];
         let arm = mix([torso, 0.], aim(shoulder, handle), lower);
         let arm = mix(arm, [-10. - 15. * step, 0.], rise);
-        let [arm, out] = mix(arm, aim(shoulder, on_head), touch);
-        let hand = lerp(arm, 8. + 18. * s, touch);
+        let [arm, out] = mix(arm, aim(shoulder, on_fur), touch);
+        let hand = if high { arm + 12. * s } else { 8. + 18. * s };
+        let hand = lerp(arm, hand, touch);
         let sway = if reduced { 0. } else { 2.5 };
 
         pose.angles[TORSO] = torso;
-        pose.angles[HEAD] = 4. * bend - 9. * touch;
-        pose.angles[HAT] = -1.5 * stride - 1.5 * bend - 7. * touch;
+        // Hesper looks up at a larger cat on the way, so the brim of the hat stays off its face.
+        let up = (self.size - HEAD_HIGH).max(0.) * along(START, START + 2. * STRIDE);
+        pose.angles[HEAD] = 4. * bend - 9. * touch - LOOK[0] * up;
+        pose.angles[HAT] = -1.5 * stride - 1.5 * bend - 7. * touch - LOOK[1] * up;
         pose.angles[CLOAK] = 3. * stride;
         pose.angles[SCARF_TAIL] = 5. * stride + 3. * bend;
         pose.angles[ARM_NEAR] = -12. * (PI * step).sin() - (14. + 3. * s) * touch;
@@ -203,16 +224,31 @@ impl Petting {
         pose.angles[LANTERN] = sway * (2. * PI * lower).sin() - arm;
 
         let mut parts = RIG.solve(pose, None);
-        let [cos, sin] = turn(arm + reach(ARM)[0]);
+        let along = turn(arm + reach(ARM)[0]);
+        let [cos, sin] = along;
         for part in [ARM_FAR, HAND, LANTERN, LIGHT] {
             let [x, y] = parts[part].origin;
             parts[part].origin = [x + out * cos, y + out * sin];
         }
+        if high {
+            // All of the arm is before the cat, so there the sleeve itself grows a little longer.
+            let long = reach(ARM)[1] - WRIST;
+            let grown = (long + out) / long;
+            let arm = &mut parts[ARM_FAR];
+            let joint = &JOINTS[ARM_FAR];
+            let [cos, sin] = arm.rotation.map(|v| v * grown);
+            let [x, y] = arm.point(joint, joint.pivot);
+            let shoulder = [x - out * along[0], y - out * along[1]];
+            arm.rotation = [cos, sin];
+            arm.origin = transform(shoulder, arm.rotation, delta(joint.origin, joint.pivot));
+        }
         let sleeve = (self.approach > REACH).then(|| {
             let mut sleeve = parts[ARM_FAR];
-            let [x, y] = sleeve.origin;
-            let back = 0.65 * out;
-            sleeve.origin = [x - back * cos, y - back * sin];
+            if !high {
+                let [x, y] = sleeve.origin;
+                let back = 0.65 * out;
+                sleeve.origin = [x - back * cos, y - back * sin];
+            }
             sleeve
         });
         if self.approach > LET_GO {
@@ -230,21 +266,29 @@ impl Petting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::visit::{GAP, SCALE};
+    use crate::visit::{GAP, SCALE, gap};
     use crate::visitor::{Motion, sample};
 
-    const CROWN: [f32; 2] = [((GAP - 8.5) / SCALE) as f32, -39.];
     const FPS: usize = 240;
 
     fn pose(approach: f32, stroke: f32, ground: f32) -> Pose {
+        pose_by(1., approach, stroke, ground)
+    }
+
+    fn pose_by(size: f64, approach: f32, stroke: f32, ground: f32) -> Pose {
         let petting = Petting {
             approach,
             stroke,
-            crown: CROWN,
+            crown: crown(size),
+            size: size as f32,
             ground,
             breath: 0.,
         };
         sample(Motion::Pet(petting), false)
+    }
+
+    fn crown(size: f64) -> [f32; 2] {
+        [(gap(size) - 8.5 * size) / SCALE, -39. * size].map(|v| v as f32)
     }
 
     fn at(pose: &Pose, part: usize, point: [f32; 2]) -> [f32; 2] {
@@ -380,7 +424,7 @@ mod tests {
 
     #[test]
     fn each_stroke_runs_over_the_head_and_comes_back_above_it() {
-        let hand = |s| delta(at(&pose(TOUCH, s, 0.), HAND, JOINTS[HAND].pivot), CROWN);
+        let hand = |s| delta(at(&pose(TOUCH, s, 0.), HAND, JOINTS[HAND].pivot), crown(1.));
         for n in 0..3 {
             let start = n as f32 * STROKE;
             close(hand(start), hand(0.));
@@ -413,22 +457,75 @@ mod tests {
                 assert!(behind.behind().is_none());
             }
         }
-        for s in times(0., STROKES) {
-            let pose = pose(TOUCH, s, 0.);
-            let pivot = JOINTS[ARM_FAR].pivot;
-            let sleeve = pose.behind().unwrap().parts[ARM_FAR].point(&JOINTS[ARM_FAR], pivot);
-            let [x, y] = delta(sleeve, at(&pose, TORSO, pivot));
-            assert!(x.hypot(y) < 9.2, "{s}: {}", x.hypot(y));
+        for size in [0.8, 1., 1.25] {
+            for s in times(0., STROKES) {
+                let pose = pose_by(size, TOUCH, s, 0.);
+                let pivot = JOINTS[ARM_FAR].pivot;
+                let sleeve = pose.behind().unwrap().parts[ARM_FAR];
+                let [x, y] = delta(
+                    sleeve.point(&JOINTS[ARM_FAR], pivot),
+                    at(&pose, TORSO, pivot),
+                );
+                assert!(x.hypot(y) < 9.2, "{size} {s}: {}", x.hypot(y));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cat_whose_head_is_too_high_is_stroked_from_the_cheek_to_the_chin() {
+        for size in [1.3, 1.45, 1.6, 1.8, 2.] {
+            let hand = |s| at(&pose_by(size, TOUCH, s, 0.), HAND, JOINTS[HAND].pivot);
+            for s in times(0., DOWN) {
+                let [x, y] = delta(hand(s), crown(size)).map(|v| f64::from(v) / size);
+                assert!((-12.1..=-8.4).contains(&x), "{size} {s} {x}");
+                assert!((13.8..=18.1).contains(&y), "{size} {s} {y}");
+            }
+            // The brim of the hat stays off its face.
+            let off = |pose: &Pose| {
+                let brim = at(pose, HAT, [62., 16.]);
+                gap(size) - 21.5 * size - SCALE * f64::from(brim[0])
+            };
+            for t in times(0., TOUCH) {
+                let clear = off(&pose_by(size, t, 0., 0.));
+                assert!(clear > 0., "{size} {t} {clear}");
+            }
+            for s in times(0., STROKES) {
+                let pose = pose_by(size, TOUCH, s, 0.);
+                let clear = off(&pose);
+                assert!(clear > 0., "{size} {s} {clear}");
+                // One sleeve reaches from the cloak to the hand and hardly grows.
+                let sleeve = pose.behind().unwrap().parts[ARM_FAR];
+                let [cos, sin] = sleeve.rotation;
+                let grown = cos.hypot(sin);
+                assert!((0.75..1.6).contains(&grown), "{size} {s} {grown}");
+                let pivot = JOINTS[ARM_FAR].pivot;
+                close(
+                    sleeve.point(&JOINTS[ARM_FAR], pivot),
+                    at(&pose, TORSO, pivot),
+                );
+                let cuff = sleeve.point(&JOINTS[ARM_FAR], [66.2, 32.3]);
+                let hand = at(&pose, HAND, JOINTS[HAND].pivot);
+                let [x, y] = delta(hand, cuff);
+                assert!(x.hypot(y) < 5.5, "{size} {s} {}", x.hypot(y));
+            }
         }
     }
 
     #[test]
     fn nothing_jumps_on_the_way_there_the_strokes_or_the_way_back() {
         let step = |a: [f32; 2], b| delta(a, b).map(|v| v * FPS as f32);
-        for ground in [-4., 0., 5.] {
-            let there = times(0., TOUCH).map(|t| pose(t, 0., ground));
-            let strokes = times(0., STROKES).map(|s| pose(TOUCH, s, ground));
-            let back = times(0., TOUCH).rev().map(|t| pose(t, STROKES, ground));
+        for (size, ground) in [
+            (1., -4.),
+            (1., 0.),
+            (1., 5.),
+            (0.8, 0.),
+            (1.3, 0.),
+            (2., 0.),
+        ] {
+            let pose = |approach, stroke| pose_by(size, approach, stroke, ground);
+            let there = times(0., TOUCH).map(|t| pose(t, 0.));
+            let strokes = times(0., STROKES).map(|s| pose(TOUCH, s));
+            let back = times(0., TOUCH).rev().map(|t| pose(t, STROKES));
             let mut poses: Vec<_> = there.chain(strokes.skip(1)).chain(back.skip(1)).collect();
             for pose in &mut poses {
                 pose.tuck(0.);

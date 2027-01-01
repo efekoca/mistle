@@ -16,7 +16,7 @@ const BOXES: [[f64; 2]; 3] = [[182., 982.], [850., 913.], [1339.7, 982.]];
 fn travel(x: f64, base: [f64; 2]) -> CatSchedule {
     let mut cat = drowsy(17, x, Facing::Right);
     cat.set_box(None, false);
-    cat.nap.offer = Trip::plan(SCREEN, Some(DOCK), x, base);
+    cat.nap.offer = Trip::plan(SCREEN, Some(DOCK), x, base, 1.);
     cat
 }
 
@@ -58,18 +58,18 @@ fn room_for_every_step_and_for_the_way_out() {
     ];
     for (dock, x, base) in bad {
         assert!(
-            Trip::plan(SCREEN, Some(dock), x, base).is_none(),
+            Trip::plan(SCREEN, Some(dock), x, base, 1.).is_none(),
             "{dock:?} {x} {base:?}"
         );
     }
     for (width, near) in [(2560., true), (3840., true), (4600., false)] {
         let dock = Some(Rect::new(0.3 * width, 913., 0.4 * width, 69.));
-        let trip = Trip::plan([width, 982.], dock, 256., [0.75 * width + 54., 982.]);
+        let trip = Trip::plan([width, 982.], dock, 256., [0.75 * width + 54., 982.], 1.);
         assert_eq!(trip.is_some(), near, "{width}");
     }
     for n in 48..=90 {
         let spot = 1177. + f64::from(n);
-        let trip = Trip::plan(SCREEN, Some(DOCK), 190., [spot + LEAP[0], 982.]).unwrap();
+        let trip = Trip::plan(SCREEN, Some(DOCK), 190., [spot + LEAP[0], 982.], 1.).unwrap();
         assert!((trip.last.unwrap().on - spot).abs() <= SLACK);
     }
 }
@@ -95,7 +95,7 @@ fn she_gets_to_the_box_in_its_first_place() {
                 desk.step_on_desktop(0.03, Some(dock), windows);
                 let base = desk.resting_cozy_box().unwrap();
                 let home = if dock.x < 256. { width / 2. } else { 128. };
-                let trip = Trip::plan([width, SCREEN[1]], Some(dock), home, base);
+                let trip = Trip::plan([width, SCREEN[1]], Some(dock), home, base, 1.);
                 assert!(trip.is_some(), "{width} {length} {base:?}");
             }
         }
@@ -115,9 +115,9 @@ fn the_room_that_the_box_needs_is_the_room_that_she_needs() {
         ] {
             let usable = |x| {
                 let mut starts = [128., 756., 1384.].into_iter();
-                starts.all(|from| Trip::plan(SCREEN, Some(dock), from, [x, y]).is_some())
+                starts.all(|from| Trip::plan(SCREEN, Some(dock), from, [x, y], 1.).is_some())
             };
-            let [before, after] = box_room(ground, Some(dock), floor);
+            let [before, after] = box_room(ground, Some(dock), floor, 1.);
             // Half of the box is 46 pt wide.
             let [first, last] = [ground[0] + before.max(46.), ground[1] - after];
             for n in 0..=(last - first) as usize {
@@ -141,7 +141,7 @@ fn a_long_walk_on_one_ground() {
     let mut cat = drowsy(17, 256., Facing::Right);
     cat.set_box(Some(base[0]), true);
     assert!(cat.to_spot().is_none());
-    cat.nap.offer = Trip::plan(SCREEN, None, 256., base);
+    cat.nap.offer = Trip::plan(SCREEN, None, 256., base, 1.);
     let mut now = 0;
     let seen = until(&mut cat, &mut now, 33, floor, Settle);
     assert!(seen.ends_with(&[Peer, Hop, Settle]), "{seen:?}");
@@ -213,7 +213,7 @@ fn one_end_of_the_dock_between_her_and_the_box_is_still_close() {
         (1390., [1267., 982.], true),
         (1390., [182., 982.], false),
     ] {
-        let trip = Trip::plan(SCREEN, Some(DOCK), x, base).unwrap();
+        let trip = Trip::plan(SCREEN, Some(DOCK), x, base, 1.).unwrap();
         assert_eq!(trip.close, close, "{x} {base:?}");
     }
 }

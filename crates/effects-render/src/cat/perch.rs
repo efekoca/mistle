@@ -24,12 +24,13 @@ impl Limits {
         self.excluded.contains(&id)
     }
 
-    fn visible(&self, snow: &Snow, view: View<'_>, i: usize, x: f64) -> Option<Perch> {
+    fn visible(&self, world: World<'_>, view: View<'_>, i: usize, x: f64) -> Option<Perch> {
         let Window { id, frame, .. } = view.windows[i];
-        let screen = snow.params().screen.map(f64::from);
-        let area = self.area.unwrap_or(Rect::new(0., 0., screen[0], screen[1]));
+        let screen = world.screen;
+        let area = self.area.map(|area| area.scaled(1. / world.size));
+        let area = area.unwrap_or(Rect::new(0., 0., screen[0], screen[1]));
         let bottom = (area.y + area.height).min(screen[1]);
-        if !crate::catches_snow(&frame)
+        if !world.catches_snow(&frame)
             || !(area.y.max(0.) + 52. ..bottom).contains(&frame.y)
             || self.excludes(id)
         {
@@ -41,7 +42,7 @@ impl Limits {
             .min(screen[0]);
         // The lip can be covered only from the front. The body above it
         // needs clear desktop too, since it is drawn behind app windows.
-        let behind = snow.params().foreground_balls & (1 << 31) == 0;
+        let behind = !world.in_front();
         let blockers = view
             .windows
             .iter()
@@ -73,6 +74,12 @@ impl Perch {
         self.frame.y
     }
 
+    /// In the points of a cat of another size.
+    pub(super) fn rescale(&mut self, by: f64) {
+        self.frame = self.frame.scaled(by);
+        self.span = self.span.map(|x| x * by);
+    }
+
     pub(super) fn slot(self, snow: &Snow) -> usize {
         snow.piles()
             .find(|&(id, _, live)| id == self.id && live)
@@ -101,7 +108,9 @@ impl Cat {
             edge.reproject = true;
         } else if previous_width != width {
             self.nest = None;
-            self.schedule.resize_floor(previous_width, width);
+            let size = self.size();
+            self.schedule
+                .resize_floor(previous_width / size, width / size);
             self.dock_y = None;
         }
     }
@@ -114,7 +123,12 @@ impl Cat {
         }
     }
 
-    pub(super) fn drop_edge(&self, snow: &Snow, view: View<'_>, [x, y]: [f64; 2]) -> Option<Perch> {
+    pub(super) fn drop_edge(
+        &self,
+        world: World<'_>,
+        view: View<'_>,
+        [x, y]: [f64; 2],
+    ) -> Option<Perch> {
         let limits = self.window_perches.as_ref()?;
         self.drawing.preview_frame()?;
         // The last visible dangling toes include swing. A drag completed
@@ -138,7 +152,7 @@ impl Cat {
                     return None;
                 }
                 limits
-                    .visible(snow, view, i, x)
+                    .visible(world, view, i, x)
                     .map(|perch| (gap.abs(), perch))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -147,13 +161,13 @@ impl Cat {
 
     pub(super) fn follow_window(
         &mut self,
-        snow: &Snow,
+        world: World<'_>,
         view: View<'_>,
         old: Perch,
     ) -> Option<Perch> {
         self.drawing.frames.as_ref()?;
         let Some(i) = view.windows.iter().position(|w| w.id == old.id) else {
-            self.closed_window = snow.fade_window.filter(|&id| id == old.id);
+            self.closed_window = world.snow.fade_window.filter(|&id| id == old.id);
             return None;
         };
         let frame = view.windows[i].frame;
@@ -169,7 +183,7 @@ impl Cat {
             0.
         };
         let x = anchor + dx;
-        let next = self.window_perches.as_ref()?.visible(snow, view, i, x)?;
+        let next = self.window_perches.as_ref()?.visible(world, view, i, x)?;
         if !self.schedule.follow_edge(dx, next.span) {
             return None;
         }

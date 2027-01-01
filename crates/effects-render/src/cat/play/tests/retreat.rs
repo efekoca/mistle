@@ -168,7 +168,7 @@ fn the_blade_a_window_or_another_surface_cannot_start_a_retreat() {
     g.cat.enable_window_perches();
     g.snow.step(&windows, &[]);
     g.cat.perch = g.cat.drop_edge(
-        &g.snow,
+        (&g.snow).into(),
         View {
             windows: &windows,
             ..CLEAR

@@ -108,6 +108,9 @@ pub enum Command {
     SetCatPurr {
         on: bool,
     },
+    SetCatSize {
+        percent: u16,
+    },
     SetCatCoat {
         coat: CatCoat,
     },
@@ -285,6 +288,8 @@ pub struct State {
     pub cozy_box: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_purr: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_size: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_coat: Option<CatCoat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -498,6 +503,9 @@ impl Command {
             Command::SetTreeSize { percent } if !crate::tree::valid_size(*percent) => {
                 Err(tr("Choose a tree size from 60% to 150% in steps of 5%.").into())
             }
+            Command::SetCatSize { percent } if !crate::cat::valid_size(*percent) => {
+                Err(tr("Choose a cat size from 80% to 200% in steps of 5%.").into())
+            }
             Command::Preview { density, wind } => known(density.as_ref(), &DENSITIES, "density")
                 .and(known(wind.as_ref(), &WINDS, "wind")),
             Command::PreviewRecipe { code } | Command::ApplyRecipe { code } => {
@@ -608,6 +616,7 @@ impl Settings {
             Command::SetCatEnabled { enabled } => self.cat_enabled = Some(*enabled),
             Command::SetCozyBox { on } => self.cozy_box = Some(*on),
             Command::SetCatPurr { on } => self.cat_purr = Some(*on),
+            Command::SetCatSize { percent } => self.cat_size = Some(*percent),
             Command::SetCatCoat { coat } => self.cat_coat = Some(*coat),
             Command::SetCatName { name } => self.cat_name = Some(name.clone()),
             Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
@@ -730,6 +739,7 @@ mod tests {
             "set_cat_enabled",
             "set_cozy_box",
             "set_cat_purr",
+            "set_cat_size",
             "set_cat_coat",
             "set_cat_name",
             "set_hesper_auto",
@@ -818,6 +828,7 @@ mod tests {
             snowman_style: Some(SnowmanStyle::Beanie),
             snowplow_auto: Some(true),
             cat_enabled: Some(true),
+            cat_size: Some(150),
             cat_coat: Some(CatCoat::Black),
             cat_name: Some(crate::cat::CatName::try_from("Pati".to_owned()).unwrap()),
             hesper_auto: Some(false),
@@ -872,6 +883,7 @@ mod tests {
         assert_eq!(state.cat_enabled, Some(false));
         assert_eq!(state.cozy_box, Some(false));
         assert_eq!(state.cat_purr, Some(false));
+        assert_eq!(state.cat_size, Some(100));
         assert_eq!(state.cat_coat, Some(CatCoat::Ginger));
         assert_eq!(
             state.cat_name.as_deref(),
@@ -937,6 +949,7 @@ mod tests {
             "cat_enabled",
             "cozy_box",
             "cat_purr",
+            "cat_size",
             "cat_coat",
             "cat_name",
             "cat_default_name",

@@ -197,6 +197,7 @@ public enum Command: Codable, Equatable, Sendable {
     case setCozyBox(Bool)
     case setCatPurr(Bool)
     case setCatCoat(CatCoat)
+    case setCatSize(Int)
     case setCatName(String)
     case inviteHesper
     case endHesperVisit
@@ -267,6 +268,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_cat_enabled": self = .setCatEnabled(try c.decode(Bool.self, forKey: .enabled))
         case "set_cat_name": self = .setCatName(try c.decode(String.self, forKey: .name))
         case "set_cat_coat": self = .setCatCoat(try c.decode(CatCoat.self, forKey: .coat))
+        case "set_cat_size": self = .setCatSize(try c.decode(Int.self, forKey: .percent))
         case "invite_hesper": self = .inviteHesper
         case "end_hesper_visit": self = .endHesperVisit
         case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
@@ -394,6 +396,9 @@ public enum Command: Codable, Equatable, Sendable {
         case .setCatCoat(let coat):
             try c.encode("set_cat_coat", forKey: .type)
             try c.encode(coat, forKey: .coat)
+        case .setCatSize(let percent):
+            try c.encode("set_cat_size", forKey: .type)
+            try c.encode(percent, forKey: .percent)
         case .inviteHesper:
             try c.encode("invite_hesper", forKey: .type)
         case .endHesperVisit:
@@ -522,6 +527,8 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var cozyBox: Bool?
     public var catPurr: Bool?
     public var catCoat: CatCoat?
+    /// Older v3 agents only know one size.
+    public var catSize: Int?
     public var catName: String?
     public var catDefaultName: String?
     public var catNameLimit: Int?
@@ -672,6 +679,7 @@ public enum Message: Codable, Equatable, Sendable {
             guard version == protocolVersion else { throw IncompatibleVersion(version: Int(version)) }
             var state = try AgentState(from: decoder)
             if let size = state.treeSize, !(60...150).contains(size) { state.treeSize = nil }
+            if let size = state.catSize, !(80...200).contains(size) { state.catSize = nil }
             if let snow = state.windowSnow, !(0...100).contains(snow) { state.windowSnow = nil }
             self = .state(state)
         case "error": self = .error(try c.decode(String.self, forKey: .message))

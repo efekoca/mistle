@@ -216,7 +216,7 @@ fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
             fade: None,
         };
         let y = windows.last().unwrap().frame.y;
-        g.cat.drop_edge(&g.snow, view, [x, y]).is_some()
+        g.cat.drop_edge((&g.snow).into(), view, [x, y]).is_some()
     };
     let clipped = Window {
         frame: Rect::new(-100., 140., 260., 100.),
@@ -241,7 +241,11 @@ fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
         windows: &[EDGE, near],
         ..CLEAR
     };
-    assert!(g.cat.drop_edge(&g.snow, view, [224., 152.]).is_some());
+    assert!(
+        g.cat
+            .drop_edge((&g.snow).into(), view, [224., 152.])
+            .is_some()
+    );
     assert!(!accepts(&[EDGE], Some(near.frame), 224.));
     let low = Window {
         frame: Rect::new(0., 280., 300., 100.),
@@ -264,7 +268,7 @@ fn perches_respect_every_work_area_edge_and_keep_excluded_windows_as_masks() {
         let pair = [Window { id: 7, ..window }, window];
         let windows = if cover { &pair[..] } else { &pair[1..] };
         let view = View { windows, ..CLEAR };
-        g.cat.drop_edge(&g.snow, view, [x, y]).is_some()
+        g.cat.drop_edge((&g.snow).into(), view, [x, y]).is_some()
     };
     assert!(accepts(88., 88., 1, false));
     assert!(accepts(488., 291., 1, false));
@@ -449,7 +453,10 @@ fn overlapping_windows_pick_the_smallest_visible_gap() {
         ..CLEAR
     };
     // Both windows match in Front mode; back is closer than front even though front is higher in z-order.
-    let picked = g.cat.drop_edge(&g.snow, view, [224., 152.]).unwrap();
+    let picked = g
+        .cat
+        .drop_edge((&g.snow).into(), view, [224., 152.])
+        .unwrap();
     assert_eq!(picked.id, back.id);
     assert_eq!(picked.y(), back.frame.y);
 
@@ -463,7 +470,10 @@ fn overlapping_windows_pick_the_smallest_visible_gap() {
         windows: &[low_front, back],
         ..CLEAR
     };
-    let picked = g.cat.drop_edge(&g.snow, view, [224., 156.]).unwrap();
+    let picked = g
+        .cat
+        .drop_edge((&g.snow).into(), view, [224., 156.])
+        .unwrap();
     assert_eq!(picked.id, back.id);
 
     // Visibility still filters out an occluded back window even when its gap is zero.
@@ -476,7 +486,10 @@ fn overlapping_windows_pick_the_smallest_visible_gap() {
         windows: &[cover, back],
         ..CLEAR
     };
-    let picked = g.cat.drop_edge(&g.snow, view, [224., 152.]).unwrap();
+    let picked = g
+        .cat
+        .drop_edge((&g.snow).into(), view, [224., 152.])
+        .unwrap();
     assert_eq!(picked.id, cover.id);
     assert_eq!(picked.y(), cover.frame.y);
 }

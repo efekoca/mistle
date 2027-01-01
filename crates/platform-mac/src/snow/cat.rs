@@ -73,7 +73,7 @@ impl Scene {
     }
 
     pub(crate) fn remove_cat(&self) {
-        self.set_cozy_box(None, false, false);
+        self.set_cozy_box(None, 1., false, false);
         if self.cat.take().is_some() {
             crate::purr::OUTPUT.stop();
         }
@@ -246,8 +246,9 @@ impl Scene {
         let drawing = r.cat.visible()?;
         let vertices = drawing.vertices();
         let (index, cover) = drawing.preview_frame()?;
-        let uniforms = NonNull::from(&drawing.uniforms).cast();
-        let size = size_of_val(&drawing.uniforms);
+        let uniforms = drawing.uniforms();
+        let size = size_of_val(&uniforms);
+        let uniforms = NonNull::from(&uniforms).cast();
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);
             enc.setVertexBytes_length_atIndex(uniforms, size, 18);

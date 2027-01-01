@@ -176,6 +176,10 @@ struct Params {
     catching: u32,
     // How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
     floor_round: f32,
+    // How many times as large as in her rig the cat is, and so are her prints.
+    cat_size: f32,
+    // 1 once she has another size: the prints on the ground were measured by the one before.
+    forget_prints: u32,
 }
 
 struct Particle {
@@ -835,7 +839,7 @@ fn press_track(s: u32, c: u32, height: u32) {
                 * (1.45 * COL_W * 30.0 * FIXED) / (params.screen.x * (params.screen.y + 30.0));
             fill += u32(floor(params.time * flux) - floor((params.time - params.dt) * flux));
         }
-        if height <= PAW_MIN || fill >= PAW_COVER || surf.had != 0u {
+        if height <= PAW_MIN || fill >= PAW_COVER || surf.had != 0u || params.forget_prints != 0u {
             tracks[j] = 0u;
             return;
         }

@@ -470,6 +470,7 @@ fn every_motion() -> impl Iterator<Item = Motion> {
             approach,
             stroke,
             crown: [63., -30.],
+            size: 1.,
             ground: 0.,
             breath: 0.,
         })

@@ -4,7 +4,7 @@ use super::{
 };
 use State::*;
 
-fn stroll() -> CatTiming {
+pub(super) fn stroll() -> CatTiming {
     let mut timing = CatTiming {
         sit_to_loaf: [60_000; 2],
         loaf_to_lie_down: [100; 2],

@@ -143,6 +143,7 @@ final class PictureTests: XCTestCase {
             state.catEnabled = enabled
             state.cozyBox = true
             state.catPurr = true
+            state.catSize = enabled ? 150 : 100
             if !enabled { state.catName = String(repeating: "W", count: try XCTUnwrap(state.catNameLimit)) }
             let view = CatSection(state: state, send: { _ in XCTFail() })
                 .padding(16).frame(width: 520).homeStyle()
@@ -190,6 +191,7 @@ final class PictureTests: XCTestCase {
             state.cozyBox = dark
             state.catPurr = dark
             state.catCoat = dark ? .grey : .ginger
+            state.catSize = dark ? 200 : 100
             state.hesperRunning = dark
             state.hesperAvailable = true
             state.hesperAuto = true

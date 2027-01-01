@@ -40,6 +40,7 @@ private extension CatCoat {
 struct CatSection: View {
     let state: AgentState
     let send: (Command) -> Void
+    @State private var sizeEdit = SizeEdit()
 
     var body: some View {
         if let controls = CatControls(state) {
@@ -63,6 +64,16 @@ struct CatSection: View {
                     .accessibilityValue(controls.coat.title)
                     .disabled(!controls.enabled)
                     .padding(.top, 8)
+                if let size = state.catSize {
+                    SizeRow(saved: size, scale: SizeScale(sizes: 80...200), name: tr("Cat size"),
+                            help: tr("Resize the cat and the Cozy Box on every screen from {0} to {1}.",
+                                     tr("{0}%", 80), tr("{0}%", 200)),
+                            reset: (tr("Reset cat size to {0}", tr("{0}%", 100)),
+                                    tr("Reset cat size to {0}.", tr("{0}%", 100))),
+                            edit: $sizeEdit) { send(.setCatSize($0)) }
+                        .disabled(!controls.enabled)
+                        .padding(.top, 8).topRule().padding(.top, 8)
+                }
                 if let on = state.cozyBox {
                     Toggle(label: tr("Cozy Box"), isOn: Binding(
                         get: { on }, set: { send(.setCozyBox($0)) }))

@@ -1,6 +1,6 @@
 use super::*;
 use effects_core::CatCoat;
-use effects_render::cat::{FrameSet, testing};
+use effects_render::cat::{FrameSet, model::SIZE, testing};
 use std::time::Instant;
 
 pub(in crate::snow) struct Studio {

@@ -196,7 +196,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
         if i == 1 {
             initial_anchor = stage
                 .scene
-                .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]));
+                .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms().anchor[0]));
         }
         if (1..=THROW_FRAME).contains(&i) {
             approach(&mut desk, initial_anchor, shot, i);
@@ -346,7 +346,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
 
     let final_anchor = stage
         .scene
-        .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]));
+        .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms().anchor[0]));
     let final_ball = desk.balls().next().unwrap();
     match shot {
         Shot::Bat | Shot::QuietBat | Shot::RollBat => {

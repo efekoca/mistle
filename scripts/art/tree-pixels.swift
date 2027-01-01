@@ -7,7 +7,7 @@ let paths = CommandLine.arguments
 let sheet = paths.count == 3 ? URL(fileURLWithPath: paths[1]).lastPathComponent : ""
 let (width, height) = switch sheet {
 case "Gifts.png": (324, 132)
-case "CozyBox.png": (324, 246)
+case "CozyBox.png": (648, 492)
 default: (1200, 732)
 }
 let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
@@ -31,8 +31,8 @@ func validate(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
     precondition(n > w * h / 16 && n < w * h * 9, "Missing or opaque tree sprite at \(x), \(y)")
 }
 if sheet == "CozyBox.png" {
-    validate(0, 0, 108, 41)
-    validate(0, 41, 108, 41)
+    validate(0, 0, 216, 82)
+    validate(0, 82, 216, 82)
 } else if sheet == "Gifts.png" {
     validate(1, 8, 34, 34)
     validate(37, 2, 28, 40)

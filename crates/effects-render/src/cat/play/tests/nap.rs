@@ -18,7 +18,7 @@ const NAP: [State; 12] = [
 ];
 
 /// Goes to bed early, sleeps for a moment and always gets up again.
-fn drowsy() -> CatTiming {
+pub(super) fn drowsy() -> CatTiming {
     let mut timing = CatTiming {
         sit_to_loaf: [300; 2],
         loaf_to_lie_down: [300; 2],

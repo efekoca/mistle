@@ -27,6 +27,18 @@ pub struct Flank {
     pub branches: [f64; 2],
 }
 
+impl Flank {
+    /// Everything about it `by` times as large, its distance from the origin too.
+    pub fn scaled(self, by: f64) -> Self {
+        Self {
+            base: self.base.map(|v| v * by),
+            half: self.half * by,
+            branches: self.branches.map(|h| h * by),
+            ..self
+        }
+    }
+}
+
 pub(super) struct Placement {
     enabled: bool,
     star: bool,

@@ -19,7 +19,7 @@ fn capture(
         let key = a.preview_frame().expect("missing capture").0;
         if let Some(out) = recording {
             out.write_all(&pixels).unwrap();
-            trace.push((key, a.uniforms.anchor, a.vertices()[0].world));
+            trace.push((key, a.uniforms().anchor, a.vertices()[0].world));
         }
     });
 }
@@ -55,7 +55,7 @@ fn pick_up_mid_stride_and_lower_onto_four_paws() {
         if i == 13 {
             let x = stage
                 .scene
-                .with_cat(|c| c.unwrap().drawing.uniforms.anchor[0]);
+                .with_cat(|c| c.unwrap().drawing.uniforms().anchor[0]);
             stage.snow.set_pointer(now, [x as f64, 158.]);
             let target = stage.cat_target();
             [_, press, _] = stage.cat_parts(&target);

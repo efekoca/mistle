@@ -71,7 +71,11 @@ fn scheduled_turns_flank_a_stroll_and_a_front_greeting() {
             let drawing = &mut cat.unwrap().drawing;
             drawing.update(&f, 180.);
             let (index, _) = drawing.preview_frame().unwrap();
-            indices.push((index, f.facing == Facing::Left, drawing.uniforms.anchor[0]));
+            indices.push((
+                index,
+                f.facing == Facing::Left,
+                drawing.uniforms().anchor[0],
+            ));
         });
         if recording.is_some() || matches!(f.state, State::Turn | State::SitFront) {
             stage.draw(&[]);
@@ -152,7 +156,11 @@ fn interrupt_a_stride_before_the_next_footfall() {
                     assert_eq!(previous, Some(index), "posture jumped from {from:?}");
                 }
                 previous = Some(index);
-                indices.push((index, f.facing == Facing::Left, drawing.uniforms.anchor[0]));
+                indices.push((
+                    index,
+                    f.facing == Facing::Left,
+                    drawing.uniforms().anchor[0],
+                ));
             });
             if recording.is_some() || n >= frame - 1 && n <= frame + 10 {
                 stage.draw(&[]);

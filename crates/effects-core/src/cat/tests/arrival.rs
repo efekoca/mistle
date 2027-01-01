@@ -1,4 +1,5 @@
 use super::*;
+use crate::visit::{entrance, meeting};
 
 const WIDTH: f64 = 1512.;
 const FRAME: Ms = 33;
@@ -73,10 +74,10 @@ fn a_dock_that_leaves_no_room_for_strolls_and_a_visitor_is_not_walked_past() {
 #[test]
 fn strolls_end_where_a_visitor_can_come_to_her() {
     for (dock, nearest, furthest) in [
-        (None, ENTRANCE, WIDTH - REACH),
-        (Some([335., 1177.]), ENTRANCE, 335. - REACH),
+        (None, entrance(1.), WIDTH - REACH),
+        (Some([335., 1177.]), entrance(1.), 335. - REACH),
         // There Hesper comes without a gate.
-        (Some([256., 1256.]), MEETING, 256. - REACH),
+        (Some([256., 1256.]), meeting(1.), 256. - REACH),
     ] {
         for facing in [Facing::Left, Facing::Right] {
             let input = Input {

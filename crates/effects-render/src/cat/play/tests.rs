@@ -9,6 +9,7 @@ mod escape;
 mod nap;
 mod retreat;
 mod rub;
+mod sizes;
 mod snowball;
 mod windows;
 
@@ -72,14 +73,24 @@ impl Game {
             .for_posture(true)
             .duration[self.snow.reduce_motion as usize];
         for (ms, event) in [(0, Event::BallNear(ball)), (1, Event::BallGone(ball.id))] {
-            let f = self
-                .cat
-                .step_at(&self.snow, None, (&visit, &plow), ms, &[event], CLEAR);
+            let f = self.cat.step_at(
+                (&self.snow).into(),
+                None,
+                (&visit, &plow),
+                ms,
+                &[event],
+                CLEAR,
+            );
             assert!(f.seated_turn);
         }
-        let f = self
-            .cat
-            .step_at(&self.snow, None, (&visit, &plow), duration, &[], CLEAR);
+        let f = self.cat.step_at(
+            (&self.snow).into(),
+            None,
+            (&visit, &plow),
+            duration,
+            &[],
+            CLEAR,
+        );
         assert_eq!((f.state, f.facing), (State::Sit, facing));
         self.cat.elapsed_ms = duration as f64;
     }
@@ -331,7 +342,7 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
                     assert_eq!(drawing.ball_layer(), Some((0, 12)));
                     assert_eq!(
                         [ball.x, ball.y],
-                        drawing.world(drawing.contact.socket.unwrap())
+                        drawing.on_screen(drawing.contact.socket.unwrap())
                     );
                     peak = peak.max(324. - ball.y);
                     held += 1;
@@ -490,7 +501,9 @@ fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
             assert_eq!(g.cat.drawing.ball_layer().unwrap().0, 0);
             assert_eq!(
                 [b.x, b.y],
-                g.cat.drawing.world(g.cat.drawing.contact.socket.unwrap())
+                g.cat
+                    .drawing
+                    .on_screen(g.cat.drawing.contact.socket.unwrap())
             );
             assert!(!g.desk.take_saved());
             g.step();
@@ -980,7 +993,7 @@ fn snow_lift_is_shared_by_hits_contacts_and_the_blend_from_air() {
         .cat
         .hit_target(&g.snow, &[], &Visit::default(), &Plow::default(), None)
         .unwrap();
-    assert_eq!(target.anchor, g.cat.drawing.world([0.; 2]));
+    assert_eq!(target.anchor, g.cat.drawing.on_screen([0.; 2]));
     let lift = g.cat.drawing.contact.lift;
     assert!((lift - 12.6).abs() < 0.01);
     let u = &mut g.cat.drawing.uniforms;
@@ -1043,6 +1056,21 @@ fn fresh_snow_stops_a_low_drag_above_the_bare_floor() {
     g.drag(offset, 192., 313.);
     assert_eq!(g.step(), State::Land);
     assert!(!g.desk.holding());
+}
+
+#[test]
+fn a_hand_that_takes_her_before_the_snow_is_known_still_lifts_her() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.step();
+    let offset = g.press();
+    let deep = [[12 * crate::FIXED as u32; COLS], [0; COLS]];
+    g.cat.set_bed(&deep, (&g.snow).into());
+    let x = f64::from(g.cat.drawing.uniforms.anchor[0]);
+    for (aside, up) in [(4., 4.), (10., 9.), (20., 30.)] {
+        g.drag(offset, x + aside, 324. - up);
+        assert_eq!(g.step(), State::Carried);
+    }
+    assert!(g.desk.holding());
 }
 
 #[test]
@@ -1718,7 +1746,7 @@ fn reduce_motion_mid_crouch_wiggle_only_bats_within_paw_and_stays_continuous() {
                 user_thrown: true,
             };
             let f = g.cat.step_at(
-                &g.snow,
+                (&g.snow).into(),
                 idle,
                 (&visit, &plow),
                 now,
@@ -1745,7 +1773,7 @@ fn reduce_motion_mid_crouch_wiggle_only_bats_within_paw_and_stays_continuous() {
             let (state, stage) = {
                 let f = g
                     .cat
-                    .step_at(&g.snow, idle, (&visit, &plow), now, &[], CLEAR);
+                    .step_at((&g.snow).into(), idle, (&visit, &plow), now, &[], CLEAR);
                 (f.state, f.stage)
             };
             let x = g.cat.drawing.uniforms.anchor[0];

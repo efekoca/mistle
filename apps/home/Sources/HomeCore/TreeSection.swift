@@ -1,26 +1,5 @@
 import SwiftUI
 
-struct TreeSizeEdit {
-    private(set) var draft: Int?
-
-    mutating func set(_ percent: Int, saved: Int) -> Command? {
-        // Keyboard and accessibility adjustments can arrive outside a drag.
-        guard draft != nil else { return percent == saved ? nil : .setTreeSize(percent) }
-        draft = percent
-        return nil
-    }
-
-    mutating func editingChanged(_ editing: Bool, saved: Int) -> Command? {
-        if editing {
-            draft = saved
-            return nil
-        }
-        defer { draft = nil }
-        guard let draft, draft != saved else { return nil }
-        return .setTreeSize(draft)
-    }
-}
-
 struct TreeSection: View {
     let tree: TreeDesign
     var gifts: TreeGifts?
@@ -29,9 +8,10 @@ struct TreeSection: View {
     let send: (Command) -> Void
     @Environment(\.homeTextScale) private var textScale
     @State private var editing = false
-    @State private var sizeEdit = TreeSizeEdit()
+    @State private var sizeEdit = SizeEdit()
 
-    private var percent: Int { sizeEdit.draft ?? treeSize ?? 100 }
+    private static let sizes = SizeScale(sizes: 60...150)
+    private var percent: Int { sizeEdit.draft.map(Self.sizes.percent) ?? treeSize ?? 100 }
 
     var body: some View {
         Card(spacing: 12) {
@@ -124,33 +104,11 @@ struct TreeSection: View {
             .help(tr("Hide the ornaments, star, lights and gifts. Snow stays as you set it."))
             .frame(minHeight: 40).topRule()
             if let treeSize {
-                HStack {
-                    Text(label: tr("Size"))
-                    Slider(value: Binding(
-                        get: { Double(percent) },
-                        set: { value in
-                            if let command = sizeEdit.set(Int(value.rounded()), saved: treeSize) { send(command) }
-                        }
-                    ), in: 60...150, step: 5) { editing in
-                        if let command = sizeEdit.editingChanged(editing, saved: treeSize) { send(command) }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .accessibilityLabel(tr("Tree size"))
-                    .accessibilityValue(tr("{0} percent", percent))
-                    .help(tr("Resize the tree on every screen from {0} to {1}.", tr("{0}%", 60), tr("{0}%", 150)))
-                    Text(label: tr("{0}%", percent)).homeFont(12).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
-                        .accessibilityHidden(true)
-                    Button {
-                        send(.setTreeSize(100))
-                    } label: {
-                        HomeIcon("revert", 16).frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(percent == 100)
-                    .accessibilityLabel(tr("Reset tree size to {0}", tr("{0}%", 100)))
-                    .help(tr("Reset tree size to {0}.", tr("{0}%", 100)))
-                }
+                SizeRow(saved: treeSize, scale: Self.sizes, name: tr("Tree size"),
+                        help: tr("Resize the tree on every screen from {0} to {1}.", tr("{0}%", 60), tr("{0}%", 150)),
+                        reset: (tr("Reset tree size to {0}", tr("{0}%", 100)),
+                                tr("Reset tree size to {0}.", tr("{0}%", 100))),
+                        edit: $sizeEdit) { send(.setTreeSize($0)) }
                 .frame(minHeight: 40).topRule()
             }
         }

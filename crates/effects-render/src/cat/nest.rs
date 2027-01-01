@@ -21,9 +21,9 @@ pub(super) struct Nest {
 }
 
 impl Nest {
-    fn new(desk: &Desk) -> Option<Self> {
+    fn new(desk: &Desk, size: f64) -> Option<Self> {
         desk.cozy_box_base().map(|base| Self {
-            base,
+            base: base.map(|v| v / size),
             rests: desk.resting_cozy_box().is_some(),
             taken: [0.; 2],
         })
@@ -61,7 +61,8 @@ impl Cat {
     }
 
     pub(super) fn see_box(&mut self, desk: &Desk, between_frames: bool) {
-        let was = std::mem::replace(&mut self.nest, Nest::new(desk));
+        let nest = Nest::new(desk, self.size());
+        let was = std::mem::replace(&mut self.nest, nest);
         if let (Some(was), Some(now)) = (was, &mut self.nest) {
             // A whole drag can fit between frames. Keep the lane end of the leap where it was.
             let moved = between_frames && now.base != was.base;

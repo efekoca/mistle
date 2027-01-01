@@ -181,6 +181,17 @@ impl Bed<'_> {
     }
 }
 
+/// A bit of snow that comes off the cat. Its speed and area are as at her usual size.
+pub(crate) struct Loose {
+    pub at: [f64; 2],
+    /// How fast she herself moves, in screen points.
+    pub carried: [f64; 2],
+    pub speed: f64,
+    pub delay: f64,
+    pub area: f64,
+    pub size: f64,
+}
+
 impl ShatterState {
     pub(crate) fn follow_coat(&mut self, bed: &crate::cat::Bed, layer: ObjectLayer) -> bool {
         if self.coat.done() {
@@ -196,13 +207,18 @@ impl ShatterState {
 
     pub(crate) fn shed(
         &mut self,
-        [x, y]: [f64; 2],
-        [vx, vy]: [f64; 2],
-        speed: f64,
-        delay: f64,
-        area: f64,
+        Loose {
+            at: [x, y],
+            carried: [vx, vy],
+            speed,
+            delay,
+            area,
+            size,
+        }: Loose,
         serial: u64,
     ) {
+        let clump = area > 1.;
+        let area = area * size.powi(2);
         let grains = &mut self.coat.grains;
         if grains.is_empty() {
             grains.reserve_exact(COAT_LIMIT);
@@ -216,13 +232,12 @@ impl ShatterState {
             return;
         }
         let mut rng = Rng::new(serial);
-        let clump = area > 1.;
         let age = -delay;
         let radius = if clump {
             rng.range(1.2, 1.95)
         } else {
             rng.range(0.48, 0.92)
-        };
+        } * size;
         let (out, up) = if speed == 0. {
             (rng.range(-49., 49.), rng.range(-36., 6.))
         } else {
@@ -231,6 +246,8 @@ impl ShatterState {
                 rng.range(44., 160.) * (speed.abs() / 155.).min(1.),
             )
         };
+        // A throw as wide as she is large.
+        let [out, up] = [out, up].map(|v| v * size.sqrt());
         grains.push(Grain {
             x,
             y,
@@ -248,7 +265,7 @@ impl ShatterState {
                 y,
                 vx: vx + out * 0.38,
                 vy: vy - up * 0.3,
-                radius: rng.range(5., 9.),
+                radius: rng.range(5., 9.) * size,
                 age,
                 life: rng.range(0.22, 0.38),
                 mist: true,

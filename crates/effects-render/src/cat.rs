@@ -26,11 +26,13 @@ mod nest;
 mod perch;
 mod refuge;
 mod rest;
+mod world;
 pub use frames::{Bytes, FrameSet};
 mod play;
 pub(crate) use bed::Bed;
 pub use bed::BedFrame;
 pub use play::Play;
+use world::{Size, World};
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
@@ -101,20 +103,6 @@ pub fn action(selected: bool, pausing: bool) -> Action {
     } else {
         Action::Advance
     }
-}
-
-fn ledge(snow: &Snow) -> Option<Rect> {
-    let [width, height] = snow.params().screen.map(f64::from);
-    let mut d = shelf(snow.dock(), height)?;
-    let right = (d.x + d.width).min(width);
-    d.x = d.x.max(0.);
-    d.width = right - d.x;
-    (d.width >= 2. * REACH && (52. ..=height).contains(&d.y)).then_some(d)
-}
-
-fn dock_surface(snow: &Snow) -> [f32; 2] {
-    snow.dock()
-        .map_or([0.; 2], |d| [d.x as f32, d.width as f32])
 }
 
 #[repr(C)]
@@ -313,8 +301,10 @@ pub struct Vertex {
 
 #[derive(Default)]
 pub struct Drawing {
-    pub uniforms: Uniforms,
+    size: Size,
+    uniforms: Uniforms,
     count: usize,
+    /// In screen points from the anchor.
     vertices: [Vertex; CAT_MAX_VERTICES],
     frames: Option<FrameSet>,
     carried_paws: [Option<[f32; 2]>; 4],
@@ -342,6 +332,19 @@ impl Drawing {
 
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// As the shader wants them, in screen points.
+    pub fn uniforms(&self) -> Uniforms {
+        let size = self.size.0 as f32;
+        let u = self.uniforms;
+        Uniforms {
+            anchor: u.anchor.map(|v| v * size),
+            from_dock_x0: u.from_dock_x0 * size,
+            from_dock_width: u.from_dock_width * size,
+            paws: u.paws.map(|x| x * size),
+            ..u
+        }
     }
 
     pub fn vertices(&self) -> &[Vertex] {
@@ -428,15 +431,17 @@ const PLOW_NOTICE_LEAD: f64 = 95.0;
 const PLOW_NOTICE_TRAIL: f64 = 40.0;
 
 impl Passing {
+    /// How close they are to her counts on the screen: they don't grow along with her.
     fn events(
         &mut self,
         lane: Option<bool>,
         boxed: bool,
-        cat_x: f64,
+        (cat_x, size): (f64, f64),
         visit: &Visit,
         plow: &Plow,
         out: &mut [Event],
     ) -> usize {
+        let cat_x = cat_x * size;
         // A visitor leaves the cat in the box alone.
         let visiting = !boxed && lane.is_some_and(|dock| visit.passes(cat_x, dock));
         let raised = visiting && visit.lantern_raised();
@@ -455,7 +460,10 @@ impl Passing {
             .filter(|x| visiting && (x - cat_x).abs() < GUEST);
         if let Some(x) = guest {
             let strokes = visit.strokes();
-            out[n] = Event::HesperNear { x, strokes };
+            out[n] = Event::HesperNear {
+                x: x / size,
+                strokes,
+            };
             n += 1;
         }
         if raised && !self.raised {
@@ -514,6 +522,7 @@ impl Landing {
 
 pub struct Cat {
     schedule: CatSchedule,
+    wanted_size: f64,
     elapsed_ms: f64,
     passing: Passing,
     window_perches: Option<perch::Limits>,
@@ -560,17 +569,30 @@ pub struct Cat {
 
 impl Cat {
     pub fn new(seed: u64, snow: &Snow, timing: CatTiming) -> Self {
-        let [width, height] = snow.params().screen;
-        let d = ledge(snow);
-        let (left, span) = d.map_or((0., f64::from(width)), |d| (d.x, d.width));
+        Self::sized(seed, snow, timing, 1.)
+    }
+
+    /// She is drawn `size` times as large as in her rig.
+    pub fn sized(seed: u64, snow: &Snow, timing: CatTiming, size: f64) -> Self {
+        let world = World::new(snow, size);
+        let [width, height] = world.screen;
+        let d = world.ledge();
+        let (left, span) = d.map_or((0., width), |d| (d.x, d.width));
         let x = left + timing.edge_margin + (span - 2. * timing.edge_margin) * 0.25;
-        let mut drawing = Drawing::default();
-        drawing.uniforms.anchor = [x as f32, d.map_or(height, |d| d.y as f32)];
+        let dusting = dusting::Dusting::new(timing.snow_fill);
+        let mut schedule = CatSchedule::new(seed, x * size, timing);
+        schedule.resize(size);
+        let mut drawing = Drawing {
+            size: Size(size),
+            ..Drawing::default()
+        };
+        drawing.uniforms.anchor = [x, d.map_or(height, |d| d.y)].map(|v| v as f32);
         drawing.uniforms.slot = if d.is_some() { DOCK as u32 } else { 0 };
         drawing.uniforms.from_slot = drawing.uniforms.slot;
         Self {
-            dusting: dusting::Dusting::new(timing.snow_fill),
-            schedule: CatSchedule::new(seed, x, timing),
+            dusting,
+            schedule,
+            wanted_size: size,
             elapsed_ms: 0.,
             passing: Passing::default(),
             window_perches: None,
@@ -580,7 +602,7 @@ impl Cat {
             flight: None,
             dock_y: d.map(|d| d.y),
             dock_top: f64::INFINITY,
-            dock_span: dock_surface(snow),
+            dock_span: world.dock_span(),
             landing: None,
             state: State::Sit,
             stage: Stage::Hold,
@@ -610,8 +632,9 @@ impl Cat {
     /// Bring the cat in from outside the screen, before the first step: walking along the
     /// floor or, where a Dock leaves no room for that, jumping down onto the Dock.
     pub fn arriving(mut self, snow: &Snow) -> Self {
-        let [width, height] = snow.params().screen.map(f64::from);
-        let d = ledge(snow);
+        let world = World::new(snow, self.drawing.size.0);
+        let [width, height] = world.screen;
+        let d = world.ledge();
         let surface = Surface {
             floor: [0., width],
             dock: d.map(|d| [d.x, d.x + d.width]),
@@ -626,7 +649,7 @@ impl Cat {
             self.dock_y = d.map(|d| d.y);
         } else {
             let top = -REACH;
-            let fall = [height, d.map_or(height, |d| d.y)].map(|y| y - top);
+            let fall = [height, d.map_or(height, |d| d.y)].map(|y| (y - top) * world.size);
             self.schedule
                 .leave_edge(f64::from(u.anchor[0]), surface, fall);
             u.anchor[1] = top as f32;
@@ -644,7 +667,52 @@ impl Cat {
     }
 
     pub fn take_paw_prints(&mut self) -> PawPrints {
-        self.pending_paws.take()
+        let mut prints = self.pending_paws.take();
+        let size = self.drawing.size.0 as f32;
+        for print in prints.items.iter_mut().flatten() {
+            print.x *= size;
+            if let Impression::Rest { radius, .. } = &mut print.shape {
+                *radius *= size;
+            }
+        }
+        prints
+    }
+
+    pub fn size(&self) -> f64 {
+        self.drawing.size.0
+    }
+
+    /// How many times as large as in her rig she is to be drawn.
+    pub fn set_size(&mut self, size: f64) {
+        self.wanted_size = size;
+    }
+
+    /// Gives her that size once she is done with what she aims at the world around her. Returns
+    /// the one she has.
+    fn resize(&mut self) -> f64 {
+        let (was, size) = (self.size(), self.wanted_size);
+        if size == was || self.visible().is_some() && !self.schedule.resizable() {
+            return was;
+        }
+        self.schedule.resize(size);
+        self.drawing.size = Size(size);
+        let by = was / size;
+        let wide = by as f32;
+        let u = &mut self.drawing.uniforms;
+        u.anchor = u.anchor.map(|v| v * wide);
+        self.dock_y = self.dock_y.map(|y| y * by);
+        self.dock_top *= by;
+        self.dock_span = self.dock_span.map(|v| v * wide);
+        self.drawing.clear_footfalls();
+        if let Some(rest) = &mut self.rest {
+            rest.anchor *= wide;
+        }
+        if let Some(edge) = &mut self.perch {
+            edge.rescale(by);
+        }
+        self.nest = None;
+        self.attention.freeze();
+        size
     }
 
     pub fn set_local_hour(&mut self, hour: u8) {
@@ -667,9 +735,11 @@ impl Cat {
 
     /// Where a visitor finds her.
     pub fn place(&self) -> CatPlace {
+        let size = self.size();
         CatPlace {
-            space: self.space(),
-            seat: self.seat(),
+            size,
+            space: self.space().scaled(size),
+            seat: self.seat().map(|x| x * size),
         }
     }
 
@@ -680,14 +750,19 @@ impl Cat {
 
     /// What a visitor who has come for the cat sees of it.
     fn host(&self, snow: &Snow, visit: &Visit) -> Option<Host> {
-        let seat = self.seat()?;
+        let size = self.size();
+        let seat = self.seat()? * size;
         let lifts = self.bed.visitor_lifts(snow, visit.lantern()? as f32);
         let lifts = lifts.map(|lifts| lifts.map(f64::from));
         let ready = self.schedule.receives();
         let head = self.drawing.head_center(&self.bed, snow).filter(|_| ready);
         Some(Host {
+            size,
             seat,
-            crown: head.map(|[x, y]| [x, y - CROWN + lifts.map_or(0., |[boots, _]| boots)]),
+            crown: head.map(|[x, y]| {
+                let up = lifts.map_or(0., |[boots, _]| boots);
+                [x * size, (y - CROWN) * size + up]
+            }),
             ground: lifts.map(|[boots, lantern]| lantern - boots),
         })
     }
@@ -716,7 +791,7 @@ impl Cat {
 
     /// Where she is drawn. The tip of a tail or a paw can reach a little further.
     pub(crate) fn drawn(&self) -> Option<Rect> {
-        self.visible().map(|_| self.bounds())
+        self.visible().map(|_| self.bounds().scaled(self.size()))
     }
 
     /// Samples an isolated clip for offscreen fixtures. Live scenes advance through Play.
@@ -732,7 +807,7 @@ impl Cat {
         let p = snow.params();
         let [x, y, w, h] = p.fade_rect.map(f64::from);
         self.step_at(
-            snow,
+            World::new(snow, self.size()),
             idle,
             (visit, plow),
             now,
@@ -747,27 +822,26 @@ impl Cat {
 
     fn head_buried(&self, snow: &Snow, head: [f64; 2]) -> bool {
         let p = snow.params();
+        let [x, y] = head.map(|v| v * self.size());
         self.bed.slots().into_iter().any(|slot| {
             p.surface[slot].width > 0.
                 && self.bed.fresh(snow, slot)
-                && f64::from(self.bed.snow_top(p, slot, head[0] as f32)) <= head[1]
+                && f64::from(self.bed.snow_top(p, slot, x as f32)) <= y
         })
     }
 
     fn check_attention(
         &mut self,
         now: u64,
-        snow: &Snow,
+        world: World<'_>,
         (visit, plow): (&Visit, &Plow),
         events: &[Event],
         view: View<'_>,
         dock: Option<Rect>,
     ) -> Option<f32> {
-        let p = snow.params();
-        let screen = p.screen.map(f64::from);
-        let pointer = snow
-            .pointer
-            .map(|(_, at)| at)
+        let World { snow, screen, .. } = world;
+        let pointer = world
+            .pointer()
             .filter(|[x, y]| x.is_finite() && y.is_finite());
         let idle = |waiting_first_frame| attention::Sample {
             now_ms: now,
@@ -835,16 +909,15 @@ impl Cat {
         let Some(head) = self.drawing.head_center(&self.bed, snow) else {
             return self.attention.step(idle(false));
         };
-        let head_clear = !visit.bounds().is_some_and(|r| r.contains(head))
-            && !plow.bounds().is_some_and(|r| r.contains(head))
-            && !self.head_buried(snow, head)
-            && view.visible(head);
+        let passed = |at: [f64; 2]| {
+            let on_screen = at.map(|v| v * world.size);
+            let guests = [visit.bounds(), plow.bounds()];
+            guests.iter().flatten().any(|r| r.contains(on_screen))
+        };
+        let head_clear = !passed(head) && !self.head_buried(snow, head) && view.visible(head);
         let pointer_visible = head_clear
             && pointer.is_some_and(|at| {
-                attention::in_target(at, head, screen)
-                    && !visit.bounds().is_some_and(|r| r.contains(at))
-                    && !plow.bounds().is_some_and(|r| r.contains(at))
-                    && view.visible(at)
+                attention::in_target(at, head, screen) && !passed(at) && view.visible(at)
             });
         self.attention.step(attention::Sample {
             now_ms: now,
@@ -858,17 +931,25 @@ impl Cat {
         })
     }
 
+    /// The `view` is in screen points.
     fn step_at(
         &mut self,
-        snow: &Snow,
+        world: World<'_>,
         idle: Option<IdleSample>,
         (visit, plow): (&Visit, &Plow),
         now: u64,
         signals: &[Event],
-        mut view: View<'_>,
+        view: View<'_>,
     ) -> Frame<'_> {
-        let p = snow.params();
-        let [width, bottom] = p.screen.map(f64::from);
+        let World {
+            snow,
+            size,
+            screen: [width, bottom],
+            ..
+        } = world;
+        let on_screen = view;
+        let windows = world.windows(view.windows);
+        let mut view = world.view(view, &windows);
         let nest = self.nest(bottom);
         self.schedule
             .set_box(nest.map(|nest| nest.x()), nest.is_some_and(|n| n.rests));
@@ -878,16 +959,16 @@ impl Cat {
         if let Some(edge) = self.perch
             && !signals.iter().any(|e| matches!(e, Event::Dropped { .. }))
         {
-            self.perch = self.follow_window(snow, view, edge);
+            self.perch = self.follow_window(world, view, edge);
             lost = self.perch.is_none();
         }
-        let d = ledge(snow).filter(|_| self.perch.is_none());
+        let d = world.ledge().filter(|_| self.perch.is_none());
         let floor = self.perch.map_or(bottom, |edge| edge.y());
         if self.skips_drag_fade() {
             view.fade = None;
         }
         // In front of the windows nothing hides, shelters or muffles her.
-        let front = p.foreground_balls & (1 << 31) != 0;
+        let front = world.in_front();
         let seen = View {
             windows: if front { &[] } else { view.windows },
             fade: view.fade.filter(|_| !front),
@@ -909,9 +990,10 @@ impl Cat {
         self.schedule.set_on_lane(lane.is_some());
         let mut n = self
             .passing
-            .events(lane, boxed, cat_x, visit, plow, &mut events);
+            .events(lane, boxed, (cat_x, size), visit, plow, &mut events);
         if self.passing.visit {
-            visit.welcome(self.host(snow, visit), seen.windows, view.dock);
+            let before = if front { &[] } else { on_screen.windows };
+            visit.welcome(self.host(snow, visit), before, on_screen.dock);
         }
         let now_snowing = snow.falling() > 0;
         let was_snowing = self.snowing.replace(now_snowing);
@@ -941,9 +1023,14 @@ impl Cat {
             refuge::Lane {
                 span,
                 y: d.filter(|_| dock).map_or(floor, |d| d.y),
-                round: if dock { f64::from(p.dock_glass[3]) } else { 0. },
+                round: if dock {
+                    f64::from(snow.params().dock_glass[3]) / size
+                } else {
+                    0.
+                },
                 dock,
                 plowed: plow.on_dock() == Some(dock),
+                roof: refuge::ROOF / size,
             }
         };
         let held = signals
@@ -963,7 +1050,7 @@ impl Cat {
                 State::Alarm | State::Spin | State::Dash | State::Leap | State::Climb
             )
         {
-            match self.keep_hold(snow, view, plow, lane_at) {
+            match self.keep_hold(world, view, plow, lane_at) {
                 Some(refuge::Way::Lost(x)) => leave = leave.or(Some(x)),
                 Some(refuge::Way::Down(edge, x)) => self.schedule.climb_down(edge, x, surface),
                 None => {}
@@ -973,7 +1060,7 @@ impl Cat {
             && let Some((refuge, flight, held)) = {
                 let under = lane_at(cat_x);
                 let lanes = [under, lane_at(under.span[1] + 1.)];
-                self.find_refuge(snow, view, plow, lanes, cat_x)
+                self.find_refuge(world, view, plow, lanes, cat_x)
             }
         {
             events[n] = Event::Flee(refuge);
@@ -989,7 +1076,7 @@ impl Cat {
             from[1] -= if changed {
                 self.drawing.contact.lift
             } else {
-                self.bed.cat_lift(&self.drawing.uniforms, snow)
+                self.drawing.lift(&self.bed, snow)
             };
             prev_slot = SLOTS as u32;
             self.landing = None;
@@ -1000,15 +1087,16 @@ impl Cat {
             Some(seat) => [seat; 2],
             None => [floor, d.map_or(floor, |d| d.y)],
         };
+        // She falls no faster than a snowball beside her.
         let distances = ground.map(|y| {
-            let dy = y - f64::from(from[1]);
+            let dy = (y - f64::from(from[1])) * size;
             if changed { dy.abs() } else { dy }
         });
         let leaping = matches!(self.state, State::Dash | State::Leap | State::Climb);
         if let Some(x) = leave {
             self.schedule.leave_edge(x, surface, distances);
         }
-        let attention = self.check_attention(now, snow, (visit, plow), &events[..n], seen, d);
+        let attention = self.check_attention(now, world, (visit, plow), &events[..n], seen, d);
         self.schedule.set_breath(self.drawing.breath());
         let frame = self.schedule.update_with_attention(
             now,
@@ -1037,7 +1125,7 @@ impl Cat {
                     .landing
                     .is_some_and(|l| l.from_slot != prev_slot && l.progress < 1.)
                 {
-                    from[1] -= self.bed.cat_lift(&self.drawing.uniforms, snow);
+                    from[1] -= self.drawing.lift(&self.bed, snow);
                     prev_slot = SLOTS as u32;
                 }
                 self.landing = None;
@@ -1065,15 +1153,16 @@ impl Cat {
             self.dock_top = f64::INFINITY;
         }
         if let Some(d) = dock {
-            self.dock_span = dock_surface(snow);
+            self.dock_span = world.dock_span();
             self.dock_top = self.dock_top.min(d.y);
         }
         let target = [(frame.x + drift[0]) as f32, target_y];
         let anchor = if carried {
             from
         } else {
-            self.landing
-                .map_or(target, |land| land.at(target, p.screen))
+            self.landing.map_or(target, |land| {
+                land.at(target, world.screen.map(|v| v as f32))
+            })
         };
         // The lift pose gradually sheds its coat. Keep the coverage uniform alive
         // until it finishes. A quick drag can skip straight to Land.
@@ -1105,7 +1194,7 @@ impl Cat {
             State::Leap | State::Climb | State::Alight => {
                 let travel = |pose| self.drawing.travel(pose);
                 let flight = self.flight.as_mut();
-                flight.map(|flight| flight.grip(&frame, plow, travel))
+                flight.map(|flight| flight.grip(&frame, (plow, size), travel))
             }
             State::Alarm | State::Spin | State::Dash => None,
             _ => {
@@ -1151,7 +1240,7 @@ impl Cat {
             u.from_slot = u.slot;
             u.slot = if frame.on_dock { 0 } else { DOCK as u32 };
             u.land_t = f as f32;
-            [u.from_dock_x0, u.from_dock_width] = dock_surface(snow);
+            [u.from_dock_x0, u.from_dock_width] = world.dock_span();
         }
         if frame.boxed.is_some_and(|boxed| boxed.descends) {
             let u = &mut self.drawing.uniforms;
@@ -1198,10 +1287,9 @@ impl Cat {
                 Some(nest) => (SLOTS, nest.seat()),
                 None => edge.map_or((window_slot.unwrap_or(0), floor), |d| (DOCK, d.y)),
             };
-            let u = &self.drawing.uniforms;
             // Metal already takes over a share of the bed lift during Land.
             let lift = if self.bed.fresh(snow, slot) {
-                self.bed.lift(u, snow, slot as u32)
+                self.bed.lift(&self.drawing.uniforms(), snow, slot as u32) / size as f32
             } else {
                 0.
             };
@@ -1210,7 +1298,7 @@ impl Cat {
                 .landing
                 .is_some_and(|l| l.support_lost && l.from[1] > base as f32 - lift)
             {
-                let remaining = lift - self.bed.cat_lift(u, snow);
+                let remaining = lift - self.drawing.lift(&self.bed, snow);
                 self.drawing
                     .keep_paws_above(base as f32 - remaining.max(0.));
             }

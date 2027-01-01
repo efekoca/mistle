@@ -44,7 +44,7 @@ struct Frame {
     cuffs: array<Cuff, 2>,
     // The colours of a hind leg: the flank, its light crest, the heel and the sock.
     dyes: array<vec4f, 4>,
-    // The white of the flake as it melts.
+    // The white of the flake as it melts, and the pad of the light around it.
     ice: vec4f,
 }
 
@@ -569,7 +569,8 @@ fn pad_fs(in: Pad) -> @location(0) vec4f {
 
 // The light that the flake scatters around itself. Its pad holds its size on screen and its strength.
 @vertex
-fn bloom_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Pad {
+fn bloom_vs(@builtin(vertex_index) v: u32) -> Pad {
+    let i = u32(frame.ice.w);
     let corner = vec2f(f32(v & 1u), f32(v >> 1u));
     let side = (2.0 * corner - 1.0) * pads[i][1].xy;
     var out: Pad;

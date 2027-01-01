@@ -1,10 +1,10 @@
 use super::*;
 use effects_core::ObjectLayer;
 
-fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize, f64) {
+fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing, size: f64) -> (usize, usize, f64) {
     let mut snow = Snow::new(400., 240., DENSITIES[0].1, fps as f32);
     snow.set_power_scale(0.);
-    let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+    let mut cat = Cat::sized(17, &snow, CatTiming::desktop(), size);
     cat.set_frames(Some(
         FrameSet::parse(bytes.to_vec(), CatCoat::Ginger).unwrap(),
     ));
@@ -20,8 +20,13 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
     for i in 0..2 * fps {
         frame.local_ms = i as f64 * 1000. / fps as f64;
         let before = cat.coat();
-        cat.drawing
-            .update_with(&frame, [200., 240.], None, 0., amount);
+        cat.drawing.update_with(
+            &frame,
+            [200., 240.].map(|v| v / size as f32),
+            None,
+            0.,
+            amount,
+        );
         let after = cat.coat().0;
         let existing = snow.shatter.coat_motion().count();
         cat.shed(&mut snow, before, ObjectLayer::Moving);
@@ -33,14 +38,14 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
             for m in mask.chunks_exact(4) {
                 let a = f32::from(m[3]);
                 let cover = |t: f32| ((t * a - f32::from(m[2])) / EDGE).clamp(0., a);
-                lost += f64::from(cover(hi) - cover(lo)) / 1020.;
+                lost += size * size * f64::from(cover(hi) - cover(lo)) / 1020.;
             }
         }
         let mut count = 0;
         for (vx, r) in snow.shatter.coat_motion().skip(existing) {
             assert!(after < before.0);
-            if r >= 1.2 {
-                assert!(r <= 2.6);
+            if r >= 1.2 * size {
+                assert!(r <= 2.6 * size);
                 clumps += 1;
             } else {
                 grains += 1;
@@ -78,9 +83,9 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
     assert!(snow.shatter.is_idle() && snow.shatter_frame().is_empty());
     let deposited = snow.shatter_deposited_area();
     println!(
-        "{fps} Hz {facing:?} coat {amount}: {grains} grains {clumps} clumps, area {deposited:.3}/{lost:.3}, throws {throws:?}"
+        "{fps} Hz {facing:?} coat {amount} size {size}: {grains} grains {clumps} clumps, area {deposited:.3}/{lost:.3}, throws {throws:?}"
     );
-    assert!((deposited - lost).abs() < 0.5 + 0.03 * lost);
+    assert!((deposited - lost).abs() < 0.5 * size * size + 0.03 * lost);
     (grains, clumps, deposited)
 }
 
@@ -91,7 +96,7 @@ fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
     for amount in [0., 0.1, 0.5, 1.] {
         let mut samples = Vec::new();
         for fps in [15, 30, 60] {
-            let (grains, clumps, area) = shake(&bytes, fps, amount, Facing::Right);
+            let (grains, clumps, area) = shake(&bytes, fps, amount, Facing::Right, 1.);
             match amount {
                 0. => assert_eq!((grains, clumps, area), (0, 0, 0.)),
                 0.1 => assert!((1..=12).contains(&grains) && clumps <= 1),
@@ -106,7 +111,12 @@ fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
             assert!(n.abs_diff(count) <= 3);
         }
     }
-    shake(&bytes, 30, 1., Facing::Left);
+    shake(&bytes, 30, 1., Facing::Left, 1.);
+    // A large cat throws as many bits, each as much larger.
+    let usual = shake(&bytes, 30, 1., Facing::Right, 1.);
+    let large = shake(&bytes, 30, 1., Facing::Right, 2.);
+    assert_eq!((usual.0, usual.1), (large.0, large.1));
+    assert!((large.2 / usual.2 - 4.).abs() < 0.1, "{usual:?} {large:?}");
 }
 
 #[test]

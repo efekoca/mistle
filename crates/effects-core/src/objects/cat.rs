@@ -5,7 +5,7 @@ pub const CAT_DRAG_THRESHOLD: f64 = 4.0;
 /// Cap the shared hit panel to a small square around the pointer.
 const MAX_HIT_HALF: f64 = 11.0;
 /// As much room around the fur as around a ball: a click just beside her is meant for her.
-const SLACK: usize = 2;
+const SLACK: f64 = 2.;
 /// Velocity window and stillness cutoff for the carried pendulum, in seconds.
 const VEL_SPAN: f64 = 0.06;
 const VEL_STILL: f64 = 0.05;
@@ -27,11 +27,18 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// How many points on the screen one of the picture takes, squared.
+    fn area(&self) -> f64 {
+        let [x, y] = self.axes[0];
+        x * x + y * y
+    }
+
     fn covers(&self, at: [f64; 2]) -> bool {
         let from = [0, 1].map(|i| at[i] - self.corner[i]);
+        let area = self.area();
         let [x, y] = self
             .axes
-            .map(|axis| (axis[0] * from[0] + axis[1] * from[1]).floor());
+            .map(|axis| ((axis[0] * from[0] + axis[1] * from[1]) / area).floor());
         (0. ..PICTURE[0] as f64).contains(&x)
             && (0. ..PICTURE[1] as f64).contains(&y)
             && self.rows[y as usize] >> x as usize & 1 == 1
@@ -73,7 +80,7 @@ pub struct CatTarget {
 
 impl CatTarget {
     pub fn new(anchor: [f64; 2], screen: [f64; 2], mut outline: Outline) -> Self {
-        for _ in 0..SLACK {
+        for _ in 0..(SLACK / outline.area().sqrt()).round() as usize {
             outline.grow();
         }
         Self {
@@ -202,6 +209,8 @@ pub enum CatCommand {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CatCarry {
     pub anchor: [f64; 2],
+    /// How far the hand is above where it took her.
+    pub risen: f64,
     /// Horizontal cursor velocity in points per second; zero once the cursor stops.
     pub vx: f64,
 }
@@ -285,6 +294,7 @@ impl Drag {
     fn carry(&self, now: f64) -> Option<CatCarry> {
         self.dragging.then(|| CatCarry {
             anchor: self.anchor(),
+            risen: self.press_at[1] - self.cursor[1],
             vx: self.velocity_x(now),
         })
     }
@@ -319,7 +329,20 @@ impl Desk {
 
     pub(super) fn cat_chest(&self) -> Option<[f64; 2]> {
         let [x, y] = self.cat.target.as_ref()?.anchor;
-        Some([x, y - 20.])
+        Some([x, y - 20. * self.cat_size])
+    }
+
+    pub fn cat_size(&self) -> f64 {
+        self.cat_size
+    }
+
+    /// The Cozy Box grows along with her.
+    pub fn set_cat_size(&mut self, size: f64) {
+        if self.cat_size != size {
+            let shown = self.cozy_box_base();
+            self.cat_size = size;
+            self.box_after_dock(shown);
+        }
     }
 
     pub fn cat_hit(&self, at: [f64; 2]) -> Option<Rect> {

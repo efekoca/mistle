@@ -88,7 +88,7 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
             }
             stage
                 .scene
-                .with_cat(|cat| assert_eq!(cat.unwrap().drawing.uniforms.anchor, [92., 78.]));
+                .with_cat(|cat| assert_eq!(cat.unwrap().drawing.uniforms().anchor, [92., 78.]));
         }
         // Fill the coat while busy, then stop the weather so every airborne
         // white pixel in the recording comes from the resident.

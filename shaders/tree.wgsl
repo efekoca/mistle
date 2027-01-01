@@ -35,8 +35,12 @@ fn tree_tap(uv: vec2f) -> vec4f {
 }
 
 fn tree_sample(at: vec2f, width: f32) -> vec4f {
+    return atlas_sample(at * 3.0, width);
+}
+
+// `center` and the width of the pixel are in texels.
+fn atlas_sample(center: vec2f, width: f32) -> vec4f {
     let texel = 1.0 / vec2f(textureDimensions(tree_atlas));
-    let center = at * 3.0;
     let uv = center * texel;
     if width < 1.75 {
         return tree_tap(uv);
@@ -89,11 +93,16 @@ fn sunk(color: vec4f, world: vec2f, slot: u32) -> vec4f {
     return (snow * color.a + color * (1.0 - snow.a)) * (1.0 - smoothstep(0.85, 0.97, snow.a));
 }
 
+// It has six texels for each point, as it can be drawn larger than the rest.
+fn cozy_box_sample(at: vec2f) -> vec4f {
+    return atlas_sample(at * 6.0, min(fwidth(at.y) * 6.0, 6.0));
+}
+
 // The two unlit box sprites use the glow channel for their own window layer.
 @fragment
 fn cozy_box_fs(in: TreeOut) -> @location(0) vec4f {
     let shown = object_visibility(in.world, in.glow > 0.0, fwidth(in.world.y));
-    return sunk(tree_sample(in.atlas, fwidth(in.atlas.y) * 3.0) * shown, in.world, box_ground());
+    return sunk(cozy_box_sample(in.atlas) * shown, in.world, box_ground());
 }
 
 // How much the light brightens the branches instead of veiling them.

@@ -52,8 +52,9 @@ fn surface(width: f64, dock: Rect) -> Surface {
     }
 }
 
-fn climbs(dock: Rect, floor: f64) -> bool {
-    dock.width >= 2. * REACH && (40. ..=100.).contains(&(floor - dock.y))
+/// A larger cat takes a lower Dock in her stride too.
+fn climbs(dock: Rect, floor: f64, size: f64) -> bool {
+    dock.width >= 2. * REACH && (40. / size.max(1.)..=100.).contains(&(floor - dock.y))
 }
 
 /// How far from an end of the Dock she comes down beside it. Her tail trails low on the way, so
@@ -62,23 +63,21 @@ fn down(height: f64) -> f64 {
     if height > 85. { 61. } else { 56. }
 }
 
-/// How far the middle of the box has to be from both ends of its ground for her to use it from
-/// wherever she is.
-pub(crate) fn box_room(ground: [f64; 2], dock: Option<Rect>, floor: f64) -> [f64; 2] {
+/// How far the middle of the box has to be from both ends of its ground for a cat of this `size` to
+/// use it from wherever she is, all in screen points.
+pub(crate) fn box_room(ground: [f64; 2], dock: Option<Rect>, floor: f64, size: f64) -> [f64; 2] {
     let before = LEAP[0] - NEARER;
-    let Some(dock) = dock.filter(|&dock| climbs(dock, floor)) else {
-        return [before + CRAMPED, CLEAR + REACH];
-    };
-    let ends = [dock.x, dock.x + dock.width];
-    let [before, after] = if ground == ends {
-        [before + REACH, UP]
-    } else if ground[0] == ends[1] {
+    let ends = dock.map(|dock| [dock.x, dock.x + dock.width]);
+    let step = dock.map(|dock| (dock.scaled(1. / size), floor / size));
+    let step = step.filter(|&(dock, floor)| climbs(dock, floor, size));
+    let room = match step.zip(ends) {
+        None => [before + CRAMPED, CLEAR + REACH],
+        Some((_, ends)) if ground == ends => [before + REACH, CLEAR + UP],
         // From the end of the Dock she can come down in it.
-        [0., REACH]
-    } else {
-        [before + REACH, down(floor - dock.y)]
+        Some((_, ends)) if ground[0] == ends[1] => [0., CLEAR + REACH],
+        Some(((dock, floor), _)) => [before + REACH, CLEAR + down(floor - dock.y)],
     };
-    [before, CLEAR + after]
+    room.map(|v| v * size)
 }
 
 /// How far she would fall in the time that a leap over a step of this height takes.
@@ -96,6 +95,7 @@ impl Trip {
         dock: Option<Rect>,
         x: f64,
         [box_x, y]: [f64; 2],
+        size: f64,
     ) -> Option<Self> {
         let [width, floor] = screen;
         let dock = dock.unwrap_or(no_dock(screen));
@@ -122,7 +122,7 @@ impl Trip {
         if from == to && beside >= to[0] + CRAMPED {
             return ((x - beside).abs() <= FAR).then_some(trip);
         }
-        if !climbs(dock, floor) {
+        if !climbs(dock, floor, size) {
             return None;
         }
         let lands = |span, on: f64| fits(span, on, REACH) && (on - box_x).abs() >= CLEAR;
@@ -274,10 +274,10 @@ impl CatSchedule {
     /// Offers her a resting box, and looks after the way to it once she is on it.
     pub fn look_for_box(&mut self, desk: &Desk, screen: [f64; 2], dock: Option<Rect>, free: bool) {
         self.nap.offer = None;
-        let base = desk.resting_cozy_box();
+        let base = desk.resting_cozy_box().map(|at| at.map(|v| v / self.size));
         let plan = || {
             let ground = surface(screen[0], dock.unwrap_or(no_dock(screen)));
-            Trip::plan(screen, dock, self.x + self.pushed(ground), base?)
+            Trip::plan(screen, dock, self.x + self.pushed(ground), base?, self.size)
         };
         if let Some(was) = self.nap.trip {
             if self.state == Hop {

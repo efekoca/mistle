@@ -573,6 +573,8 @@ pub struct Desk {
     tree: tree::Placement,
     cozy_box: cozy_box::Placement,
     cat: cat::Placement,
+    /// How many times as large as in her rig the cat is drawn, and the Cozy Box with her.
+    cat_size: f64,
     unseen: Unseen,
     width: f64,
     floor: f64,
@@ -617,6 +619,7 @@ impl Desk {
             tree: tree::Placement::default(),
             cozy_box: cozy_box::Placement::default(),
             cat: cat::Placement::default(),
+            cat_size: 1.,
             unseen: Unseen::default(),
             width,
             floor: height,

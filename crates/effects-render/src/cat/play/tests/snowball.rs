@@ -403,7 +403,7 @@ fn a_thrown_ball_is_always_touched_wherever_it_stops() {
 fn sunk(g: &Game) -> f64 {
     let c = &g.cat.drawing.contact;
     let [head, hips] = c.spine;
-    let parts = [head, c.chest, hips].map(|at| g.cat.drawing.world(at));
+    let parts = [head, c.chest, hips].map(|at| g.cat.drawing.on_screen(at));
     g.desk
         .balls()
         .flat_map(|b| {
@@ -463,7 +463,7 @@ fn a_big_ball_gives_a_little_under_both_paws_and_rolls_back() {
                 frame += 1;
                 if drawn && radius >= 20. && (880..3600).contains(&ms) {
                     let paw = g.cat.drawing.contact.socket.unwrap();
-                    let [x, y] = g.cat.drawing.world(paw);
+                    let [x, y] = g.cat.drawing.on_screen(paw);
                     let gap = (ball.x - x).hypot(ball.y - y) - ball.r;
                     assert!((-1. ..5.).contains(&gap), "{case}: {gap} at {ms} ms");
                 }

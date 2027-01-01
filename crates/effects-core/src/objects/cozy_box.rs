@@ -2,9 +2,10 @@ use super::placement::{Motion, free_x, saved_positions};
 use super::{BTreeMap, Desk, Desks, Hold, Window, shelf};
 use crate::{
     ObjectLayer, Rect,
-    cat::{REACH, box_room},
+    cat::{REACH, SIZES, box_room},
 };
 
+// At the size of the cat's rig.
 const HALF: f64 = 46.0;
 const HEIGHT: f64 = 35.5;
 /// How far from its middle the cat leaps in from on the left and lands again on the right.
@@ -30,7 +31,7 @@ pub(super) struct Drag {
 pub(super) fn saved_x<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, f64>, D::Error> {
-    saved_positions(deserializer, HALF)
+    saved_positions(deserializer, HALF * f64::from(*SIZES.start()) / 100.)
 }
 
 impl Desks {
@@ -87,7 +88,7 @@ impl Desk {
     /// Whether the front of the box hides a cat in it at `at`.
     pub(super) fn behind_box(&self, at: [f64; 2]) -> bool {
         self.cozy_box_base().is_some_and(|[x, y]| {
-            let (across, up) = (at[0] - x, y - at[1]);
+            let [across, up] = [at[0] - x, y - at[1]].map(|v| v / self.cat_size);
             // Its foot rises from the corner in front to both sides.
             let foot = if across < 14.5 {
                 (14.5 - across) * 8.5 / 60.5
@@ -103,7 +104,15 @@ impl Desk {
         self.cozy_box
             .target
             .filter(|at| at[1] == y)
-            .map(|[x, _]| (x - HALF, x + HALF))
+            .map(|[x, _]| (x - self.box_half(), x + self.box_half()))
+    }
+
+    fn box_half(&self) -> f64 {
+        HALF * self.cat_size
+    }
+
+    fn box_height(&self) -> f64 {
+        HEIGHT * self.cat_size
     }
 
     /// Unbroken stretches of ground, excluding the rounded ends of the Dock.
@@ -111,7 +120,7 @@ impl Desk {
         let mut spans = [([0., self.width], self.floor), ([0.; 2], 0.), ([0.; 2], 0.)];
         if let Some(d) = self
             .last_dock
-            .filter(|d| d.y + d.height > self.floor - HEIGHT && d.y < self.floor)
+            .filter(|d| d.y + d.height > self.floor - self.box_height() && d.y < self.floor)
         {
             let end = d.x + d.width;
             spans[0] = ([0., d.x.min(self.width)], self.floor);
@@ -129,37 +138,40 @@ impl Desk {
         }
         spans
             .into_iter()
-            .filter(|([l, r], y)| r - l >= 2. * HALF && *y >= HEIGHT)
+            .filter(|([l, r], y)| r - l >= 2. * self.box_half() && *y >= self.box_height())
     }
 
     fn box_support(&self, x: f64) -> Option<[f64; 2]> {
         self.box_surfaces()
-            .map(|([l, r], y)| [x.clamp(l + HALF, r - HALF), y])
+            .map(|([l, r], y)| [x.clamp(l + self.box_half(), r - self.box_half()), y])
             .min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()))
     }
 
     fn first_box_x(&self, windows: &[Window]) -> Option<f64> {
         let preferred = self.width * 0.75;
+        let size = self.cat_size;
         // `room` to whatever stands or floats there. Her leaps only need the ground.
         let find = |room: [f64; 2], leaps: bool, windows: &[Window]| {
             self.box_surfaces()
                 .filter_map(|(ground, y)| {
-                    let least = box_room(ground, self.last_dock, self.floor);
+                    let least = box_room(ground, self.last_dock, self.floor, size);
                     let more = [0, 1].map(|i| (least[i] - room[i]).max(0.) * f64::from(leaps));
                     let span = [ground[0] + more[0], ground[1] - more[1]];
-                    let blocked = self.blocked(y, HEIGHT, None, self.tree_bounds(), windows);
+                    let height = self.box_height();
+                    let blocked = self.blocked(y, height, None, self.tree_bounds(), windows);
                     free_x(preferred, span, room, blocked)
                 })
                 .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
         };
         let clear = |windows: &[Window]| {
-            let rooms = [ROOM, LEAP, [HALF; 2]].into_iter();
+            let rooms = [ROOM, LEAP, [HALF; 2]].map(|room| room.map(|v| v * size));
             let mut spots = rooms
+                .into_iter()
                 .filter_map(|room| find(room, true, windows))
                 .peekable();
             let first = spots.peek().copied();
             let spot = spots.find(|&x| x >= self.width * 0.5).or(first);
-            spot.or_else(|| find([HALF; 2], false, windows))
+            spot.or_else(|| find([self.box_half(); 2], false, windows))
         };
         clear(windows)
             .or_else(|| clear(&[]))
@@ -170,11 +182,12 @@ impl Desk {
         if let Some(Hold::CozyBox(drag)) = &self.hold {
             let [x, y] = drag.at;
             let [supported, bottom] = self.box_support(x)?;
+            let (half, height) = (self.box_half(), self.box_height());
             // The hand can cross a Dock end freely above its top.
             if self.last_dock.is_some_and(|dock| y <= dock.y) {
-                return Some([x.clamp(HALF, self.width - HALF), y.max(HEIGHT)]);
+                return Some([x.clamp(half, self.width - half), y.max(height)]);
             }
-            return Some([supported, y.clamp(HEIGHT, bottom)]);
+            return Some([supported, y.clamp(height, bottom)]);
         }
         self.box_support(self.cozy_box.saved_x.or(self.cozy_box.initial_x)?)
     }
@@ -201,11 +214,12 @@ impl Desk {
             }
             self.cozy_box.target = self.box_target();
         }
+        let half = self.box_half();
         self.cozy_box.motion.step_around(
             dt,
             self.cozy_box.target,
             shelf(self.last_dock, self.floor),
-            [HALF; 2],
+            [half; 2],
         );
     }
 
@@ -222,9 +236,11 @@ impl Desk {
             (3., 1., 8., 18.),
         ];
         let base = self.cozy_box_base().filter(|_| !self.unseen.cozy_box);
-        base.into_iter().flat_map(|[x, y]| {
+        let size = self.cat_size;
+        base.into_iter().flat_map(move |[x, y]| {
             BANDS.map(|(top, bottom, left, right)| {
-                Rect::new(x + left, y - top, right - left, top - bottom)
+                let band = Rect::new(left, -top, right - left, top - bottom).scaled(size);
+                Rect::new(x + band.x, y + band.y, band.width, band.height)
             })
         })
     }

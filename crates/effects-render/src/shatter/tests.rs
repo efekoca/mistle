@@ -870,6 +870,17 @@ impl ShatterState {
     }
 }
 
+fn loose(at: [f64; 2], speed: f64, area: f64) -> Loose {
+    Loose {
+        at,
+        carried: [0.; 2],
+        speed,
+        delay: 0.,
+        area,
+        size: 1.,
+    }
+}
+
 #[test]
 fn shed_snow_crosses_only_surfaces_under_its_flight() {
     let windows = [Window {
@@ -894,8 +905,7 @@ fn shed_snow_crosses_only_surfaces_under_its_flight() {
         .into_iter()
         .enumerate()
         {
-            snow.shatter
-                .shed([x, 40.], [0., 0.], speed, 0., 0.45, i as u64);
+            snow.shatter.shed(loose([x, 40.], speed, 0.45), i as u64);
         }
         assert!(snow.has_active_shatter());
         let mut area = [0.; SLOTS];
@@ -967,14 +977,9 @@ fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
     for i in 0..120 {
         if i < 30 && i % 5 == 0 {
             for j in 0..10 {
-                snow.shatter.shed(
-                    [350., 90.],
-                    [0.; 2],
-                    150.,
-                    0.,
-                    if j == 0 { 1.05 } else { 0.39 },
-                    i * 10 + j,
-                );
+                let area = if j == 0 { 1.05 } else { 0.39 };
+                snow.shatter
+                    .shed(loose([350., 90.], 150., area), i * 10 + j);
             }
             assert_eq!(snow.shatter.puffs.len(), MAX_PUFFS);
             assert_eq!(

@@ -1051,7 +1051,7 @@ mod tests {
             fade: None,
         };
         cat.step_at(
-            &snow,
+            (&snow).into(),
             IDLE,
             (&visit, &plow),
             50,
@@ -1059,14 +1059,21 @@ mod tests {
             clear,
         );
         cat.step_at(
-            &snow,
+            (&snow).into(),
             IDLE,
             (&visit, &plow),
             51,
             &[effects_core::cat::Event::BallGone(ball.id)],
             clear,
         );
-        let turned = cat.step_at(&snow, IDLE, (&visit, &plow), 50 + duration, &[], clear);
+        let turned = cat.step_at(
+            (&snow).into(),
+            IDLE,
+            (&visit, &plow),
+            50 + duration,
+            &[],
+            clear,
+        );
         assert_eq!((turned.state, turned.facing), (State::Sit, Facing::Left));
         cat.elapsed_ms = (50 + duration + 33) as f64;
         cat.step(&snow, WORK, &visit, &plow);

@@ -1904,10 +1904,10 @@ impl Drawing {
             return;
         };
         let ends = &frames.edges[index * HEIGHT * 2..][..HEIGHT * 2];
-        let quad = self.vertices();
-        let top = quad[0].world[1];
-        let dx = (quad[1].world[1] - top) / WIDTH as f32;
-        let dy = (quad[2].world[1] - top) / HEIGHT as f32;
+        let size = self.size.0 as f32;
+        let [top, right, bottom] = [0, 1, 2].map(|i| self.vertices[i].world[1] / size);
+        let dx = (right - top) / WIDTH as f32;
+        let dy = (bottom - top) / HEIGHT as f32;
         let clearance = floor - self.uniforms.anchor[1];
         let mut low = clearance;
         let edge = dx.max(0.) * WIDTH as f32;
@@ -1938,7 +1938,8 @@ impl Drawing {
             return [[0.; 4]; 4];
         };
         let spans = frames.poses[index].crest;
-        let start = u.anchor[0] + self.vertices[0].world[0];
+        let size = self.size.0 as f32;
+        let start = u.anchor[0] * size + self.vertices[0].world[0];
         let dx = (self.vertices[1].world[0] - self.vertices[0].world[0]) / WIDTH as f32;
         spans.map(|[left, right, bottom]| {
             if left >= right {
@@ -1946,7 +1947,7 @@ impl Drawing {
             }
             let a = start + left * dx;
             let b = start + right * dx;
-            [a.min(b), a.max(b), bottom, slot]
+            [a.min(b), a.max(b), bottom * size, slot]
         })
     }
 
@@ -2162,6 +2163,7 @@ impl Drawing {
                 .map(|[x, y]| [WIDTH as f32 * 0.5 + 2. * x, 2. * (BASE + y)]),
         );
         let dusting = self.release.remaining;
+        let size = self.size.0 as f32;
         let layers = if pose.0 == "cradle" { 3 } else { 2 };
         for layer in 0..layers {
             let first = layer * 4;
@@ -2174,8 +2176,9 @@ impl Drawing {
             .into_iter()
             .enumerate()
             {
+                let corner = world([x * 0.5 - WIDTH as f32 * 0.25, y * 0.5 - BASE]);
                 self.vertices[first + i] = Vertex {
-                    world: world([x * 0.5 - WIDTH as f32 * 0.25, y * 0.5 - BASE]),
+                    world: corner.map(|v| v * size),
                     atlas: [x / WIDTH as f32, y / HEIGHT as f32],
                     opacity: if layer == 1 { dusting } else { 1. },
                     feather: if layer == 1 { 1. } else { 0. },
@@ -2949,6 +2952,7 @@ pub(super) mod tests {
             assert!(ground.shadows > 0 && raised.pads.is_empty());
             raised.pads.clone_from(&ground.pads);
             raised.shadows = ground.shadows;
+            raised.frame.as_mut().unwrap().ice[3] = ground.shadows as f32;
             assert!(raised == ground, "{pose:?}");
             frames.select(pose, false).unwrap();
             assert_eq!(index, frames.current);

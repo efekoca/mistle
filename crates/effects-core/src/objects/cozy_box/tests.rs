@@ -107,7 +107,7 @@ fn a_place_that_she_can_use_comes_before_the_right_half() {
         assert!(x + HALF <= left || x - HALF >= right, "{dock:?} {x}");
         let mut grounds = d.box_surfaces().filter(|&(_, at)| at == y);
         let (ground, _) = grounds.find(|([l, r], _)| (*l..*r).contains(&x)).unwrap();
-        let [before, after] = box_room(ground, dock, 982.);
+        let [before, after] = box_room(ground, dock, 982., 1.);
         assert!(
             ground[0] + before <= x && x + after <= ground[1],
             "{dock:?} {x}"

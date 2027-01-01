@@ -47,7 +47,7 @@ fn a_grasped_ball_follows_the_cat_through_layer_changes() {
     stage.step_cat(&mut desk, 0.);
     let x = stage
         .scene
-        .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]))
+        .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms().anchor[0]))
         + 66.;
     assert!(desk.add(x) && desk.grab([x, 316.], 0.));
     desk.drag([x + 10.5, 308.1], 0.1);
@@ -128,7 +128,7 @@ fn immediate_stop_freezes_the_cat_and_releases_a_grasped_ball() {
             stage.step_cat(desk, 0.);
             let x = stage
                 .scene
-                .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]))
+                .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms().anchor[0]))
                 + 66.;
             assert!(desk.add(x) && desk.grab([x, 316.], 0.));
             desk.drag([x + 10.5, 308.1], 0.1);

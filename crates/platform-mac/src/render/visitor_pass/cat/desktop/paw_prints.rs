@@ -606,7 +606,7 @@ fn compare_cat_layers(plain: &Stage, printed: &Stage, i: i32) -> (Vec<u8>, Vec<u
             let d = &ra.unwrap().drawing;
             let e = &rb.unwrap().drawing;
             assert_eq!(d.preview_frame().unwrap().0, e.preview_frame().unwrap().0);
-            assert_eq!(d.uniforms, e.uniforms);
+            assert_eq!(d.uniforms(), e.uniforms());
         })
     });
     let (ha, aa, pa, ca) = inspect(plain);
@@ -728,7 +728,7 @@ fn planted_soles_have_no_gap_above_snow_and_liftoff_reveals_prints_under_the_cat
                 );
             }
             let (anchor, paws, weights) = printed.scene.with_cat(|r| {
-                let u = &r.unwrap().drawing.uniforms;
+                let u = r.unwrap().drawing.uniforms();
                 (u.anchor[0], u.paws, u.weights)
             });
             // Directly under every planted sole, the snow crest line must match unmarked snow
@@ -852,7 +852,7 @@ fn rest_hollows_reveal_progressively_as_kiri_rises_from_sit_and_sleep() {
                 released = true;
                 rest_anchor = printed
                     .scene
-                    .with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]);
+                    .with_cat(|r| r.unwrap().drawing.uniforms().anchor[0]);
             }
             if !released {
                 assert!(pa == pb, "{label} stamped before {trigger:?} at frame {i}");
@@ -926,7 +926,10 @@ fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
         if stamps[0][3] > 0. {
             assert_eq!(state, State::SitToStand);
             assert_eq!(stamps.iter().filter(|s| s[1] > 0.).count(), 3);
-            seats.push(b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]));
+            seats.push(
+                b.scene
+                    .with_cat(|r| r.unwrap().drawing.uniforms().anchor[0]),
+            );
         }
         if state == State::Sit {
             assert!(!b.snow.params().has_paw_prints());
@@ -934,7 +937,8 @@ fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
                 assert!(plain == marked);
             } else if seats.len() == 2 {
                 assert_eq!(
-                    b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]),
+                    b.scene
+                        .with_cat(|r| r.unwrap().drawing.uniforms().anchor[0]),
                     seats[0]
                 );
                 assert!(plain != marked);
@@ -954,7 +958,7 @@ fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
             let px = j % 448;
             let py = j / 448;
             let contact = b.snow.params().cat_contact;
-            let anchor = b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor);
+            let anchor = b.scene.with_cat(|r| r.unwrap().drawing.uniforms().anchor);
             panic!(
                 "frame {i} state={state:?} anchor={anchor:?} pixel=({px},{py}) (pt {:.1},{:.1}) cat={z:?} plain={x:?} marked={y:?} contact={contact:?}",
                 px as f32 * 0.5,

@@ -387,6 +387,11 @@ pub struct Params {
     pub catching: u32,
     /// How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
     pub floor_round: f32,
+    /// How many times as large as in her rig the cat is, and so are her prints.
+    pub cat_size: f32,
+    /// 1 once she has another size: the prints on the ground were measured by the one before.
+    pub forget_prints: u32,
+    pub _pad: [u32; 2],
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -555,6 +560,7 @@ impl Snow {
         params.seed = 0x5eed;
         params.deposit = 0.12;
         params.reach = REACH;
+        params.cat_size = 1.;
         params.gather_slot = SLOTS as u32;
         params.plow_slot = SLOTS as u32;
         params.tire_slot = SLOTS as u32;
@@ -3357,7 +3363,9 @@ mod tests {
             veil,
             held_balls,
             catching,
-            floor_round
+            floor_round,
+            cat_size,
+            forget_prints
         );
         assert_eq!(members, rust);
         assert!(span <= 4096, "exceeds Metal setBytes limit: {span}");

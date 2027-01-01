@@ -399,7 +399,7 @@ pub fn cozy_box_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
         for (i, pixel) in layer.chunks_exact(4).enumerate() {
             if pixel[3] != 0 {
                 let (x, y) = (i % w, i / w);
-                if x < 3 || x >= w - 3 || y < 3 || y >= h / 2 - 3 {
+                if x < 6 || x >= w - 6 || y < 6 || y >= h / 2 - 6 {
                     return Err(Error::msg("Missing cozy box gutter"));
                 }
                 visible |= pixel[3] == 255;

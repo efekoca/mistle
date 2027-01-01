@@ -34,18 +34,40 @@ const BLINK_DURATION: f64 = 0.12;
 const FADE: f64 = 0.45;
 // A surprise in front of windows leaves once the pointer moves this far.
 const NOTICED: f64 = 3.;
-/// How far ahead of the greeting the cat sits that Hesper strokes.
 pub(crate) const GAP: f64 = 72.32;
-/// How far from the left end of the lane the cat has to sit for Hesper to fit in beside it, and
-/// for the visit to begin at a gate.
-pub(crate) const MEETING: f64 = BACK + GAP;
-pub(crate) const ENTRANCE: f64 = MEETING + SPEED;
+/// How far before its seat the chest of the cat is.
+const CHEST: f64 = 20.;
+/// How much further away than its head a hand can stroke its chin, and how far that is before its
+/// seat.
+const CHIN: (f64, f64) = (5.2, 12.5);
 /// Hesper needs this much way to change step for a cat that has moved.
 const AHEAD: f64 = 3. * CYCLE;
+
+/// How far ahead of the greeting a cat of this size sits that Hesper strokes.
+pub(crate) fn gap(size: f64) -> f64 {
+    let (away, chest) = if size > petting::HEAD_HIGH.into() {
+        CHIN
+    } else {
+        (0., CHEST)
+    };
+    GAP + away + chest * (size - 1.)
+}
+
+/// How far from the left end of the lane the cat has to sit for Hesper to fit in beside it, and
+/// for the visit to begin at a gate.
+pub(crate) fn meeting(size: f64) -> f64 {
+    BACK + gap(size)
+}
+
+pub(crate) fn entrance(size: f64) -> f64 {
+    meeting(size) + SPEED
+}
 
 /// The cat as a visit finds it.
 #[derive(Clone, Copy, Debug)]
 pub struct CatPlace {
+    /// How many times as large as in its rig it is.
+    pub size: f64,
     /// Where it is, with room for the steps it is taking.
     pub space: Rect,
     /// Where it waits for Hesper, unless it is in no position to.
@@ -55,6 +77,8 @@ pub struct CatPlace {
 /// The cat that Hesper has come for, at this moment.
 #[derive(Clone, Copy, Debug)]
 pub struct Host {
+    /// How many times as large as in its rig it is.
+    pub size: f64,
     pub seat: f64,
     /// The top of its head above the ground Hesper stands on, once it sits there turned to Hesper.
     pub crown: Option<[f64; 2]>,
@@ -163,19 +187,19 @@ impl Lane {
         )
     }
 
-    /// Whether Hesper can stand there with the cat ahead.
-    fn meets(&self, stop: f64) -> bool {
-        stop - BACK >= self.left && stop + GAP <= self.right
+    /// Whether Hesper can stand before a cat of this size that waits there.
+    fn meets(&self, seat: f64, size: f64) -> bool {
+        seat - meeting(size) >= self.left && seat <= self.right
     }
 
-    fn room_for_cat(&self, stop: f64, windows: &[Window], dock: Option<Rect>) -> bool {
+    fn room_for_cat(&self, seat: f64, size: f64, windows: &[Window], dock: Option<Rect>) -> bool {
         let space = Rect {
-            x: stop - BACK,
-            width: BACK + GAP,
+            x: seat - meeting(size),
+            width: meeting(size),
             ..self.band()
         };
         let mut hidden = windows.iter().map(|w| w.frame).chain(dock);
-        self.meets(stop) && !hidden.any(|r| r.intersects(&space))
+        self.meets(seat, size) && !hidden.any(|r| r.intersects(&space))
     }
 
     fn clear(&self, windows: &[Window]) -> bool {
@@ -316,12 +340,12 @@ impl Trip {
 
     /// Goes where the cat has moved to, as long as there is way enough left.
     fn follow(&mut self, cat: Host) {
-        let stop = cat.seat - GAP;
+        let stop = cat.seat - gap(cat.size);
         let x = self.stop + self.distance;
         if self.distance < 0.
             && (stop - self.stop).abs() > 0.5
             && stop - x >= AHEAD
-            && self.track.lane.meets(stop)
+            && self.track.lane.meets(cat.seat, cat.size)
         {
             let gait = self.gait();
             (self.stop, self.distance) = (stop, x - stop);
@@ -474,12 +498,13 @@ impl Plan {
         let before = if self.front { &[] } else { windows };
         let left = dock.is_some_and(|d| cat.space.x < d.x);
         let lanes = [Some(self.lane), Lane::beside(self.size, dock, left)];
-        let met = cat.seat.map(|x| x - GAP).and_then(|stop| {
+        let met = cat.seat.and_then(|seat| {
             let waits = |lane: &Lane| {
                 (cat.space.y + cat.space.height - lane.y).abs() < 1.
-                    && lane.room_for_cat(stop, before, dock)
+                    && lane.room_for_cat(seat, cat.size, before, dock)
             };
-            Some((lanes.into_iter().flatten().find(waits)?, stop))
+            let lane = lanes.into_iter().flatten().find(waits)?;
+            Some((lane, seat - gap(cat.size)))
         });
         let Some((lane, stop)) = met else {
             return self.avoid(cat.space, windows, dock);
@@ -626,7 +651,7 @@ impl Visit {
         if let Some(t) = &self.0 {
             let lane = t.track.lane;
             t.host
-                .set(cat.filter(|c| lane.room_for_cat(c.seat - GAP, windows, dock)));
+                .set(cat.filter(|c| lane.room_for_cat(c.seat, c.size, windows, dock)));
         }
     }
 

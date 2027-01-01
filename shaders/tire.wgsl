@@ -1,3 +1,8 @@
+// Columns from one place of a print to the next. Three bits reach across a large one in whole columns.
+fn paw_step() -> f32 {
+    return select(0.5, 1.0, params.cat_size > 1.0);
+}
+
 fn paw_exposure(mark: u32) -> f32 {
     let age = smoothstep(0.0, 15.0, f32((mark >> 25u) & 15u));
     let fill = f32((mark >> 16u) & 511u);
@@ -18,7 +23,7 @@ fn rest_hollow(mark: u32, neighbour: u32, offset: f32, depth: f32) -> vec4f {
         there = rest_depth(neighbour);
         blend = abs(offset);
     }
-    let dent = mix(here, there, blend) * (1.0 - smoothstep(1.25, 3.5, depth));
+    let dent = params.cat_size * mix(here, there, blend) * (1.0 - smoothstep(1.25, 3.5, depth));
     return vec4f(dent, 0.0, 0.0, 0.0);
 }
 
@@ -27,7 +32,7 @@ fn rest_hollow(mark: u32, neighbour: u32, offset: f32, depth: f32) -> vec4f {
 // feeds the pile's own lighting, with no separate colour on the snow face.
 fn paw_hollow(mark: u32, neighbour: u32, dx: f32, blend: f32, depth: f32) -> vec4f {
     let pressure = f32((mark >> 29u) & 3u);
-    let radius = 2.4 + 0.20 * pressure;
+    let radius = params.cat_size * (2.4 + 0.20 * pressure);
     let t = dx / radius;
     let shoulder = max(0.0, 1.0 - t * t);
     if shoulder == 0.0 { return vec4f(0.0); }
@@ -37,7 +42,8 @@ fn paw_hollow(mark: u32, neighbour: u32, dx: f32, blend: f32, depth: f32) -> vec
     let same = (neighbour & (PAW | REST)) == PAW;
     let adjacent = select(0.0, paw_exposure(neighbour), same);
     let exposed = mix(paw_exposure(mark), adjacent, select(2.0 * blend, blend, same));
-    let dent = (0.26 + 0.15 * pressure) * exposed * (1.0 - smoothstep(1.25, 3.5, depth));
+    let dent = params.cat_size * (0.26 + 0.15 * pressure) * exposed
+        * (1.0 - smoothstep(1.25, 3.5, depth));
     return vec4f(dent * shoulder * shoulder, 0.0, 0.0, 4.0 * dent * shoulder * t / radius);
 }
 
@@ -75,7 +81,7 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
         if (mark & REST) != 0u {
             return visible * rest_hollow(mark, neighbour, offset, depth);
         }
-        let dx = (offset + 0.5 * (f32((mark >> 10u) & 7u) - 3.0)) * surf.col_w;
+        let dx = (offset + paw_step() * (f32((mark >> 10u) & 7u) - 3.0)) * surf.col_w;
         return visible * paw_hollow(mark, neighbour, dx, abs(offset), depth);
     }
     let bed = mark & PRESSED;

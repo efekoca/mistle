@@ -5,7 +5,9 @@ use effects_core::CatCoat;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use std::{ops::Range, sync::LazyLock};
 
+mod paint;
 mod space;
+pub use paint::{Cull, Nib, Pen, Sitting, Stroke, pixels};
 use space::*;
 
 pub const WGSL: &str = include_str!("../../../../shaders/kiri.wgsl");
@@ -151,7 +153,7 @@ pub struct Frame {
     ball: [f32; 4],
     cuffs: [Cuff; 2],
     dyes: [[f32; 4]; 4],
-    ice: [f32; 4],
+    pub(in crate::cat) ice: [f32; 4],
 }
 
 /// `Part` in kiri.wgsl.
@@ -216,11 +218,11 @@ pub struct Model {
 /// Everything that one pose sends to the GPU.
 #[derive(Default, PartialEq)]
 pub struct Posed {
-    pub frame: Option<Box<Frame>>,
+    pub(in crate::cat) frame: Option<Box<Frame>>,
     /// The same, but it ends before the middle of the ball in the lap.
-    pub front: Option<Box<Frame>>,
+    pub(in crate::cat) front: Option<Box<Frame>>,
     /// Where that ball is in the picture, in points.
-    pub lap: [f32; 2],
+    pub(in crate::cat) lap: [f32; 2],
     pub moves: Vec<[u32; 2]>,
     pub blends: Vec<Blend>,
     /// Three rows for each bone, then what moves on them.
@@ -228,16 +230,16 @@ pub struct Posed {
     pub turns: Vec<[f32; 4]>,
     /// The shadows on the floor from the farthest on, then the light around the flake.
     pub pads: Vec<[[f32; 4]; 2]>,
-    pub shadows: usize,
-    pub bloom: bool,
+    pub(in crate::cat) shadows: usize,
+    pub(in crate::cat) bloom: bool,
     /// Runs of indices: what throws the shadow, what is drawn as it is, and what has a shader of its own.
-    pub casters: Vec<Range<u32>>,
-    pub solid: Vec<Range<u32>>,
-    pub face: Range<u32>,
-    pub coat: Range<u32>,
-    pub damp: Option<Range<u32>>,
-    pub bead: Option<Range<u32>>,
-    pub ball: Range<u32>,
+    pub(in crate::cat) casters: Vec<Range<u32>>,
+    pub(in crate::cat) solid: Vec<Range<u32>>,
+    pub(in crate::cat) face: Range<u32>,
+    pub(in crate::cat) coat: Range<u32>,
+    pub(in crate::cat) damp: Option<Range<u32>>,
+    pub(in crate::cat) bead: Option<Range<u32>>,
+    pub(in crate::cat) ball: Range<u32>,
 }
 
 pub(super) fn take<'a>(input: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
@@ -797,7 +799,7 @@ impl Model {
                 ),
             }
         };
-        let frame = Frame {
+        let mut frame = Frame {
             clip: clip(40.),
             view: eye.view(),
             shadow: sun.frame([-2.6, 2.6, -2.6, 3.4, 0.5, 13.], 0.),
@@ -827,7 +829,8 @@ impl Model {
             ball: wide(unit(key), shade),
             cuffs: [cuff(0), cuff(1)],
             dyes: self.dyes,
-            ice: wide(wet.white, 1.),
+            // The light around the flake comes after the shadows.
+            ice: wide(wet.white, 0.),
         };
 
         out.pads.clear();
@@ -903,6 +906,7 @@ impl Model {
         out.ball = self.spans[BALL].clone();
         let [x, y, z] = eye.sees(sub(ball, eye.at()));
         out.lap = [SIZE[0] / 2. + SCALE * x, SIZE[1] / 2. - SCALE * y];
+        frame.ice[3] = out.shadows as f32;
         out.front = cut.then(|| {
             Box::new(Frame {
                 clip: clip(-z - 0.01),

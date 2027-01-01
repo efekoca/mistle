@@ -71,7 +71,7 @@ fn a_nap_in_the_box_from_the_first_step_to_the_stretch() {
         let was = std::mem::replace(&mut inside, stage.scene.cat_in_box());
         stage
             .scene
-            .set_cozy_box(desk.cozy_box_base(), inside, false);
+            .set_cozy_box(desk.cozy_box_base(), desk.cat_size(), inside, false);
         let near = matches!(state, State::Hop | State::HopOut);
         if film.is_none() && i > 0 && !near && i % 15 != 0 {
             stage.snow.step(&[], &[]);

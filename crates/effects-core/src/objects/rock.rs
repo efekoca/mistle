@@ -71,13 +71,14 @@ impl Desk {
         // A wall or another ball may have covered the hollow while the ball was away.
         rock.home = rock.home.clamp(b.x + left, b.x + right);
         let pull = SLOPE * GRAVITY / b.r;
+        let light = LIGHT * self.cat_size;
         let steps = (dt / STEP).ceil().max(1.);
         let dt = dt / steps;
         let mut x = b.x;
         for k in 0..steps as u32 {
             let force = push.map_or(0., |(sign, ms)| {
                 let at = ms + LEAD + 1000. * dt * (f64::from(k) + 0.5);
-                sign * PUSH * (LIGHT / b.r).powi(3) * strain(at)
+                sign * PUSH * (light / b.r).powi(3) * strain(at)
             });
             let out = x - rock.home;
             rock.vel += (force - pull * out - 2. * DAMPING * pull.sqrt() * rock.vel) * dt;

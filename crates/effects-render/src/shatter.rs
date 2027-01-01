@@ -9,6 +9,7 @@ mod tests;
 use accessories::*;
 use fracture::*;
 pub use gpu::*;
+pub(crate) use powder::Loose;
 use powder::*;
 
 use effects_core::objects::{

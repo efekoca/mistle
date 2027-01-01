@@ -1,6 +1,6 @@
 //! Hesper's time with the cat, in authored seconds within a visit.
 
-use super::{GAP, Host, SCALE};
+use super::{Host, SCALE, gap};
 use crate::visitor::petting::{Petting, STROKES, TOUCH, stepped};
 use crate::visitor::{BREATH_PERIOD, Motion};
 
@@ -14,9 +14,13 @@ const TURN: f64 = 0.2;
 const FORESEEN: f64 = 0.15;
 /// Hesper holds its breath within this time.
 const CALM: f64 = 0.3;
-/// The top of the head of a cat in its seat, and how far it may be off.
-const CROWN: [f64; 2] = [(GAP - 8.5) / SCALE, -39.];
+/// How far the top of the head of a cat in its seat may be off.
 const OFF: [f64; 2] = [6., 9.];
+
+/// Where it is expected.
+fn crown(size: f64) -> [f64; 2] {
+    [(gap(size) - 8.5 * size) / SCALE, -39. * size]
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Meeting {
@@ -29,6 +33,7 @@ pub(super) struct Meeting {
     /// Since the cat was ready.
     since: f64,
     crown: Option<[f64; 2]>,
+    size: f64,
     ground: f64,
     leaving: bool,
     over: bool,
@@ -37,14 +42,19 @@ pub(super) struct Meeting {
 impl Meeting {
     /// Takes the cat in art units from the ground anchor. Returns the time left over at the end.
     pub fn step(&mut self, dt: f64, cat: Option<Host>) -> f64 {
-        let near = |at: &[f64; 2]| (0..2).all(|i| (at[i] - CROWN[i]).abs() <= OFF[i]);
-        let crown = cat.and_then(|cat| cat.crown).filter(near);
+        let near = |cat: Host| {
+            let (at, there) = (cat.crown?, crown(cat.size));
+            let near = (0..2).all(|i| (at[i] - there[i]).abs() <= OFF[i] * cat.size);
+            near.then_some(at)
+        };
+        let crown = cat.and_then(near);
         if !self.began() && crown.is_none() {
             let wait = cat.map_or(0., |_| PATIENCE - self.waited);
             self.over = dt >= wait;
             self.waited += dt.min(wait);
             return (dt - wait).max(0.);
         }
+        self.size = cat.map_or(self.size, |cat| cat.size);
         self.since += dt;
         self.ground = cat.and_then(|cat| cat.ground).unwrap_or(self.ground);
         self.leaving |= crown.is_none() || self.stroke >= f64::from(STROKES);
@@ -105,6 +115,7 @@ impl Meeting {
                 approach: self.approach as f32,
                 stroke: self.stroke as f32,
                 crown: crown.map(|v| v as f32),
+                size: self.size as f32,
                 ground: self.ground as f32,
                 breath: (seconds * (1. - self.since / CALM).max(0.)) as f32,
             }),
@@ -128,6 +139,7 @@ mod tests {
     fn cat(visit: &Visit, seat: f64, ready: bool) -> Option<Host> {
         let floor = visit.0.as_ref()?.track.lane.y;
         Some(Host {
+            size: 1.,
             seat,
             crown: ready.then_some([seat - 8.5, floor - 36.]),
             ground: Some(0.),
@@ -139,7 +151,15 @@ mod tests {
         let space = Rect::new(seat.unwrap_or(500.) - 48., floor - 52., 96., 52.);
         Plan::new(SIZE, dock, &[], None, Arrival::Invited)
             .unwrap()
-            .meet(CatPlace { space, seat }, &[], dock)
+            .meet(
+                CatPlace {
+                    size: 1.,
+                    space,
+                    seat,
+                },
+                &[],
+                dock,
+            )
     }
 
     #[derive(Debug, Default)]
@@ -353,6 +373,7 @@ mod tests {
         let clear = Plan::new([1000., 600.], dock, &[], None, Arrival::Invited).unwrap();
         let stop = clear.stop;
         let beside = |seat: f64| CatPlace {
+            size: 1.,
             space: Rect::new(seat - 48., 548., 96., 52.),
             seat: Some(seat),
         };
@@ -386,6 +407,7 @@ mod tests {
 
     fn on_the_floor(seat: f64) -> CatPlace {
         CatPlace {
+            size: 1.,
             space: Rect::new(seat - 48., 930., 96., 52.),
             seat: Some(seat),
         }
@@ -503,6 +525,7 @@ mod tests {
         }];
         let desk = Desk::new(size[0], size[1], &[]);
         let place = CatPlace {
+            size: 1.,
             space: Rect::new(852., 863., 96., 52.),
             seat: Some(900.),
         };
@@ -550,7 +573,15 @@ mod tests {
             let windows = [window(x)];
             let plan = Plan::new(SIZE, DOCK, &windows, None, Arrival::Invited)
                 .unwrap()
-                .meet(CatPlace { space, seat }, &windows, DOCK);
+                .meet(
+                    CatPlace {
+                        size: 1.,
+                        space,
+                        seat,
+                    },
+                    &windows,
+                    DOCK,
+                );
             assert_eq!(plan.destination == Destination::Cat, met, "{floor} {x}");
         }
     }

@@ -103,16 +103,6 @@ impl Landing {
 }
 
 impl Cat {
-    fn carry_origin_y(&self, snow: &Snow) -> f64 {
-        let u = &self.drawing.uniforms;
-        let lift = if u.slot < SLOTS as u32 && self.bed.fresh(snow, u.slot as usize) {
-            self.bed.cat_lift(u, snow)
-        } else {
-            0.
-        };
-        f64::from(u.anchor[1] - lift)
-    }
-
     fn carry_grounded(
         &self,
         starting: bool,
@@ -136,18 +126,18 @@ impl Cat {
         }
     }
 
-    fn carry_to(&mut self, snow: &Snow, anchor: [f64; 2], starting: bool) -> bool {
-        let prev_y = if starting {
-            self.carry_origin_y(snow)
-        } else {
-            self.grip_y
-        };
+    /// `risen` is how far the hand is above where it took her, if it has just begun to carry her.
+    fn carry_to(&mut self, world: World<'_>, anchor: [f64; 2], risen: Option<f64>) -> bool {
+        let snow = world.snow;
+        let size = world.size as f32;
+        let starting = risen.is_some();
+        let prev_y = risen.map_or(self.grip_y, |up| anchor[1] + up);
         self.grip_y = anchor[1];
-        let [width, floor] = snow.params().screen.map(f64::from);
+        let [width, floor] = world.screen;
         let margin = self.schedule.timing().edge_margin.min(width * 0.5);
         let x = anchor[0].clamp(margin, width - margin);
         self.hold_over_box([x, anchor[1]]);
-        let shelf = ledge(snow);
+        let shelf = world.ledge();
         let dock = shelf.filter(|d| (d.x..=d.x + d.width).contains(&x));
         let (slot, base) = match self.nest.filter(|_| self.over_box) {
             Some(nest) => (SLOTS, nest.seat()),
@@ -156,11 +146,9 @@ impl Cat {
         let fresh = self.bed.fresh(snow, slot);
         let touches = |[dx, dy]: [f32; 2]| {
             let support = if fresh {
-                base.min(f64::from(self.bed.snow_top(
-                    snow.params(),
-                    slot,
-                    x as f32 + dx,
-                )))
+                let at = (x as f32 + dx) * size;
+                let top = self.bed.snow_top(snow.params(), slot, at);
+                base.min(f64::from(top / size))
             } else {
                 base
             };
@@ -192,13 +180,15 @@ impl Cat {
         grounded
     }
 
+    /// The `view` is in screen points.
     pub(super) fn pointer_input(
         &mut self,
         desk: &mut Desk,
-        snow: &Snow,
+        world: World<'_>,
         view: View<'_>,
         now: f64,
     ) -> Option<Event> {
+        let World { snow, size, .. } = world;
         let command = desk.take_cat_command();
         // A disconnected screen can leave its release queued on the desk for a new resident.
         if self.drawing.count() == 0 {
@@ -213,14 +203,15 @@ impl Cat {
             self.perch = None;
             let starting = command == Some(CatCommand::PickUp)
                 || !matches!(self.state, State::Carried | State::Dangle);
-            if self.carry_to(snow, carry.anchor, starting) {
+            let anchor = carry.anchor.map(|v| v / size);
+            if self.carry_to(world, anchor, starting.then_some(carry.risen / size)) {
                 desk.ground_cat();
                 desk.cat_landing();
                 self.pendulum.reset();
-                return Some(Event::Dropped { x: carry.anchor[0] });
+                return Some(Event::Dropped { x: anchor[0] });
             }
-            self.pendulum
-                .step(f64::from(snow.params().dt), carry.vx, snow.reduce_motion);
+            let dt = f64::from(snow.params().dt);
+            self.pendulum.step(dt, carry.vx / size, snow.reduce_motion);
             return Some(if starting {
                 Event::PickedUp
             } else {
@@ -230,11 +221,13 @@ impl Cat {
         self.pendulum.reset();
         match command {
             Some(CatCommand::Drop { anchor }) => {
-                let grounded = self.carry_to(snow, anchor, false);
+                let anchor = anchor.map(|v| v / size);
+                let grounded = self.carry_to(world, anchor, None);
                 self.perch = if grounded || self.over_box {
                     None
                 } else {
-                    self.drop_edge(snow, view, anchor)
+                    let windows = world.windows(view.windows);
+                    self.drop_edge(world, world.view(view, &windows), anchor)
                 };
                 Some(Event::Dropped { x: anchor[0] })
             }
@@ -261,7 +254,8 @@ impl Cat {
         let (Some(at), Some(drawing)) = (snow.pointer_here(), self.visible()) else {
             return false;
         };
-        let lift = max_lift(drawing, snow);
+        let size = self.size();
+        let (at, lift) = (at.map(|v| v / size), max_lift(drawing, snow) / size);
         let head = drawing.bare_head();
         head.is_some_and(|head| attention::may_reach(at, head, lift))
     }
@@ -272,8 +266,9 @@ impl Cat {
         };
         // A crouching tail or falling paw can reach past the space set aside for a visitor.
         let corners = &drawing.vertices[..4];
+        let anchor = drawing.uniforms().anchor;
         let spans = |i: usize, lift: f64| {
-            let p = at[i] - f64::from(drawing.uniforms.anchor[i]);
+            let p = at[i] - f64::from(anchor[i]);
             corners.iter().any(|v| f64::from(v.world[i]) <= p + lift)
                 && corners.iter().any(|v| f64::from(v.world[i]) >= p)
         };
@@ -301,9 +296,10 @@ impl Cat {
             return None;
         }
         let params = snow.params();
-        let u = &drawing.uniforms;
+        let u = &drawing.uniforms();
         let anchor = [u.anchor[0], u.anchor[1] - self.bed.cat_lift(u, snow)].map(f64::from);
         let outline = drawing.outline(anchor)?;
+        let size = self.size();
         let mut target = CatTarget::new(anchor, params.screen.map(f64::from), outline);
         target.falling = self.state == State::Land || self.schedule.vault_airborne();
         target.boxed = self.behind_box;
@@ -326,8 +322,8 @@ impl Cat {
                 target.push_occluder(r);
             }
         }
-        let x0 = anchor[0] - REACH;
-        let width = 2. * REACH;
+        let x0 = anchor[0] - REACH * size;
+        let width = 2. * REACH * size;
         if !self.schedule.in_box() {
             target.set_snow(x0, width, self.bed.crests(snow, x0, width));
         }

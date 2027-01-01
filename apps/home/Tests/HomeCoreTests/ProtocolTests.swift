@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 58, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 59, "one or more examples of each kind")
     }
 
     func testLongRecipePastesStayWithinOneLineAndNeverTruncateToAValidCode() {
@@ -346,6 +346,8 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.cozyBox, false)
         XCTAssertEqual(state.catPurr, false)
         XCTAssertEqual(state.catCoat, .ginger)
+        XCTAssertEqual(state.catSize, 100)
+        XCTAssertEqual(try json(Wire.line(.setCatSize(150))), ["type": "set_cat_size", "percent": 150])
         XCTAssertEqual(state.catName, state.catDefaultName)
         XCTAssertEqual(state.catNameLimit, 24)
         for name in ["Çiğdem 🐈‍⬛", ""] {
@@ -359,6 +361,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(legacy.cozyBox)
         XCTAssertNil(legacy.catPurr)
         XCTAssertNil(legacy.catCoat)
+        XCTAssertNil(legacy.catSize)
         XCTAssertNil(legacy.catName)
         XCTAssertNil(legacy.catDefaultName)
         XCTAssertNil(legacy.catNameLimit)
@@ -474,23 +477,47 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try json(Wire.line(.resetTreePositions)), ["type": "reset_tree_positions"])
     }
 
-    func testTreeSizeCommitsOnceOnRelease() {
-        var edit = TreeSizeEdit()
-        XCTAssertNil(edit.editingChanged(true, saved: 100))
-        for percent in stride(from: 60, through: 150, by: 5) {
-            XCTAssertNil(edit.set(percent, saved: 100))
-            XCTAssertEqual(edit.draft, percent)
+    func testFullSizeIsInTheMiddleOfTheSlider() {
+        for sizes in [60...150, 80...200] {
+            let scale = SizeScale(sizes: sizes)
+            XCTAssertEqual(scale.place(of: 100), 0)
+            XCTAssertEqual(scale.place(of: sizes.lowerBound), -1)
+            XCTAssertEqual(scale.place(of: sizes.upperBound), 1)
+            for percent in stride(from: sizes.lowerBound, through: sizes.upperBound, by: 5) {
+                XCTAssertEqual(scale.percent(at: scale.place(of: percent)), percent)
+            }
         }
-        XCTAssertEqual(edit.editingChanged(false, saved: 100), .setTreeSize(150))
+        XCTAssertEqual(SizeScale(sizes: 80...200).place(of: 150), 0.5)
+    }
+
+    func testSizeCommitsOnceOnRelease() {
+        let scale = SizeScale(sizes: 60...150)
+        var edit = SizeEdit()
+        XCTAssertNil(edit.editingChanged(true, on: scale, saved: 100))
+        for place in stride(from: -1, through: 1, by: 0.01) {
+            XCTAssertNil(edit.set(place, on: scale, saved: 100))
+            XCTAssertEqual(edit.draft, place)
+        }
+        XCTAssertEqual(edit.editingChanged(false, on: scale, saved: 100), 150)
         XCTAssertNil(edit.draft)
-        XCTAssertNil(edit.editingChanged(false, saved: 100))
-        XCTAssertNil(edit.editingChanged(true, saved: 150))
-        XCTAssertNil(edit.set(100, saved: 150))
-        XCTAssertNil(edit.set(150, saved: 150))
-        XCTAssertNil(edit.editingChanged(false, saved: 150))
-        // Discrete keyboard or VoiceOver changes need no drag callbacks.
-        XCTAssertEqual(edit.set(145, saved: 150), .setTreeSize(145))
-        XCTAssertNil(edit.set(145, saved: 145))
+        XCTAssertNil(edit.editingChanged(false, on: scale, saved: 100))
+        XCTAssertNil(edit.editingChanged(true, on: scale, saved: 150))
+        XCTAssertNil(edit.set(0, on: scale, saved: 150))
+        XCTAssertNil(edit.set(1, on: scale, saved: 150))
+        XCTAssertNil(edit.editingChanged(false, on: scale, saved: 150))
+    }
+
+    func testKeysMoveTheSizeByAtLeastOneStep() {
+        // They need no drag callbacks.
+        let scale = SizeScale(sizes: 80...200)
+        var edit = SizeEdit()
+        XCTAssertEqual(edit.set(0.01, on: scale, saved: 100), 105)
+        XCTAssertEqual(edit.set(-0.01, on: scale, saved: 100), 95)
+        XCTAssertEqual(edit.set(0.2, on: scale, saved: 100), 120)
+        XCTAssertNil(edit.set(0, on: scale, saved: 100))
+        XCTAssertNil(edit.set(1, on: scale, saved: 200))
+        XCTAssertNil(edit.set(-1, on: scale, saved: 80))
+        XCTAssertNil(edit.draft)
     }
 
     func testTreeDraftAndWire() throws {

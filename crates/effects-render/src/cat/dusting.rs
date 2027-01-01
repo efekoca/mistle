@@ -1,4 +1,5 @@
 use super::*;
+use crate::shatter::Loose;
 use effects_core::{DEFAULT_DENSITY, DENSITIES};
 
 const SHED_MS: u64 = 4_000;
@@ -91,9 +92,10 @@ impl Drawing {
         // Never request a readback just for exposure. Without one, include the
         // whole possible lift above the floor (22 - 6) or Dock (12 - 3.6).
         let (lift, margin) = if bed.fresh(snow, u.slot as usize) {
-            (f64::from(bed.cat_lift(u, snow)), 0.)
+            (f64::from(self.lift(bed, snow)), 0.)
         } else {
-            (0., if u.slot == 0 { 16. } else { 8.4 })
+            let most = if u.slot == 0 { 16. } else { 8.4 };
+            (0., most / self.size.0)
         };
         let [head, back] = self
             .snow_bounds
@@ -191,7 +193,7 @@ impl Cat {
         } else {
             d.uniforms.dusting * d.release.remaining
         };
-        (amount, d.uniforms.anchor)
+        (amount, d.uniforms().anchor)
     }
 
     pub(crate) fn shed(
@@ -208,7 +210,7 @@ impl Cat {
             && let Some((_, mask)) = d.preview_frame()
         {
             let mut origin = anchor;
-            origin[1] -= self.bed.cat_lift(&d.uniforms, snow);
+            origin[1] -= self.bed.cat_lift(&d.uniforms(), snow);
             let velocity =
                 std::array::from_fn(|i| (f64::from(anchor[i] - from[i]) / dt).clamp(-320., 320.));
             let release = &d.release;
@@ -216,6 +218,15 @@ impl Cat {
                 dt * 0.5
             } else {
                 (dt - release.age).max(0.)
+            };
+            let size = d.size.0;
+            let loose = |at, speed, area| Loose {
+                at,
+                carried: velocity,
+                speed,
+                delay,
+                area,
+                size,
             };
             // Carry sub-grain losses between ticks so a walk at high refresh
             // sheds the same amount as a sequence of larger steps.
@@ -229,7 +240,7 @@ impl Cat {
                 if self.dusting.loose >= mass {
                     self.dusting.loose -= mass;
                     snow.shatter
-                        .shed(at, velocity, speed, delay, mass, self.dusting.serial);
+                        .shed(loose(at, speed, mass), self.dusting.serial);
                     self.dusting.serial += 1;
                 }
             });
@@ -239,7 +250,7 @@ impl Cat {
                     && let Some((at, speed)) = last
                 {
                     snow.shatter
-                        .shed(at, velocity, speed, delay, rest, self.dusting.serial);
+                        .shed(loose(at, speed, rest), self.dusting.serial);
                     self.dusting.serial += 1;
                 }
             }
