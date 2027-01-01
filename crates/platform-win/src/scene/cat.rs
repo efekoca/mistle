@@ -1,8 +1,7 @@
 //! Resident cat pass, in front of everything that stands on the snow.
 //!
-//! Draws indexed triangles from a dynamic raw vertex SRV (`ByteAddressBuffer`) and a dynamic `u16`
-//! index buffer, optionally splitting the draw around a snowball held in the cat's paws, and copies
-//! the floor and upper snow rows back to CPU staging buffers on demand for hit testing and play.
+//! The portrait, her cover of snow and the paws before a held ball are separate quads.
+//! Snow rows are read back on demand for hit testing and play.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +11,7 @@ use effects_core::star_path::Stage as PathStage;
 use effects_core::visit::{CatPlace, Visit};
 use effects_core::{CatCoat, Window};
 use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
-use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
+use effects_render::cat::{CAT_MAX_VERTICES, Captures, Vertex};
 use effects_render::{COLS, Snow};
 
 use super::plan::{
@@ -23,6 +22,8 @@ use crate::shaders::{RegisterClass, Stage};
 
 #[cfg(windows)]
 mod map;
+#[cfg(windows)]
+mod model;
 #[cfg(test)]
 mod perches;
 #[cfg(windows)]
@@ -68,26 +69,16 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(test)]
-fn captures() -> Option<PathBuf> {
-    let test = std::thread::current();
-    effects_render::cat::testing::require_captures(test.name().unwrap_or("a test"), false)
-}
-
-#[cfg(test)]
 fn ginger() -> Option<effects_render::cat::FrameSet> {
-    Some(
-        effects_render::cat::FrameSet::parse(
-            std::fs::read(captures()?.join("ginger.mcat")).unwrap(),
-        )
-        .unwrap(),
-    )
+    use effects_render::cat::testing;
+    let thread = std::thread::current();
+    testing::require_captures(thread.name().unwrap_or("a test"), false)
+        .then(|| testing::load_coat(CatCoat::Ginger))
 }
 
 pub const VERTEX_BYTES: usize = size_of::<Vertex>();
-pub const INDEX_BYTES: usize = size_of::<u16>();
 pub const UNIFORM_BUFFER_BYTES: usize = size_of::<Uniforms>();
 pub const VERTEX_BUFFER_BYTES: usize = CAT_MAX_VERTICES * VERTEX_BYTES;
-pub const INDEX_BUFFER_BYTES: usize = CAT_MAX_INDICES * INDEX_BYTES;
 
 pub const BED_ROWS: usize = 2;
 pub const BED_ROW_BYTES: usize = COLS * size_of::<u32>();
@@ -103,9 +94,6 @@ pub const fn assert_cat_layout() {
         assert!(!std::mem::needs_drop::<Uniforms>());
         assert!(VERTEX_BYTES == 24);
         assert!(VERTEX_BYTES % 4 == 0);
-        assert!(INDEX_BYTES == 2);
-        assert!(CAT_MAX_VERTICES > 0 && CAT_MAX_VERTICES <= u16::MAX as usize);
-        assert!(CAT_MAX_INDICES > 0);
         assert!(VERTEX_BUFFER_BYTES % 4 == 0);
         assert!(BED_ROW_BYTES == PILE_SLOT_BYTES);
         assert!(BED_BUFFER_BYTES == BED_ROWS * BED_ROW_BYTES);
@@ -134,6 +122,11 @@ impl KeptResident {
     pub fn take_for(kept: &mut Option<Self>, key: &str, width: f64) -> Option<Box<Resident>> {
         let mut kept = kept.take_if(|k| k.key.as_ref() == key)?;
         kept.resident.cat.rebind_display(kept.width, width);
+        // The old device owned the mesh. Reinstall the coat without resetting her motion.
+        #[cfg(windows)]
+        if kept.resident.cat.drawing.mesh().is_none() {
+            kept.resident.loader = effects_render::cat::Loader::default();
+        }
         Some(kept.resident)
     }
 }
@@ -171,95 +164,33 @@ impl Resident {
     }
 }
 
-/// One indexed triangle-list slice within the uploaded cat index buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IndexedSlice {
-    pub index_count: u32,
-    pub start_index: u32,
-}
-
-/// Complete draw plan for one visible cat frame, optionally split around a held snowball.
+/// The body and snow, then the ball and the paws that cover it when she holds one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawPlan {
-    pub vertex_count: u32,
-    pub index_count: u32,
-    pub before: Option<IndexedSlice>,
-    pub held_ball: Option<u32>,
-    pub after: Option<IndexedSlice>,
+    pub vertex_count: usize,
+    pub held_ball: Option<usize>,
 }
 
-impl DrawPlan {
-    /// Held snowball index to leave out of the ball and snowman passes.
-    pub const fn grasp(self) -> Option<usize> {
-        match self.held_ball {
-            Some(i) => Some(i as usize),
-            None => None,
-        }
-    }
-}
-
-/// Validates vertex/index buffer bounds and plans the back/held-ball/front draw sequence.
-pub fn plan_draw(
-    vertex_count: usize,
-    index_count: usize,
-    ball_layer: Option<(usize, usize)>,
-) -> Option<DrawPlan> {
-    if vertex_count == 0
-        || index_count == 0
-        || vertex_count > CAT_MAX_VERTICES
-        || index_count > CAT_MAX_INDICES
-    {
-        return None;
-    }
-    let layer = ball_layer.filter(|&(ball, split)| ball < BALLS && split <= index_count);
-    let first = layer.map_or(index_count, |(_, split)| split);
-    let before = (first > 0).then_some(IndexedSlice {
-        index_count: first as u32,
-        start_index: 0,
-    });
-    let (held_ball, after) = match layer {
-        Some((ball, split)) => {
-            let rest = index_count - split;
-            let after = (rest > 0).then_some(IndexedSlice {
-                index_count: rest as u32,
-                start_index: split as u32,
-            });
-            (Some(ball as u32), after)
-        }
-        None => (None, None),
+fn plan_draw(vertices: usize, layer: Option<(usize, usize)>) -> Option<DrawPlan> {
+    let held_ball = layer
+        .filter(|&(i, split)| i < BALLS && split == 12)
+        .map(|(i, _)| i);
+    let vertex_count = if held_ball.is_some() {
+        CAT_MAX_VERTICES
+    } else {
+        8
     };
-    Some(DrawPlan {
-        vertex_count: vertex_count as u32,
-        index_count: index_count as u32,
-        before,
-        held_ball,
-        after,
-    })
+    (vertex_count..=CAT_MAX_VERTICES)
+        .contains(&vertices)
+        .then_some(DrawPlan {
+            vertex_count,
+            held_ball,
+        })
 }
 
-/// Plans draws for a visible [`Drawing`], or returns `None` when empty or out of fixed GPU bounds.
 pub fn plan_drawing(drawing: &Drawing) -> Option<DrawPlan> {
     drawing.preview_frame()?;
-    // Captures have two base quads (body and snow mask). The third is the near
-    // paws and is only composited over an actual grasp, as in the Metal pass.
-    let layer = drawing
-        .ball_layer()
-        .filter(|&(i, split)| i < BALLS && split == 12);
-    let quads = if layer.is_some() { 3 } else { 2 };
-    if drawing.vertices().len() < quads * 4 || drawing.indices().len() < quads * 6 {
-        return None;
-    }
-    plan_draw(quads * 4, quads * 6, layer)
-}
-
-/// Byte width of the active vertex prefix uploaded into the dynamic raw vertex buffer.
-pub const fn vertex_upload_bytes(vertex_count: u32) -> u32 {
-    vertex_count * VERTEX_BYTES as u32
-}
-
-/// Byte width of the active index prefix uploaded into the dynamic `u16` index buffer.
-pub const fn index_upload_bytes(index_count: u32) -> usize {
-    index_count as usize * INDEX_BYTES
+    plan_draw(drawing.vertices().len(), drawing.ball_layer())
 }
 
 /// Byte boxes for the floor and the supporting window or taskbar.
@@ -376,9 +307,9 @@ pub enum CatResource {
     Core(ResourceId),
     /// Per-frame cat uniform block (`@group(0) @binding(18)`).
     Uniforms,
-    /// Per-frame capture vertex buffer (`@group(0) @binding(19)`).
+    /// Per-frame quad vertex buffer (`@group(0) @binding(19)`).
     Vertices,
-    /// Capture texture (`@group(1) @binding(0)`).
+    /// Picture or snow (`@group(1) @binding(0)`).
     Atlas,
     LinearSampler,
 }
@@ -447,23 +378,25 @@ mod sys {
     use std::ptr;
 
     use effects_render::COLS;
-    use effects_render::cat::{BedFrame, Cat};
+    use effects_render::cat::{BedFrame, Cat, model::Sitting};
     use windows::Win32::Graphics::Direct3D11::{
-        D3D11_BOX, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
-        ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11SamplerState,
-        ID3D11ShaderResourceView,
+        D3D11_BIND_INDEX_BUFFER, D3D11_BOX, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ,
+        D3D11_MAPPED_SUBRESOURCE, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext,
+        ID3D11SamplerState, ID3D11ShaderResourceView,
     };
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R16_UINT, DXGI_FORMAT_UNKNOWN};
     use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 
     use super::{
         BED_BUFFER_BYTES, BED_RING, BED_ROWS, BedPoll, BedRing, BindPlan, CatResource, DrawPlan,
-        INDEX_BUFFER_BYTES, Resident, UNIFORM_BUFFER_BYTES, VERTEX_BUFFER_BYTES, assert_cat_layout,
-        bed_copy_boxes, texture::CaptureTexture,
+        UNIFORM_BUFFER_BYTES, VERTEX_BUFFER_BYTES, assert_cat_layout, bed_copy_boxes,
+        model::{Drawer, immutable},
+        texture::Covers,
     };
     use crate::scene::gpu::{
         BindResources, GraphicsPipeline, Shared, compile_graphics,
-        compile_graphics_with_base_instance, create_dynamic_cbuffer, create_dynamic_index_buffer,
-        create_dynamic_raw_srv_buffer, create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
+        compile_graphics_with_base_instance, create_dynamic_cbuffer, create_dynamic_raw_srv_buffer,
+        create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
     };
     use crate::scene::plan::LazyPass;
 
@@ -474,8 +407,10 @@ mod sys {
         uniforms: ID3D11Buffer,
         vertices: ID3D11Buffer,
         vertices_srv: ID3D11ShaderResourceView,
-        indices: ID3D11Buffer,
-        texture: LazyPass<CaptureTexture>,
+        quads: ID3D11Buffer,
+        drawer: LazyPass<Box<Drawer>>,
+        sitting: Sitting,
+        covers: Covers,
         bed_staging: [ID3D11Buffer; BED_RING],
         bed_ring: BedRing,
         bed_scratch: Box<[[u32; COLS]; BED_ROWS]>,
@@ -526,7 +461,9 @@ mod sys {
             let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             let (vertices, vertices_srv) =
                 create_dynamic_raw_srv_buffer(device, VERTEX_BUFFER_BYTES, "cat vertices")?;
-            let indices = create_dynamic_index_buffer(device, INDEX_BUFFER_BYTES, "cat indices")?;
+            // SV_VertexID starts at zero for each non-indexed strip, even with a start offset.
+            let ids: [u16; super::CAT_MAX_VERTICES] = std::array::from_fn(|i| i as u16);
+            let quads = immutable(device, &ids, D3D11_BIND_INDEX_BUFFER)?;
             let bed_staging = [
                 create_staging_buffer(device, BED_BUFFER_BYTES, "cat bed")?,
                 create_staging_buffer(device, BED_BUFFER_BYTES, "cat bed")?,
@@ -540,8 +477,10 @@ mod sys {
                 uniforms,
                 vertices,
                 vertices_srv,
-                indices,
-                texture: LazyPass::Empty,
+                quads,
+                drawer: LazyPass::Empty,
+                sitting: Sitting::default(),
+                covers: Covers::default(),
                 bed_staging,
                 bed_ring: BedRing::new(),
                 bed_scratch: Box::new([[0u32; COLS]; BED_ROWS]),
@@ -561,75 +500,93 @@ mod sys {
             self.bed_ring.discard_all();
         }
 
-        pub(crate) fn clear_texture(&mut self) {
-            self.texture = LazyPass::Empty;
+        pub(crate) fn clear_portrait(&mut self) {
+            self.drawer = LazyPass::Empty;
+            self.sitting.forget();
+            self.covers = Covers::default();
         }
 
-        pub(crate) fn draw(
-            &mut self,
-            shared: &Shared,
-            next: usize,
-            resident: &mut Resident,
-            plan: DrawPlan,
-        ) -> bool {
-            // Releasing the previous coat here is safe: `end_transparent_pass` unbound PS SRVs
-            // after the prior frame, and D3D11 defers destruction until in-flight GPU work ends.
-            let coat = resident.coat;
-            let drawing = &resident.cat.drawing;
-            let Some((index, pixels)) = drawing.preview_frame() else {
-                return false;
-            };
-            let make = || CaptureTexture::new(&shared.device);
-            let Some(texture) = self.texture.get_or_init("cat texture", make) else {
-                return false;
-            };
-            let atlas_srv = match texture.frame(&shared.context, coat, index, pixels) {
-                Ok(srv) => srv,
-                Err(err) => {
-                    super::CAPTURES.fail(&err);
-                    resident.cat.set_frames(None);
-                    return false;
+        pub(crate) fn prepare(&mut self, shared: &mut Shared, cat: &mut Cat, scale: f32) {
+            if !self.drawer.is_ready() {
+                let Some(mesh) = cat.drawing.mesh() else {
+                    return;
+                };
+                if self
+                    .drawer
+                    .get_or_init("cat model", || Drawer::new(shared, mesh).map(Box::new))
+                    .is_none()
+                {
+                    return;
                 }
+                cat.release_mesh();
+            }
+            let LazyPass::Ready(drawer) = &mut self.drawer else {
+                return;
             };
-            if !upload_cbuffer(&shared.context, &self.uniforms, &drawing.uniforms, "Cat") {
+            if let Some((density, posed)) = self.sitting.pose(cat, scale) {
+                if let Err(error) = drawer.draw(shared, density, posed) {
+                    eprintln!("platform-win: cat portrait: {error}");
+                    self.sitting.refused();
+                    return;
+                }
+                self.sitting.submitted();
+            } else if self.covers.current().is_some() {
+                return;
+            }
+            if let Some((index, cover)) = cat.drawing.preview_frame() {
+                self.covers.select(shared, index, cover);
+            }
+        }
+
+        pub(crate) fn draw(&self, shared: &Shared, next: usize, cat: &Cat, plan: DrawPlan) -> bool {
+            if !self.sitting.ready() {
                 return false;
             }
-            if !upload_dynamic_slice(
-                &shared.context,
-                &self.indices,
-                &drawing.indices()[..plan.index_count as usize],
-                "CatIndices",
-            ) {
+            let Some((picture, front)) = self.drawer.as_ref().and_then(|d| d.pictures()) else {
+                return false;
+            };
+            let Some(snow) = self.covers.current() else {
+                return false;
+            };
+            let drawing = &cat.drawing;
+            if !upload_cbuffer(&shared.context, &self.uniforms, &drawing.uniforms(), "Cat") {
                 return false;
             }
             if !upload_dynamic_slice(
                 &shared.context,
                 &self.vertices,
-                &drawing.vertices()[..plan.vertex_count as usize],
+                &drawing.vertices()[..plan.vertex_count],
                 "CatVertices",
             ) {
                 return false;
             }
-
             let bindings = CatFrame {
                 shared,
                 pass: self,
-                atlas_srv: &atlas_srv,
+                atlas_srv: &picture.view,
                 next,
             };
-            if let Some(slice) = plan.before {
-                shared.draw_indexed_triangles(
+            let quad = |atlas_srv, first| {
+                shared.bind_graphics(
                     &self.pipeline,
                     &self.plan.cat_vs,
                     &self.plan.cat_fs,
-                    &bindings,
-                    &self.indices,
-                    slice.index_count,
-                    slice.start_index,
+                    &CatFrame {
+                        atlas_srv,
+                        ..bindings
+                    },
                 );
-            }
+                unsafe { shared.context.DrawIndexed(4, first, 0) };
+            };
+            unsafe {
+                shared
+                    .context
+                    .IASetIndexBuffer(&self.quads, DXGI_FORMAT_R16_UINT, 0)
+            };
+            quad(&picture.view, 0);
+            quad(snow, 4);
             if let Some(ball) = plan.held_ball {
-                shared.with_base_instance(ball, || {
+                shared.with_base_instance(ball as u32, || {
                     shared.draw_strips(
                         &self.ball,
                         &self.plan.ball_vs,
@@ -639,18 +596,15 @@ mod sys {
                         1,
                     );
                 });
+                if let Some(front) = front {
+                    quad(&front.view, 8);
+                }
             }
-            if let Some(slice) = plan.after {
-                shared.draw_indexed_triangles(
-                    &self.pipeline,
-                    &self.plan.cat_vs,
-                    &self.plan.cat_fs,
-                    &bindings,
-                    &self.indices,
-                    slice.index_count,
-                    slice.start_index,
-                );
-            }
+            unsafe {
+                shared
+                    .context
+                    .IASetIndexBuffer(None::<&ID3D11Buffer>, DXGI_FORMAT_UNKNOWN, 0)
+            };
             true
         }
 
@@ -747,7 +701,7 @@ mod sys {
         use effects_core::visit::Visit;
         use effects_core::{CatCoat, DENSITIES, ObjectLayer};
         use effects_render::Snow;
-        use effects_render::cat::{Cat, Play};
+        use effects_render::cat::{Cat, Play, testing};
 
         use crate::scene::gpu::test_support::{
             create_offscreen_target, create_seed_pile_buffer, create_warp_device, readback_bgra,
@@ -762,12 +716,165 @@ mod sys {
         });
 
         #[test]
-        fn warp_real_captures_render_the_right_coat_and_snow_mask() {
-            use effects_core::cat::{Frame, Stage};
-            use effects_render::cat::FrameSet;
-            let Some(dir) = super::super::captures() else {
-                return;
+        fn she_looks_the_same_on_every_system() {
+            use super::Drawer;
+            use effects_render::cat::model::{Pen, Posed};
+
+            testing::require_cat_frames!();
+            let (device, context, _debug) = create_warp_device();
+            let mut scene = Scene::new(&device, &context).unwrap();
+            let shared = scene.cat_studio();
+            let mut posed = Posed::default();
+            let mut unused = Pen::ALL.to_vec();
+            let mut studio: Option<(CatCoat, effects_render::cat::FrameSet, Drawer)> = None;
+            for likeness in testing::likenesses() {
+                let coat = likeness.coat;
+                if studio.as_ref().is_some_and(|s| s.0 != coat) {
+                    studio = None;
+                }
+                let (_, frames, drawer) = studio.get_or_insert_with(|| {
+                    let frames = testing::load_coat(coat);
+                    let drawer = Drawer::new(shared, frames.mesh().unwrap()).unwrap();
+                    (coat, frames, drawer)
+                });
+                frames.still(likeness.pose, likeness.density, &mut posed);
+                drawer.draw(shared, likeness.density, &posed).unwrap();
+                let (picture, front) = drawer.pictures().unwrap();
+                let shown = if likeness.before_ball {
+                    front.unwrap()
+                } else {
+                    picture
+                };
+                let (bytes, size) = shown.read(shared);
+                likeness.check("windows", &bytes, size, true);
+                for (pen, _) in posed.strokes(likeness.before_ball) {
+                    unused.retain(|&p| p != pen);
+                }
+            }
+            assert_eq!(unused, [Pen::Shade]);
+        }
+
+        #[test]
+        fn warp_only_redraws_a_still_pose_when_its_density_changes() {
+            use effects_render::cat::model::pixels;
+            let (device, context, _debug) = create_warp_device();
+            let mut scene = Scene::new(&device, &context).unwrap();
+            let shared = scene.cat_studio();
+            let mut pass = super::Pass::new(&device).unwrap();
+            let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+            let mut desk = Desk::new(576., 324., &[]);
+            desk.set_cozy_box(true);
+            let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+            cat.set_frames(Some(testing::fixture_frames()));
+            for size in [0.8, 2.] {
+                cat.set_size(size);
+                snow.step_objects_with_cat(
+                    &mut desk,
+                    ObjectLayer::Moving,
+                    &[],
+                    0.,
+                    Some(0),
+                    Some(Play {
+                        cat: &mut cat,
+                        idle: IDLE,
+                        visit: &Visit::default(),
+                        plow: &Plow::default(),
+                    }),
+                );
+                assert_eq!(cat.place().size, size);
+                assert_eq!(desk.cat_size(), size);
+                assert_eq!(snow.params().cat_size, size as f32);
+                for scale in [1., 1.25, 1.5, 2.] {
+                    pass.prepare(shared, &mut cat, scale);
+                    let picture = pass.drawer.as_ref().unwrap().pictures().unwrap().0;
+                    let (bytes, dimensions) = picture.read(shared);
+                    assert_eq!(
+                        dimensions,
+                        pixels(2. * scale * size as f32).map(|n| n as usize)
+                    );
+                    assert_eq!(&bytes[..4], &[0; 4]);
+                    // A redundant draw would erase the mark, even if it produced identical pixels.
+                    picture.mark(shared);
+                    pass.prepare(shared, &mut cat, scale);
+                    let picture = pass.drawer.as_ref().unwrap().pictures().unwrap().0;
+                    assert_eq!(&picture.read(shared).0[..4], &[255; 4]);
+                }
+            }
+        }
+
+        #[test]
+        fn warp_replacing_the_device_keeps_her_coat_pose_and_place() {
+            use crate::scene::cat::KeptResident;
+            testing::require_cat_frames!();
+            let mut snow = Snow::new(WIDTH as f32, HEIGHT as f32, DENSITIES[0].1, 30.);
+            snow.set_power_scale(0.);
+            let params = *snow.step(&[], &[]);
+            let coat = CatCoat::Black;
+            let new = || Cat::sized(17, &snow, CatTiming::desktop(), 1.25);
+            let load = |scene: &mut Scene| {
+                for _ in 0..1000 {
+                    assert!(scene.load_cat(coat, new));
+                    if scene.cat.as_ref().unwrap().cat.drawing.mesh().is_some() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                panic!("the coat was never installed");
             };
+            let step = |cat: &mut Cat| {
+                cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+            };
+            let (device, context, _debug) = create_warp_device();
+            let mut first = Scene::new(&device, &context).unwrap();
+            load(&mut first);
+            let mut control = new();
+            control.set_frames(Some(testing::load_coat(coat)));
+            for _ in 0..24 {
+                step(&mut first.cat.as_mut().unwrap().cat);
+                step(&mut control);
+            }
+            let (_, rtv, _) = create_offscreen_target(&device, WIDTH, HEIGHT);
+            assert!(first.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+            let resident = first.cat.take().unwrap();
+            assert!(resident.cat.drawing.mesh().is_none());
+            let width = f64::from(WIDTH);
+            let mut kept = Some(KeptResident {
+                key: "screen".into(),
+                width,
+                resident,
+            });
+            drop(first);
+
+            let (device, context, _debug) = create_warp_device();
+            let mut restored = Scene::new(&device, &context).unwrap();
+            restored.cat = KeptResident::take_for(&mut kept, "screen", width);
+            load(&mut restored);
+            step(&mut control);
+            let resident = restored.cat.as_mut().unwrap();
+            step(&mut resident.cat);
+            assert_eq!(resident.coat, coat);
+            assert_eq!(resident.cat.size(), 1.25);
+            assert_eq!(resident.cat.state(), control.state());
+            assert_eq!(resident.cat.drawing.uniforms(), control.drawing.uniforms());
+            let pose = |cat: &Cat| cat.drawing.preview_frame().unwrap().0;
+            assert_eq!(pose(&resident.cat), pose(&control));
+
+            let mut uninterrupted = Scene::new(&device, &context).unwrap();
+            uninterrupted.update_cat(coat, || control, |_| {});
+            let (target, rtv, staging) = create_offscreen_target(&device, WIDTH, HEIGHT);
+            let render = |scene: &mut Scene| {
+                assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize)
+            };
+            let picture = render(&mut restored);
+            assert!(picture.iter().any(|&c| c > 0));
+            assert!(picture == render(&mut uninterrupted));
+        }
+
+        #[test]
+        fn warp_real_coats_and_snow_mask_are_drawn_in_order() {
+            use effects_core::cat::{Frame, Stage};
+            testing::require_cat_frames!();
             let (device, context, _debug) = create_warp_device();
             let (target, rtv, staging) = create_offscreen_target(&device, WIDTH, HEIGHT);
             let mut scene = Scene::new(&device, &context).unwrap();
@@ -783,11 +890,13 @@ mod sys {
                 pixels
             };
             let mut previous = None;
-            for (coat, file) in [
-                (CatCoat::Ginger, "ginger.mcat"),
-                (CatCoat::Black, "black.mcat"),
+            for coat in [
+                CatCoat::Ginger,
+                CatCoat::Black,
+                CatCoat::Grey,
+                CatCoat::White,
             ] {
-                let frames = FrameSet::parse(std::fs::read(dir.join(file)).unwrap()).unwrap();
+                let frames = testing::load_coat(coat);
                 scene.update_cat(
                     coat,
                     || Cat::new(17, &snow, CatTiming::default()),
@@ -798,7 +907,7 @@ mod sys {
                 );
                 let pixels = render(&mut scene);
                 if let Some(before) = previous {
-                    assert_ne!(pixels, before, "stale capture from the previous coat");
+                    assert!(pixels != before, "stale picture from the previous coat");
                 } else {
                     let warmth: i32 = pixels
                         .chunks_exact(4)
@@ -817,8 +926,8 @@ mod sys {
                     cat.drawing.update(&frame, HEIGHT as f32);
                 });
                 let snowy = render(&mut scene);
-                assert_ne!(snowy, pixels, "snow mask missing");
-                assert_eq!(render(&mut scene), snowy);
+                assert!(snowy != pixels, "snow mask missing");
+                assert!(render(&mut scene) == snowy);
                 previous = Some(pixels);
             }
         }
@@ -997,7 +1106,6 @@ mod tests {
         assert_eq!(offset_of!(Vertex, atlas), 8);
         assert_eq!(offset_of!(Vertex, opacity), 16);
         assert_eq!(offset_of!(Vertex, feather), 20);
-        assert_eq!(INDEX_BYTES, 2);
         assert_eq!(
             raw_buffer_elements(VERTEX_BUFFER_BYTES),
             (CAT_MAX_VERTICES * 6) as u32
@@ -1034,9 +1142,8 @@ mod tests {
             let mut cat = Cat::new(17, &snow, CatTiming::desktop());
             cat.set_frames(Some(frames));
             cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
-            let posed: [f32; 16] =
-                unsafe { std::ptr::read((&raw const cat.drawing.uniforms).cast()) };
-            assert_eq!(&posed[..2], &cat.drawing.uniforms.anchor);
+            let posed: [f32; 16] = unsafe { std::mem::transmute(cat.drawing.uniforms()) };
+            assert_eq!(&posed[..2], &cat.drawing.uniforms().anchor);
             assert_eq!(posed[2].to_bits(), DOCK as u32);
             assert_eq!(posed[3].to_bits(), DOCK as u32);
             assert_eq!(posed[4], 1.);
@@ -1087,48 +1194,16 @@ mod tests {
 
     #[test]
     fn cat_visibility_skip_conditions_and_draw_plan_match_metal() {
-        // Empty or oversized meshes are skipped before touching GPU buffers.
-        assert_eq!(plan_draw(0, 3, None), None);
-        assert_eq!(plan_draw(3, 0, None), None);
-        assert_eq!(plan_draw(CAT_MAX_VERTICES + 1, 3, None), None);
-        assert_eq!(plan_draw(3, CAT_MAX_INDICES + 1, None), None);
-
-        // Exact buffer capacity limits are accepted.
-        let max_plan = plan_draw(CAT_MAX_VERTICES, CAT_MAX_INDICES, None).expect("max capacity");
-        assert_eq!(max_plan.vertex_count, CAT_MAX_VERTICES as u32);
-        assert_eq!(max_plan.index_count, CAT_MAX_INDICES as u32);
-        assert_eq!(
-            max_plan.before,
-            Some(IndexedSlice {
-                index_count: CAT_MAX_INDICES as u32,
-                start_index: 0,
-            })
-        );
-        assert_eq!(max_plan.held_ball, None);
-        assert_eq!(max_plan.after, None);
-        assert_eq!(max_plan.grasp(), None);
-        assert_eq!(
-            vertex_upload_bytes(max_plan.vertex_count) as usize,
-            VERTEX_BUFFER_BYTES
-        );
-        assert_eq!(index_upload_bytes(max_plan.index_count), INDEX_BUFFER_BYTES);
-
-        // Held snowball splits indices into [0..split] + ball + [split..total].
-        let split = plan_draw(12, 18, Some((2, 12))).unwrap();
-        assert_eq!(split.before.unwrap().index_count, 12);
-        assert_eq!(
-            split.after.unwrap(),
-            IndexedSlice {
-                index_count: 6,
-                start_index: 12
-            }
-        );
-        assert_eq!(split.grasp(), Some(2));
+        assert!(plan_draw(0, None).is_none());
+        assert!(plan_draw(CAT_MAX_VERTICES + 1, None).is_none());
+        assert!(plan_draw(8, Some((2, 12))).is_none());
+        let full = plan_draw(12, Some((2, 12))).unwrap();
+        assert_eq!(full.vertex_count, CAT_MAX_VERTICES);
+        assert_eq!(full.held_ball, Some(2));
         for bad in [(BALLS, 12), (1, 19)] {
-            let plan = plan_draw(12, 18, Some(bad)).unwrap();
-            assert_eq!(plan.grasp(), None);
-            assert_eq!(plan.before.unwrap().index_count, 18);
-            assert_eq!(plan.after, None);
+            let plan = plan_draw(12, Some(bad)).unwrap();
+            assert_eq!(plan.held_ball, None);
+            assert_eq!(plan.vertex_count, 8);
         }
 
         // Real Resident lifecycle: unstepped cat is skipped; stepped cat produces valid mesh;
@@ -1155,14 +1230,9 @@ mod tests {
         assert_eq!(frame.state, State::Sit);
         let drawing = resident.cat.visible().expect("visible sitting cat");
         let drawn = plan_drawing(drawing).expect("valid sitting draw plan");
-        assert!(drawn.vertex_count > 0 && drawn.index_count > 0);
-        assert_eq!(drawn.index_count % 3, 0);
-        assert!(
-            drawing
-                .indices()
-                .iter()
-                .all(|&idx| usize::from(idx) < drawing.vertices().len())
-        );
+        assert_eq!(drawn.vertex_count, 8);
+        assert_eq!(drawn.held_ball, None);
+        assert_eq!(drawing.vertices().len(), drawn.vertex_count);
 
         // Pointer absent -> hit_target returns None; pointer near cat -> returns Some.
         assert!(
@@ -1359,36 +1429,34 @@ mod capture_tests {
         plow::Plow,
         visit::Visit,
     };
-    use effects_render::cat::FrameSet;
+    use effects_render::cat::{FrameSet, testing};
     use effects_render::{Snow, cat::Play};
 
     #[test]
-    fn real_coats_have_distinct_pixels_and_support_the_same_draw_plan() {
-        let Some(dir) = captures() else { return };
+    fn real_coats_have_distinct_pigments_and_support_the_same_draw_plan() {
+        testing::require_cat_frames!();
         let snow = Snow::new(256., 144., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-        let mut bodies = Vec::new();
-        assert_eq!(FrameSet::SIZE, [224, 432]);
-        for name in ["ginger", "grey", "black", "white"] {
-            cat.set_frames(FrameSet::parse(
-                std::fs::read(dir.join(format!("{name}.mcat"))).unwrap(),
-            ));
+        let mut pigments = Vec::new();
+        assert_eq!(FrameSet::SIZE, [224, 144]);
+        for coat in [
+            CatCoat::Ginger,
+            CatCoat::Grey,
+            CatCoat::Black,
+            CatCoat::White,
+        ] {
+            cat.set_frames(Some(testing::load_coat(coat)));
             cat.step(&snow, None, &Visit::default(), &Plow::default());
             let drawing = cat.visible().unwrap();
-            let (_, pixels) = drawing.preview_frame().unwrap();
-            assert_eq!(pixels.len(), 224 * 144 * 4 * 2);
-            let (body, mask) = pixels.split_at(pixels.len() / 2);
-            let (edges, over) = effects_render::premultiplied_check(body);
-            assert!(edges > 0 && over == 0);
-            assert!(!bodies.iter().any(|prev| prev == body));
-            bodies.push(body.to_vec());
+            let sheet = &drawing.mesh().unwrap().sheet.levels[0];
+            assert!(!pigments.contains(sheet));
+            pigments.push(sheet.clone());
+            let (_, mask) = drawing.preview_frame().unwrap();
+            assert_eq!(mask.len(), 224 * 144 * 4);
             assert!(mask.chunks_exact(4).any(|p| p[3] > 0));
             assert!(drawing.vertices()[4..8].iter().all(|v| v.feather == 1.));
             let plan = plan_drawing(drawing).unwrap();
-            assert_eq!(
-                (plan.vertex_count, plan.index_count, plan.grasp()),
-                (8, 12, None)
-            );
+            assert_eq!((plan.vertex_count, plan.held_ball), (8, None));
         }
         cat.set_frames(None);
         assert!(cat.visible().is_none());
@@ -1406,9 +1474,10 @@ mod capture_tests {
         cat.set_frames(Some(frames));
         let mut desk = Desk::new(576., 324., &[]);
         let mut held = 0;
+        let mut posed = effects_render::cat::model::Posed::default();
         for tick in 0..360 {
             if tick == 1 {
-                let x = f64::from(cat.drawing.uniforms.anchor[0]) + 66.;
+                let x = f64::from(cat.drawing.uniforms().anchor[0]) + 66.;
                 desk.add(x);
                 assert!(desk.grab([x, 316.], 0.));
                 desk.drag([x + 10.5, 308.1], 0.1);
@@ -1430,21 +1499,26 @@ mod capture_tests {
             );
             let drawing = cat.visible().unwrap();
             let plan = plan_drawing(drawing).unwrap();
-            assert_eq!(plan.grasp(), desk.grasp_index());
-            if plan.grasp().is_some() {
+            assert_eq!(plan.held_ball, desk.grasp_index());
+            if plan.held_ball.is_some() {
                 held += 1;
                 assert_eq!(cat.state(), State::Hug);
-                assert_eq!(drawing.preview_frame().unwrap().1.len(), 224 * 432 * 4);
-                assert_eq!(plan.before.unwrap().index_count, 12);
-                let paws = plan.after.unwrap();
-                assert_eq!((paws.start_index, paws.index_count), (12, 6));
+                assert_eq!(drawing.preview_frame().unwrap().1.len(), 224 * 144 * 4);
+                assert_eq!(plan.vertex_count, 12);
+                drawing.pose(2., &mut posed).unwrap();
+                assert!(posed.view(true).is_some());
                 assert_eq!(snow.params().ball_count, 1);
                 assert_eq!(snow.params().held_balls, 0);
+                cat.set_size(1.5);
+                assert_eq!((cat.size(), desk.cat_size()), (1., 1.));
             } else if held > 0 {
-                assert_eq!(plan.index_count, 12);
-                break;
+                assert_eq!(plan.vertex_count, 8);
+                if cat.size() == 1.5 {
+                    break;
+                }
             }
         }
+        assert_eq!((cat.size(), desk.cat_size()), (1.5, 1.5));
         let release_ms = CatTiming::desktop()
             .clip(State::Hug)
             .markers

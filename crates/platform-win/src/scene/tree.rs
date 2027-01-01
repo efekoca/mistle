@@ -665,7 +665,7 @@ mod sys {
             let tree = draw(&|scene| {
                 scene.set_tree(FULL, &TreeGifts::default(), at, 1.0, 2.0, false);
             });
-            let cozy_box = draw(&|scene| scene.set_cozy_box(at, false, false));
+            let cozy_box = draw(&|scene| scene.set_cozy_box(at, 1., false, false));
             let rows = |from: usize, to: usize| from * WIDTH * 4..to * WIDTH * 4;
             let surface = HEIGHT - SNOW;
             for (name, both) in [("The tree", tree), ("The box", cozy_box)] {
@@ -765,19 +765,19 @@ mod sys {
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert_eq!(cleared, blank);
 
-            scene.set_cozy_box(Some([96., 232.]), false, false);
+            scene.set_cozy_box(Some([96., 232.]), 1., false, false);
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             let empty_box =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert_ne!(empty_box, blank);
             assert_eq!(effects_render::premultiplied_check(&empty_box).1, 0);
-            scene.set_cozy_box(Some([96., 232.]), true, false);
+            scene.set_cozy_box(Some([96., 232.]), 1., true, false);
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             assert_eq!(
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize),
                 empty_box
             );
-            scene.set_cozy_box(None, false, false);
+            scene.set_cozy_box(None, 1., false, false);
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             assert_eq!(
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize),
@@ -812,12 +812,16 @@ mod tests {
             assert!(layer.chunks_exact(4).any(|p| p[3] == 255));
             assert_eq!(effects_render::premultiplied_check(layer).1, 0);
         }
-        for front in [false, true] {
-            let empty = CozyBox::new([300.5, 478.], false, front);
-            let nested = CozyBox::new([300.5, 478.], true, front);
+        for (scale, front) in [(1., false), (1., true), (0.8, false), (2., true)] {
+            let empty = CozyBox::new([300.5, 478.], scale, false, front);
+            let nested = CozyBox::new([300.5, 478.], scale, true, front);
             assert!(empty.layers(true).is_empty());
             for (i, sprite) in empty.layers(false).iter().enumerate() {
-                assert_eq!(sprite.origin, [248.5, 440.]);
+                assert_eq!(
+                    sprite.origin,
+                    [300.5 - 52. * scale, 478. - 38. * scale].map(|v| v as f32)
+                );
+                assert_eq!(sprite.scale, scale as f32);
                 assert_eq!(sprite.size, [108., 41.]);
                 assert_eq!(sprite.tile, [0., 41. * i as f32]);
                 assert_eq!(sprite.glow, f32::from(front));

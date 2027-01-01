@@ -9,17 +9,16 @@ use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
 use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
-    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
-    D3D11_SRV_DIMENSION_BUFFEREX, D3D11_SRV_DIMENSION_TEXTURE2D,
-    D3D11_SRV_DIMENSION_TEXTURE2DARRAY, ID3DBlob, ID3DInclude,
+    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D11_SRV_DIMENSION_BUFFEREX,
+    D3D11_SRV_DIMENSION_TEXTURE2D, D3D11_SRV_DIMENSION_TEXTURE2DARRAY, ID3DBlob, ID3DInclude,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_INDEX_BUFFER, D3D11_BIND_RENDER_TARGET,
-    D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_UNORDERED_ACCESS, D3D11_BLEND, D3D11_BLEND_BLEND_FACTOR,
-    D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BOX,
-    D3D11_BUFFER_DESC, D3D11_BUFFER_UAV, D3D11_BUFFER_UAV_FLAG_RAW, D3D11_BUFFEREX_SRV,
-    D3D11_BUFFEREX_SRV_FLAG_RAW, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_ALWAYS,
-    D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE,
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_BIND_UNORDERED_ACCESS, D3D11_BLEND, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_DESC,
+    D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BOX, D3D11_BUFFER_DESC,
+    D3D11_BUFFER_UAV, D3D11_BUFFER_UAV_FLAG_RAW, D3D11_BUFFEREX_SRV, D3D11_BUFFEREX_SRV_FLAG_RAW,
+    D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_NEVER,
+    D3D11_CPU_ACCESS_READ, D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE,
     D3D11_DEFAULT_STENCIL_READ_MASK, D3D11_DEFAULT_STENCIL_WRITE_MASK, D3D11_DEPTH_STENCIL_DESC,
     D3D11_DEPTH_STENCILOP_DESC, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_FILL_SOLID,
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FLOAT32_MAX, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ,
@@ -37,8 +36,8 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11UnorderedAccessView, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16_UINT,
-    DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_TYPELESS,
+    DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::core::PCSTR;
@@ -287,11 +286,21 @@ impl Shared {
         }
     }
 
-    fn bind_graphics<R: Copy>(
+    pub(super) fn bind_graphics<R: Copy>(
         &self,
         pipeline: &GraphicsPipeline,
         vs: &StageBindings<R>,
         ps: &StageBindings<R>,
+        resources: &impl BindResources<R>,
+    ) {
+        self.bind_vertex(&pipeline.vs, vs, resources);
+        self.bind_pixel(&pipeline.ps, ps, resources);
+    }
+
+    pub(super) fn bind_vertex<R: Copy>(
+        &self,
+        shader: &ID3D11VertexShader,
+        vs: &StageBindings<R>,
         resources: &impl BindResources<R>,
     ) {
         let mut vs_cbvs: [Option<ID3D11Buffer>; MAX_CBV_SLOTS] = [const { None }; MAX_CBV_SLOTS];
@@ -307,6 +316,25 @@ impl Shared {
             vs_srvs[b.register as usize] = resources.srv(b.resource);
         }
 
+        unsafe {
+            self.context.VSSetShader(shader, None);
+            if vs_cbv_count > 0 {
+                self.context
+                    .VSSetConstantBuffers(0, Some(&vs_cbvs[..vs_cbv_count]));
+            }
+            if vs_srv_count > 0 {
+                self.context
+                    .VSSetShaderResources(0, Some(&vs_srvs[..vs_srv_count]));
+            }
+        }
+    }
+
+    pub(super) fn bind_pixel<R: Copy>(
+        &self,
+        shader: &ID3D11PixelShader,
+        ps: &StageBindings<R>,
+        resources: &impl BindResources<R>,
+    ) {
         let mut ps_cbvs: [Option<ID3D11Buffer>; MAX_CBV_SLOTS] = [const { None }; MAX_CBV_SLOTS];
         let ps_cbv_count = ps.cbv_slots();
         for b in &ps.cbvs {
@@ -328,16 +356,7 @@ impl Shared {
         }
 
         unsafe {
-            self.context.VSSetShader(&pipeline.vs, None);
-            self.context.PSSetShader(&pipeline.ps, None);
-            if vs_cbv_count > 0 {
-                self.context
-                    .VSSetConstantBuffers(0, Some(&vs_cbvs[..vs_cbv_count]));
-            }
-            if vs_srv_count > 0 {
-                self.context
-                    .VSSetShaderResources(0, Some(&vs_srvs[..vs_srv_count]));
-            }
+            self.context.PSSetShader(shader, None);
             if ps_cbv_count > 0 {
                 self.context
                     .PSSetConstantBuffers(0, Some(&ps_cbvs[..ps_cbv_count]));
@@ -368,36 +387,6 @@ impl Shared {
         self.bind_graphics(pipeline, vs, ps, resources);
         unsafe {
             self.context.DrawInstanced(vertices, instances, 0, 0);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_indexed_triangles<R: Copy>(
-        &self,
-        pipeline: &GraphicsPipeline,
-        vs: &StageBindings<R>,
-        ps: &StageBindings<R>,
-        resources: &impl BindResources<R>,
-        indices: &ID3D11Buffer,
-        index_count: u32,
-        start_index: u32,
-    ) {
-        if index_count == 0 {
-            return;
-        }
-        self.bind_graphics(pipeline, vs, ps, resources);
-        // Restore triangle-strip topology immediately so mid-pass ball draws and later passes keep
-        // the `begin_transparent_pass` invariant.
-        unsafe {
-            self.context
-                .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            self.context
-                .IASetIndexBuffer(indices, DXGI_FORMAT_R16_UINT, 0);
-            self.context.DrawIndexed(index_count, start_index, 0);
-            self.context
-                .IASetIndexBuffer(None::<&ID3D11Buffer>, DXGI_FORMAT_UNKNOWN, 0);
-            self.context
-                .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         }
     }
 
@@ -735,6 +724,11 @@ impl Scene {
     }
 
     #[cfg(test)]
+    pub(super) fn cat_studio(&mut self) -> &mut Shared {
+        &mut self.shared
+    }
+
+    #[cfg(test)]
     pub(super) fn has_cat_gpu(&self) -> bool {
         self.cat_gpu.is_ready()
     }
@@ -755,13 +749,13 @@ impl Scene {
 
     /// Removes the resident cat from this display's scene.
     pub fn remove_cat(&mut self) {
-        self.set_cozy_box(None, false, false);
+        self.set_cozy_box(None, 1., false, false);
         if self.cat.take().is_some() {
             crate::purr::OUTPUT.stop();
         }
         if let LazyPass::Ready(pass) = &mut self.cat_gpu {
             pass.discard_pending_beds();
-            pass.clear_texture();
+            pass.clear_portrait();
         }
     }
 
@@ -799,6 +793,11 @@ impl Scene {
         let resident = self
             .cat
             .get_or_insert_with(|| Box::new(cat::Resident::new(coat, create())));
+        if resident.coat != coat
+            && let LazyPass::Ready(pass) = &mut self.cat_gpu
+        {
+            pass.clear_portrait();
+        }
         resident.coat = coat;
         step(&mut resident.cat);
     }
@@ -818,7 +817,7 @@ impl Scene {
             Load::Installed => {
                 r.coat = coat;
                 if let LazyPass::Ready(pass) = &mut self.cat_gpu {
-                    pass.clear_texture();
+                    pass.clear_portrait();
                 }
                 true
             }
@@ -905,11 +904,18 @@ impl Scene {
         self.shatter = shatter::FrameData::from_frame(frame);
     }
 
-    pub fn set_cozy_box(&mut self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+    pub fn set_cozy_box(
+        &mut self,
+        base: Option<[f64; 2]>,
+        scale: f64,
+        inside: bool,
+        foreground: bool,
+    ) {
         if base.is_none() && self.cozy_box.is_some() {
             self.cozy_box_gpu = LazyPass::Empty;
         }
-        self.cozy_box = base.map(|at| effects_render::atlas::CozyBox::new(at, inside, foreground));
+        self.cozy_box =
+            base.map(|at| effects_render::atlas::CozyBox::new(at, scale, inside, foreground));
     }
 
     /// Sets the decorated desktop tree for subsequent frames. Scale is about the bottom centre in
@@ -1293,20 +1299,26 @@ impl Scene {
         self.unseen.tree = !pass.draw(&self.shared, next, frame);
     }
 
-    fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
-        let Some(resident) = self.cat.as_mut() else {
-            return false;
-        };
+    fn draw_cat_alone(&mut self, scale: f32) -> Option<cat::DrawPlan> {
+        let resident = self.cat.as_mut()?;
+        let plan = cat::plan_drawing(resident.cat.visible()?)?;
         let shared = &mut self.shared;
-        let Some(pass) = self
+        if let Some(pass) = self
             .cat_gpu
             .get_or_init("cat", || cat::Pass::new(&shared.device))
-        else {
+        {
+            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+            shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+            pass.prepare(shared, &mut resident.cat, scale);
+        }
+        Some(plan)
+    }
+
+    fn draw_cat(&self, next: usize, plan: cat::DrawPlan) -> bool {
+        let (Some(resident), Some(pass)) = (&self.cat, self.cat_gpu.as_ref()) else {
             return false;
         };
-        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-        shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-        pass.draw(shared, next, resident, plan)
+        pass.draw(&self.shared, next, &resident.cat, plan)
     }
 
     fn visitor_pass(&mut self) -> Option<(&mut visitor::Pass, &Shared)> {
@@ -1452,6 +1464,7 @@ impl Scene {
         let ran_granular = self.simulate(params, copies, next);
         let visitor = self.prepare_visitor(params, next, [width, height]);
 
+        let cat = self.draw_cat_alone(width as f32 / params.screen[0]);
         self.shared.begin_transparent_pass(rtv, width, height);
         self.unseen = Unseen::default();
 
@@ -1505,11 +1518,7 @@ impl Scene {
             } else {
                 false
             };
-        let cat = self
-            .cat
-            .as_ref()
-            .and_then(|r| cat::plan_drawing(r.cat.visible()?));
-        let grasp = cat.and_then(cat::DrawPlan::grasp).map_or(0, |i| 1 << i);
+        let grasp = cat.and_then(|plan| plan.held_ball).map_or(0, |i| 1 << i);
         let inside = self.cozy_box.is_some_and(|frame| frame.inside);
         let mut drew_cat = false;
         if let Some(frame) = self.cozy_box {
@@ -1688,16 +1697,10 @@ pub(super) fn compile_graphics(
     vs_name: &str,
     ps_name: &str,
 ) -> Result<GraphicsPipeline, String> {
-    let vs_entry =
-        shaders::entry_point(vs_name).ok_or_else(|| format!("missing shader {vs_name}"))?;
-    let ps_entry =
-        shaders::entry_point(ps_name).ok_or_else(|| format!("missing shader {ps_name}"))?;
-    if vs_entry.stage != Stage::Vertex || ps_entry.stage != Stage::Fragment {
-        return Err(format!("stage mismatch for ({vs_name}, {ps_name})"));
-    }
-    let vs_bytes = shaders::compile(vs_entry)?;
-    let ps_bytes = shaders::compile(ps_entry)?;
-    create_graphics_pipeline(device, vs_name, &vs_bytes, ps_name, &ps_bytes)
+    Ok(GraphicsPipeline {
+        vs: compile_vertex(device, vs_name)?,
+        ps: compile_pixel(device, ps_name)?,
+    })
 }
 
 pub(super) fn compile_graphics_with_base_instance(
@@ -1707,35 +1710,49 @@ pub(super) fn compile_graphics_with_base_instance(
 ) -> Result<GraphicsPipeline, String> {
     let vs_entry =
         shaders::entry_point(vs_name).ok_or_else(|| format!("missing shader {vs_name}"))?;
-    let ps_entry =
-        shaders::entry_point(ps_name).ok_or_else(|| format!("missing shader {ps_name}"))?;
-    if vs_entry.stage != Stage::Vertex || ps_entry.stage != Stage::Fragment {
-        return Err(format!("stage mismatch for ({vs_name}, {ps_name})"));
-    }
     let (_, patched_vs) = inject_base_instance_hlsl(vs_entry)?;
     let vs_bytes = compile_hlsl_vertex(vs_entry.wgsl_name, vs_entry.hlsl_name, &patched_vs)?;
-    let ps_bytes = shaders::compile(ps_entry)?;
-    create_graphics_pipeline(device, vs_name, &vs_bytes, ps_name, &ps_bytes)
+    Ok(GraphicsPipeline {
+        vs: create_vertex(device, vs_name, &vs_bytes)?,
+        ps: compile_pixel(device, ps_name)?,
+    })
 }
 
-fn create_graphics_pipeline(
+pub(super) fn compile_vertex(
     device: &ID3D11Device,
-    vs_name: &str,
-    vs_bytes: &[u8],
-    ps_name: &str,
-    ps_bytes: &[u8],
-) -> Result<GraphicsPipeline, String> {
-    let mut vs = None;
-    unsafe { device.CreateVertexShader(vs_bytes, None::<&ID3D11ClassLinkage>, Some(&mut vs)) }
-        .map_err(|e| format!("CreateVertexShader({vs_name}): {e}"))?;
-    let mut ps = None;
-    unsafe { device.CreatePixelShader(ps_bytes, None::<&ID3D11ClassLinkage>, Some(&mut ps)) }
-        .map_err(|e| format!("CreatePixelShader({ps_name}): {e}"))?;
+    name: &str,
+) -> Result<ID3D11VertexShader, String> {
+    let entry = shaders::entry_point(name).ok_or_else(|| format!("missing shader {name}"))?;
+    if entry.stage != Stage::Vertex {
+        return Err(format!("shader {name} is not a vertex shader"));
+    }
+    create_vertex(device, name, &shaders::compile(entry)?)
+}
 
-    Ok(GraphicsPipeline {
-        vs: vs.ok_or_else(|| format!("CreateVertexShader({vs_name}) returned null"))?,
-        ps: ps.ok_or_else(|| format!("CreatePixelShader({ps_name}) returned null"))?,
-    })
+fn create_vertex(
+    device: &ID3D11Device,
+    name: &str,
+    bytes: &[u8],
+) -> Result<ID3D11VertexShader, String> {
+    let mut vs = None;
+    unsafe { device.CreateVertexShader(bytes, None::<&ID3D11ClassLinkage>, Some(&mut vs)) }
+        .map_err(|e| format!("CreateVertexShader({name}): {e}"))?;
+    vs.ok_or_else(|| format!("CreateVertexShader({name}) returned null"))
+}
+
+pub(super) fn compile_pixel(
+    device: &ID3D11Device,
+    name: &str,
+) -> Result<ID3D11PixelShader, String> {
+    let entry = shaders::entry_point(name).ok_or_else(|| format!("missing shader {name}"))?;
+    if entry.stage != Stage::Fragment {
+        return Err(format!("shader {name} is not a pixel shader"));
+    }
+    let bytes = shaders::compile(entry)?;
+    let mut ps = None;
+    unsafe { device.CreatePixelShader(&bytes, None::<&ID3D11ClassLinkage>, Some(&mut ps)) }
+        .map_err(|e| format!("CreatePixelShader({name}): {e}"))?;
+    ps.ok_or_else(|| format!("CreatePixelShader({name}) returned null"))
 }
 
 fn compile_hlsl_vertex(name: &str, entry_point: &str, source: &str) -> Result<Vec<u8>, String> {
@@ -1865,25 +1882,9 @@ pub(super) fn create_raw_buffer(
         .map_err(|e| format!("CreateUnorderedAccessView({byte_width}B): {e}"))?;
     let uav = uav.ok_or_else(|| "CreateUnorderedAccessView returned null".to_owned())?;
 
-    let srv = if with_srv {
-        let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R32_TYPELESS,
-            ViewDimension: D3D11_SRV_DIMENSION_BUFFEREX,
-            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                BufferEx: D3D11_BUFFEREX_SRV {
-                    FirstElement: 0,
-                    NumElements: elements,
-                    Flags: D3D11_BUFFEREX_SRV_FLAG_RAW.0 as u32,
-                },
-            },
-        };
-        let mut view = None;
-        unsafe { device.CreateShaderResourceView(&buffer, Some(&srv_desc), Some(&mut view)) }
-            .map_err(|e| format!("CreateShaderResourceView({byte_width}B): {e}"))?;
-        Some(view.ok_or_else(|| "CreateShaderResourceView returned null".to_owned())?)
-    } else {
-        None
-    };
+    let srv = with_srv
+        .then(|| raw_srv(device, &buffer, byte_width, "raw"))
+        .transpose()?;
 
     Ok(RawBuffer { buffer, uav, srv })
 }
@@ -1906,6 +1907,16 @@ pub(super) fn create_dynamic_raw_srv_buffer(
         .map_err(|e| format!("CreateBuffer({label} {byte_width}B): {e}"))?;
     let buffer = buffer.ok_or_else(|| format!("CreateBuffer({label}) returned null"))?;
 
+    let srv = raw_srv(device, &buffer, byte_width, label)?;
+    Ok((buffer, srv))
+}
+
+pub(super) fn raw_srv(
+    device: &ID3D11Device,
+    buffer: &ID3D11Buffer,
+    byte_width: usize,
+    label: &str,
+) -> Result<ID3D11ShaderResourceView, String> {
     let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R32_TYPELESS,
         ViewDimension: D3D11_SRV_DIMENSION_BUFFEREX,
@@ -1918,29 +1929,9 @@ pub(super) fn create_dynamic_raw_srv_buffer(
         },
     };
     let mut srv = None;
-    unsafe { device.CreateShaderResourceView(&buffer, Some(&srv_desc), Some(&mut srv)) }
+    unsafe { device.CreateShaderResourceView(buffer, Some(&srv_desc), Some(&mut srv)) }
         .map_err(|e| format!("CreateShaderResourceView({label}): {e}"))?;
-    let srv = srv.ok_or_else(|| format!("CreateShaderResourceView({label}) returned null"))?;
-    Ok((buffer, srv))
-}
-
-pub(super) fn create_dynamic_index_buffer(
-    device: &ID3D11Device,
-    byte_width: usize,
-    label: &str,
-) -> Result<ID3D11Buffer, String> {
-    let desc = D3D11_BUFFER_DESC {
-        ByteWidth: byte_width as u32,
-        Usage: D3D11_USAGE_DYNAMIC,
-        BindFlags: D3D11_BIND_INDEX_BUFFER.0 as u32,
-        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-        MiscFlags: 0,
-        StructureByteStride: 0,
-    };
-    let mut buffer = None;
-    unsafe { device.CreateBuffer(&desc, None, Some(&mut buffer)) }
-        .map_err(|e| format!("CreateBuffer({label} {byte_width}B): {e}"))?;
-    buffer.ok_or_else(|| format!("CreateBuffer({label}) returned null"))
+    srv.ok_or_else(|| format!("CreateShaderResourceView({label}) returned null"))
 }
 
 pub(super) fn create_staging_buffer(

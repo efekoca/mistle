@@ -712,6 +712,7 @@ mod tests {
                 cat_enabled: None,
                 cozy_box: None,
                 cat_purr: None,
+                cat_size: None,
                 cat_coat: None,
                 cat_name: None,
                 cat_default_name: None,

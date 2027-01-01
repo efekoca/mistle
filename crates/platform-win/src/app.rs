@@ -178,6 +178,7 @@ struct SnowConfig {
     cat_enabled: bool,
     cozy_box: bool,
     cat_purr: bool,
+    cat_size: f64,
     cat_coat: CatCoat,
     surprises: bool,
     pub tree_gifts: TreeGifts,
@@ -1532,6 +1533,7 @@ impl SettingsStore {
             cat_enabled,
             cozy_box: cat_enabled && settings.cozy_box(),
             cat_purr: cat_enabled && settings.cat_purr(),
+            cat_size: f64::from(settings.cat_size()) / 100.,
             cat_coat: settings.cat_coat(),
             surprises: self.is_saving() && system.power.allows_surprises(),
             tree_gifts: self.tree_gifts,
@@ -1787,6 +1789,7 @@ impl StateInputs<'_> {
             cat_enabled: cat_available.then(|| s.cat_enabled()),
             cozy_box: cat_available.then(|| s.cozy_box()),
             cat_purr: cat_available.then(|| s.cat_purr()),
+            cat_size: cat_available.then(|| s.cat_size()),
             cat_coat: cat_available.then(|| s.cat_coat()),
             cat_name: cat_available.then(|| s.cat_name().to_owned()),
             cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
@@ -7916,6 +7919,39 @@ mod tests {
     }
 
     #[test]
+    fn cat_size_is_saved_reported_and_sent_to_the_renderer() {
+        let dir = std::env::temp_dir().join(format!("mistle-win-cat-size-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut store = SettingsStore::open(Settings::default(), Some(path.clone()));
+        let now = Clock::new(UNIX_EPOCH, None);
+        assert_eq!(
+            state_inputs(&store).build_with_cat(true).cat_size,
+            Some(100)
+        );
+        for percent in [80, 125, 200] {
+            store
+                .apply_command(&Command::SetCatSize { percent }, now, None)
+                .unwrap();
+            assert_eq!(Settings::load(&path).cat_size(), percent);
+            assert_eq!(
+                state_inputs(&store).build_with_cat(true).cat_size,
+                Some(percent)
+            );
+            let config = store.snow_config_with_cat(SystemState::default(), true);
+            assert_eq!(config.cat_size, f64::from(percent) / 100.);
+        }
+        for percent in [79, 201] {
+            assert!(
+                store
+                    .apply_command(&Command::SetCatSize { percent }, now, None)
+                    .is_err()
+            );
+            assert_eq!(Settings::load(&path).cat_size(), 200);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn unavailable_captures_omit_cat_controls_without_changing_settings() {
         let settings = Settings {
             cat_enabled: Some(true),
@@ -7929,6 +7965,7 @@ mod tests {
         let line = Message::State(Box::new(state)).line();
         assert!(!line.contains("cozy_box"));
         assert!(!line.contains("cat_purr"));
+        assert!(!line.contains("cat_size"));
         assert!(!line.contains("cat_enabled") && !line.contains("cat_coat"));
         assert!(!line.contains("cat_name") && !line.contains("cat_default_name"));
         let state = state_inputs(&store).build_with_cat(true);

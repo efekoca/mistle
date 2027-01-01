@@ -247,7 +247,18 @@ mod tests {
 
     #[test]
     fn every_mac_entry_point_is_translated_with_matching_stage() {
-        for &(name, stage) in MAC_ENTRY_POINTS {
+        use effects_render::cat::model::Pen;
+        let mut expected = MAC_ENTRY_POINTS.to_vec();
+        for pen in Pen::ALL {
+            let nib = pen.nib();
+            expected.push((nib.vertex, Stage::Vertex));
+            if let Some(fragment) = nib.fragment {
+                expected.push((fragment, Stage::Fragment));
+            }
+        }
+        expected.sort_by_key(|&(name, _)| name);
+        expected.dedup();
+        for &(name, stage) in &expected {
             let ep = entry_point(name).unwrap_or_else(|| panic!("missing entry point {name}"));
             assert_eq!(ep.stage, stage, "stage mismatch for {name}");
             assert!(!ep.hlsl_name.is_empty(), "empty HLSL name for {name}");
@@ -255,7 +266,7 @@ mod tests {
         }
         assert_eq!(
             ENTRY_POINTS.len(),
-            MAC_ENTRY_POINTS.len(),
+            expected.len(),
             "unexpected extra or missing entry points"
         );
         assert!(entry_point("no_such_entry_point").is_none());

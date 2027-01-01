@@ -105,7 +105,7 @@ impl Desktop {
         );
         for _ in 0..180 {
             if self.tick(false) == State::Stand {
-                assert_eq!(self.resident.cat.drawing.uniforms.anchor, [224., 152.]);
+                assert_eq!(self.resident.cat.drawing.uniforms().anchor, [224., 152.]);
                 return window;
             }
         }
@@ -179,7 +179,7 @@ fn dragging_then_closing_preserves_the_hit_target_through_the_fade() {
         for _ in 0..hz / 15 {
             game.tick(false);
         }
-        let y = game.resident.cat.drawing.uniforms.anchor[1];
+        let y = game.resident.cat.drawing.uniforms().anchor[1];
         let area = game.hover([x, y.into()]);
         assert!(effects_render::faded_at(
             game.snow.params(),
@@ -188,7 +188,7 @@ fn dragging_then_closing_preserves_the_hit_target_through_the_fade() {
         for _ in 0..hz * 2 {
             game.tick(false);
         }
-        assert_eq!(game.resident.cat.drawing.uniforms.anchor[1], 324.);
+        assert_eq!(game.resident.cat.drawing.uniforms().anchor[1], 324.);
         assert_eq!(game.snow.params().fade, 0.);
     }
 }
@@ -215,7 +215,7 @@ fn window_snow_lifts_the_target_and_resize_preserves_the_paw_position() {
         let state = game.tick(true);
         walked |= state == State::Walk;
         turned |= state == State::Turn;
-        let [x, y] = game.resident.cat.drawing.uniforms.anchor;
+        let [x, y] = game.resident.cat.drawing.uniforms().anchor;
         assert!((172. ..=396.).contains(&x));
         assert_eq!(y, 132.);
     }
@@ -267,7 +267,7 @@ fn minimising_cloaking_or_covering_the_edge_drops_the_cat() {
                 .upper_slot(),
             DOCK
         );
-        assert_eq!(game.resident.cat.drawing.uniforms.anchor[1], 296.);
+        assert_eq!(game.resident.cat.drawing.uniforms().anchor[1], 296.);
     }
 }
 

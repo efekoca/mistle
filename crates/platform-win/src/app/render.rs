@@ -934,7 +934,7 @@ impl RenderState {
                     } else if self.config.cozy_box && !next.cozy_box {
                         for mon in &mut self.monitors {
                             if let Some(scene) = &mut mon.scene {
-                                scene.set_cozy_box(None, false, false);
+                                scene.set_cozy_box(None, 1., false, false);
                             }
                         }
                     }
@@ -1753,8 +1753,13 @@ impl RenderState {
                     && cat_owner == Some(screen_index)
                     && !pausing
                     && !scene.load_cat(self.config.cat_coat, || {
-                        cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default())
-                            .arriving(&mon.snow)
+                        cat::Cat::sized(
+                            now_secs.to_bits(),
+                            &mon.snow,
+                            CatTiming::default(),
+                            self.config.cat_size,
+                        )
+                        .arriving(&mon.snow)
                     })
                 {
                     self.config.cat_enabled = false;
@@ -1790,6 +1795,7 @@ impl RenderState {
                                     });
                                     resident_cat.set_local_hour(hour);
                                     resident_cat.set_purr(self.config.cat_purr);
+                                    resident_cat.set_size(self.config.cat_size);
                                     resident_cat.limit_window_perches(
                                         mon.monitor.perch_area(),
                                         &self.global_snapshot.no_perch,
@@ -1825,7 +1831,12 @@ impl RenderState {
                             });
                             let inside = scene.cat_in_box();
                             let front = desk.cozy_box_front(layer, inside);
-                            scene.set_cozy_box(desk.cozy_box_base(), inside, front);
+                            scene.set_cozy_box(
+                                desk.cozy_box_base(),
+                                desk.cat_size(),
+                                inside,
+                                front,
+                            );
                             scene.set_snowmen(desk.snowman_heads(), style);
                             (tree, desk.tree_base(), desk.tree_scale(), changed_event)
                         });
