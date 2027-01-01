@@ -470,45 +470,17 @@ fn gpu_shatter_heap_bounds_shrink_to_zero_after_sweeping_floor_dock_and_windows(
     }
 
     // Sweep every pile clean in passes until all debris has landed and been cleared.
-    let sweep_surface =
-        |stage: &mut ShatterStage, desk: &mut Desk, x0: f64, x1: f64, y: f64, now: &mut f64| {
-            stage.snow.hide_pointer();
-            *now += 1.0 / 60.0;
-            stage.step_and_render(
-                desk,
-                SnowmanStyle::TopHat,
-                ObjectLayer::Moving,
-                &windows,
-                *now,
-            );
-            stage.snow.set_pointer(*now, [x0, y]);
-            *now += 1.0 / 60.0;
-            stage.step_and_render(
-                desk,
-                SnowmanStyle::TopHat,
-                ObjectLayer::Moving,
-                &windows,
-                *now,
-            );
-            // Cross the ends of each surface in one pass so this clears the
-            // shattered snow without starting a ball on the pile.
-            *now += 1.0 / 60.0;
-            stage.snow.set_pointer(*now, [x1, y]);
-            stage.step_and_render(
-                desk,
-                SnowmanStyle::TopHat,
-                ObjectLayer::Moving,
-                &windows,
-                *now,
-            );
-            assert_eq!(stage.snow.params().gather_slot, SLOTS as u32);
-        };
-
     for _ in 0..4 {
-        sweep_surface(&mut stage, &mut empty_desk, 10.0, 210.0, 278.0, &mut now);
-        sweep_surface(&mut stage, &mut empty_desk, 205.0, 405.0, 278.0, &mut now);
-        sweep_surface(&mut stage, &mut empty_desk, 400.0, 600.0, 390.0, &mut now);
-        sweep_surface(&mut stage, &mut empty_desk, 0.0, 720.0, 448.0, &mut now);
+        for y in [278., 390., 448.] {
+            stage.snow.hide_pointer();
+            tick(&mut stage, &mut empty_desk, &mut now);
+            // End off-screen so even a floor heap reaching the Dock cannot start a ball.
+            for x in [0., SHATTER_W as f64] {
+                stage.snow.set_pointer(now, [x, y]);
+                tick(&mut stage, &mut empty_desk, &mut now);
+            }
+            assert_eq!(stage.snow.params().gather_slot, SLOTS as u32);
+        }
         stage.snow.hide_pointer();
         for _ in 0..45 {
             tick(&mut stage, &mut empty_desk, &mut now);
