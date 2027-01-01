@@ -2,6 +2,18 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## 1.5.0
+
+Snowballs are much easier to make, and dragging feels smoother.
+
+- Sweep the pointer along the snow and it packs into a ball. You can be quick or slow and turn back on the way. The ball rolls along with the pointer and grows until you stop or leave the snow.
+- Snowballs, Kiri, the tree and the Cozy Box are easier to take hold of and follow the pointer more smoothly. They go around the corners of the Dock instead of jumping there.
+- Let go of a snowball gently just above another and it settles on top.
+- The tree, its gifts and the Cozy Box stand in the snow. Before, Kiri could look as if the cat were sitting on top of the tree when the snow was deep.
+- On the Mac, the snow stays on your windows when you swipe between desktops and full-screen apps.
+- On Linux, the library through which Mistle talks to the desktop is updated. A fault in it could make a program stop answering.
+- On Windows, the Microsoft Store installs this version once Microsoft has approved it.
+
 ## 1.4.0
 
 Mistle speaks Turkish.
