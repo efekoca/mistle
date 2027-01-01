@@ -152,7 +152,7 @@ struct Params {
     return_x: f32,
     return_units: u32,
     gather_columns: vec2i,
-    gather_edge: u32,
+    scoop_limit: u32,
     return_radius: f32,
     // The ball being gathered: its index, how much it still rides on the snow, its surface, and
     // how much of that snow lies in front of it.
@@ -754,10 +754,9 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     let wall = s == 0u;
     let l = stored_height(s, i32(c) - 1);
     let r = stored_height(s, i32(c) + 1);
-    let idx = s * COLS + c;
     let half_w = 0.5 * surf.col_w;
-    let stop_l = c == blade || idx == params.gather_edge || groove_held(s, x - half_w);
-    let stop_r = c + 1u == blade || idx + 1u == params.gather_edge || groove_held(s, x + half_w);
+    let stop_l = c == blade || groove_held(s, x - half_w);
+    let stop_r = c + 1u == blade || groove_held(s, x + half_w);
     let left = select(select(0, h, wall), select(l, h, stop_l), c > 0u);
     let right = select(select(0, h, wall), select(r, h, stop_r), c + 1u < n);
     let inflow = select(0, slide(left, h, repose.x), c > 0u) + select(0, slide(right, h, repose.y), c + 1u < n);
@@ -769,9 +768,17 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
         if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false, 0.0) == 0.0 {
             return out;
         }
-        let keep = i32(f32(out) * SCOOP_KEEP);
-        atomicAdd(&scooped, u32(round(f32(out - keep) * (surf.col_w / COL_W))));
-        out = keep;
+        var cut = out - i32(f32(out) * SCOOP_KEEP);
+        if params.scoop_limit > 0u {
+            // Split the last bite between columns without racing the shared counter.
+            let range = clamp(ceil((scoop - surf.x0) * surf.inv_col_w - 0.5), vec2f(0.0), vec2f(f32(n)));
+            let count = max(1u, u32(range.y - range.x));
+            let room = u32(ceil(f32(params.scoop_limit) * surf.inv_col_w));
+            let share = room / count + select(0u, 1u, c - u32(range.x) < room % count);
+            cut = min(cut, i32(share));
+        }
+        atomicAdd(&scooped, u32(round(f32(cut) * (surf.col_w / COL_W))));
+        out -= cut;
     }
     if wall || s == DOCK {
         for (var i = 0u; i < 4u; i++) {
@@ -956,8 +963,8 @@ fn return_clump(slot: u32, surf: Surface) {
     }
 }
 
-// Validate the whole short segment before cutting. Leave the tip column
-// intact until the pointer crosses out of it, even at sub-column speeds.
+// A clump spans the track and its two shoulders. Touch is local: a bare
+// column or a wobble above the pile must not veto an entire fast stroke.
 @compute @workgroup_size(1)
 fn gather() {
     let slot = params.gather_slot;
@@ -972,37 +979,39 @@ fn gather() {
     if n <= 0 || abs(b.x - a.x) < 1e-6 {
         return;
     }
-    let first = params.gather_columns.x;
-    let last = params.gather_columns.y;
     let step = select(-1, 1, b.x > a.x);
-    let offset = slot * COLS;
+    let reach = i32(ceil(20.0 * surf.inv_col_w));
+    let first = clamp(params.gather_columns.x - step * reach, 0, n - 1);
+    let last = clamp(params.gather_columns.y + step * reach, 0, n - 1);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
-    for (var c = first; ; c += step) {
-        let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
-        let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
-        let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
-        let top = surf.y - h * floor_end(slot, x).x;
-        if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
-            || snow_hidden(pt, surf.order) || object_visibility(pt, front, 0.0) == 0.0 {
-            return;
-        }
-        if c == last { break; }
-    }
-    var rem = abs(last - first);
     var left = params.gather_limit;
-    for (var c = first; c != last && left > 0u; c += step) {
-        let idx = offset + u32(c);
+    for (var c = first; c != last; c += step) {
+        let idx = slot * COLS + u32(c);
         let h = atomicLoad(&relaxed[idx]);
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
-        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(slot, x), 0.0) * FIXED));
-        let want = (left + u32(rem) - 1u) / u32(rem);
-        let cut = min(want, h - min(h, keep));
+        let y = mix(a.y, b.y, saturate((x - a.x) / (b.x - a.x)));
+        var depth = f32(h) / FIXED * floor_end(slot, x).x;
+        if slot == DOCK {
+            let d = min(x - surf.x0, surf.x0 + surf.width - x);
+            if d < params.dock_corner.x {
+                let profile = corner_profile(d, params.dock_corner);
+                depth = depth * profile.y - profile.x;
+            }
+        }
+        let pt = vec2f(x, max(y, surf.y - depth));
+        if depth <= 0.0 || y + 6.0 < surf.y - depth || snow_hidden(pt, surf.order)
+            || object_visibility(pt, front, 0.0) == 0.0 {
+            continue;
+        }
+        let remaining = u32(abs(last - c));
+        let want = (left + remaining - 1u) / remaining;
+        let cut = min(want, h);
         atomicStore(&relaxed[idx], h - cut);
         left -= cut;
-        rem -= 1;
     }
-    // Distinguish contact with no cut from leaving the pile.
-    atomicAdd(&scooped, 1u + params.gather_limit - left);
+    if left < params.gather_limit {
+        atomicAdd(&scooped, 1u + params.gather_limit - left);
+    }
 }
 
 // Cool sky light in hollows and toward the base of a pile.

@@ -360,8 +360,8 @@ pub struct Params {
     pub return_x: f32,
     pub return_units: u32,
     pub gather_columns: [i32; 2],
-    /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
-    pub gather_edge: u32,
+    /// Remaining loose area per rolling path in fixed-point units. Zero for unmetered paths.
+    pub scoop_limit: u32,
     pub return_radius: f32,
     /// The ball being gathered: index, how much it still rides on the snow, surface, and how
     /// much of that snow lies in front of it.
@@ -885,6 +885,7 @@ impl Snow {
         p.scoop = scoop.unwrap_or_default().map(|x| x as f32);
         p.dock_scoop = [0.0; 2];
         p.scoop_radii = [0.; 2];
+        p.scoop_limit = 0;
         p.clump = [0.; 4];
         p.grooves = [[0.; 4]; GROOVES];
         p.held_balls = 0;
@@ -3345,7 +3346,7 @@ mod tests {
             return_x,
             return_units,
             gather_columns,
-            gather_edge,
+            scoop_limit,
             return_radius,
             clump,
             grooves,

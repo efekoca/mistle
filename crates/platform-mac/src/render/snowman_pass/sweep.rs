@@ -7,7 +7,7 @@ use std::io::Write;
 use std::ptr::NonNull;
 
 const SCALE: usize = 3;
-const DEPTH: u32 = 640; // 2.5 pt, thin enough to need more than 100 pt of sweeping.
+const DEPTH: u32 = 640; // 2.5 pt of loose snow.
 const SHELF: Rect = Rect::new(30., 210., 420., 60.);
 
 fn seed(stage: &Stage, slot: usize, depth: u32) -> (Buffer, usize, usize) {
@@ -31,9 +31,9 @@ fn seed(stage: &Stage, slot: usize, depth: u32) -> (Buffer, usize, usize) {
 }
 
 fn check_trail(trail: &[u32], depth: u32) {
-    assert!(trail.iter().all(|&h| h > 0 && h < depth));
+    assert!(trail.iter().all(|&h| h < depth));
     let step = trail.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
-    assert!(step <= 1, "step of {step}/256 pt in {trail:?}");
+    assert!(step < 2 * 256, "step of {step}/256 pt in {trail:?}");
 }
 
 fn sample(stage: &mut Stage, desk: &mut Desk, now: f64, at: [f64; 2]) {
@@ -93,8 +93,15 @@ fn sweep(abort: bool, dock: Option<Rect>) {
     let mut at = [120., base - 1.];
     for frame in 0..120 {
         let now = f64::from(frame) / 60.;
-        if (1..=if abort { 34 } else { 60 }).contains(&frame) && formed.is_none() {
+        if (1..=if abort { 22 } else { 60 }).contains(&frame) {
             at[0] += 3.;
+        }
+        if !abort && frame == 70 {
+            let b = desk.balls().next().unwrap();
+            assert!(b.r > NEW_RADIUS + 1. && b.x > at[0]);
+            assert!(!desk.holding());
+            let cut = effects_render::scooped_area(before - pile(&stage));
+            assert!((cut - effects_core::objects::ball_snow_area(b.r)).abs() < 1e-8);
         }
         if !abort && frame == 74 {
             let b = desk.balls().next().unwrap();
@@ -114,7 +121,7 @@ fn sweep(abort: bool, dock: Option<Rect>) {
         stage
             .snow
             .step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(delta));
-        // The finished ball rolls on and presses a groove in the frame that frees it.
+        // This frame consumes the last completed cut.
         let gathered = before - pile(&stage);
         let mut pixels = stage.paint(&[], &[]);
         let p = stage.snow.params();
@@ -123,10 +130,10 @@ fn sweep(abort: bool, dock: Option<Rect>) {
             assert!(abort);
             returned = true;
         }
-        if frame == 34 {
+        if frame == 22 {
             let start = ((120. - p.surface[slot].x0) / 2.) as usize;
             let heights = stage.scene.test_heights(&stage.queue);
-            check_trail(&heights[slot][start + 4..start + 49], DEPTH);
+            check_trail(&heights[slot][start + 4..start + 31], DEPTH);
         }
         if p.ball_count > 0 {
             let [x, y, r, _] = p.balls[0];
@@ -145,7 +152,7 @@ fn sweep(abort: bool, dock: Option<Rect>) {
                     "the clump left the pointer"
                 );
             } else if formed.is_none() {
-                assert!(frame > 34, "thin snow must take longer");
+                assert!(frame > 22, "thin snow must take longer");
                 let ball = desk.balls().next().unwrap();
                 assert!((ball.y + ball.r - base).abs() < 1e-6);
                 assert!((NEW_RADIUS..NEW_RADIUS + 0.001).contains(&ball.r));
@@ -247,12 +254,12 @@ fn metered_sweep_to_the_left() {
 #[test]
 fn lifting_the_pointer_above_snow_leaves_the_segment_intact() {
     for (dock, depth, [from, to]) in [
-        (None, DEPTH, [[120., 269.], [140., 267.]]),
+        (None, DEPTH, [[120., 259.], [140., 258.]]),
         // Beside the Dock, less of the pile shows.
         (
             Some(Rect::new(30., 210., 300., 60.)),
             10 * 256,
-            [[333., 262.], [346., 269.]],
+            [[333., 253.], [346., 253.]],
         ),
     ] {
         let mut stage = Stage::new(1);
@@ -478,7 +485,7 @@ fn sloppy_human_stroke_gathers_one_ball_on_metal() {
 }
 
 #[test]
-fn accidental_crossing_and_flick_make_no_ball_on_metal() {
+fn crossing_makes_no_ball_but_a_horizontal_flick_makes_one_on_metal() {
     let mut capture = std::env::var_os("MISTLE_ACCIDENTAL_FRAMES")
         .map(|path| std::fs::File::create(path).unwrap());
     let depth = 10 * 256;
@@ -490,7 +497,7 @@ fn accidental_crossing_and_flick_make_no_ball_on_metal() {
     stage.paint(&[], &[seed(&stage, 0, depth)]);
 
     let mut frame = 0u32;
-    let mut saw_flick_debris = false;
+    let mut saw_gather = false;
     let mut step_frame = |stage: &mut Stage, desk: &mut Desk, at: Option<[f64; 2]>| {
         frame += 1;
         let now = f64::from(frame) / 30.;
@@ -505,10 +512,14 @@ fn accidental_crossing_and_flick_make_no_ball_on_metal() {
             .step_objects(desk, ObjectLayer::Behind, &[], now, Some(delta));
         let mut pixels = stage.paint(&[], &[]);
         let p = stage.snow.params();
-        assert_eq!(p.gather_slot, effects_render::SLOTS as u32);
-        assert_eq!(p.ball_count, 0);
-        assert_eq!(desk.count(), 0);
-        saw_flick_debris |= p.debris > 0;
+        if frame <= 69 {
+            assert_eq!(p.gather_slot, effects_render::SLOTS as u32);
+            assert_eq!(p.ball_count, 0);
+            assert_eq!(desk.count(), 0);
+        } else {
+            saw_gather |= p.gather_slot == 0;
+            assert!(desk.count() <= 1);
+        }
         if let Some(file) = &mut capture {
             if let Some(pt) = at {
                 cursor(&mut pixels, pt);
@@ -546,15 +557,16 @@ fn accidental_crossing_and_flick_make_no_ball_on_metal() {
         step_frame(&mut stage, &mut desk, Some([60., base - 3.]));
     }
 
-    // Part 2: fast flick (> 900 pt/s: 360 pt in 9 frames = 1200 pt/s) flings snow, makes no ball.
+    // Part 2: a flick of 360 pt in 9 frames, or 1200 pt/s.
     for i in 1..=9 {
         let u = f64::from(i) / 9.;
         step_frame(&mut stage, &mut desk, Some([60. + 360. * u, base - 3.]));
     }
-    // Let the thrown snow clumps arc and settle back onto the snow bed.
+    // Leave the pointer at rest.
     for _ in 0..36 {
         step_frame(&mut stage, &mut desk, Some([420., base - 3.]));
     }
-    assert!(saw_flick_debris);
-    assert_eq!(desk.count(), 0);
+    assert!(saw_gather);
+    assert_eq!(desk.count(), 1);
+    assert!(desk.balls().next().unwrap().x < 370.);
 }

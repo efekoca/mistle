@@ -1206,7 +1206,7 @@ mod tests {
         check_scalar("return_x", offset_of!(Params, return_x), 4);
         check_scalar("return_units", offset_of!(Params, return_units), 4);
         check_scalar("gather_columns", offset_of!(Params, gather_columns), 8);
-        check_scalar("gather_edge", offset_of!(Params, gather_edge), 4);
+        check_scalar("scoop_limit", offset_of!(Params, scoop_limit), 4);
         check_scalar("return_radius", offset_of!(Params, return_radius), 4);
         check_scalar("clump", offset_of!(Params, clump), 16);
         check_array(
