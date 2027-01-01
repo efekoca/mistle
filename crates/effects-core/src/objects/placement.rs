@@ -52,9 +52,10 @@ impl Motion {
             *self = Self::default();
             return;
         };
+        self.by_hand &= !self.is_over();
         for i in 0..2 {
             let (off, was) = (from[i] - to[i], self.by[i].abs());
-            self.by[i] = if off.abs() > was + push[i] {
+            self.by[i] = if self.by_hand && was > 0.0 || off.abs() > was + push[i] {
                 off
             } else {
                 off.clamp(-was, was)
@@ -63,6 +64,41 @@ impl Motion {
                 self.speed[i] = 0.0;
             }
         }
+    }
+
+    pub(super) fn step_around(
+        &mut self,
+        dt: f64,
+        target: Option<[f64; 2]>,
+        dock: Option<Rect>,
+        reach: [f64; 2],
+    ) {
+        if self.by_hand
+            && self.by[0] != 0.
+            && let Some((to, d)) = target.zip(dock)
+        {
+            let from = self.shown(to);
+            self.speed[0] = (self.speed[0].max(0.) + dt * 14000.).min(1050.);
+            // A fast sweep must not leave the object chasing the hand across the screen.
+            let excess = self.by[0].abs() - reach[0] - reach[1];
+            let travel = dt * self.speed[0].max(22. * excess);
+            let next = if self.by[1] < 0. {
+                // Retain the fall speed on release, but don't descend through the glass.
+                let x = around([from[0], d.y], [to[0], d.y], d, reach, travel)[0];
+                let clear = x + reach[1] <= d.x || x - reach[0] >= d.x + d.width;
+                let base = if clear { to[1] } else { to[1].min(d.y) };
+                [x, settle(from[1], &mut self.speed[1], base, dt)]
+            } else {
+                self.speed[1] = 0.;
+                around(from, to, d, reach, travel)
+            };
+            self.by = [next[0] - to[0], next[1] - to[1]];
+            if self.by[0] == 0. {
+                self.speed[0] = 0.;
+            }
+            return;
+        }
+        self.step(dt);
     }
 
     pub(super) fn step(&mut self, dt: f64) {
@@ -82,6 +118,54 @@ impl Motion {
             glide(below, down, dt);
         }
     }
+}
+
+/// Keep the foot on the clear side until it clears the top, in either direction.
+pub(super) fn around(
+    from: [f64; 2],
+    to: [f64; 2],
+    d: Rect,
+    [left, right]: [f64; 2],
+    travel: f64,
+) -> [f64; 2] {
+    let (low, high) = if from[1] > to[1] {
+        (from, to)
+    } else {
+        (to, from)
+    };
+    let (before, after) = (d.x - right, d.x + d.width + left);
+    let corner = if low[1] > d.y && low[0] <= before && high[0] > before {
+        [before, d.y]
+    } else if low[1] > d.y && low[0] >= after && high[0] < after {
+        [after, d.y]
+    } else {
+        to
+    };
+    let distance = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let first = distance(from, corner);
+    let total = first + distance(corner, to);
+    if total < 0.15 || travel >= total {
+        return to;
+    }
+    let (a, b, t) = if travel < first {
+        (from, corner, travel / first)
+    } else {
+        (corner, to, (travel - first) / (total - first))
+    };
+    [0, 1].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// A flat contact patch fades into a one-to-one lift, without a step at its edge.
+pub(super) fn near_surface(y: f64, base: f64, grip: f64, free: f64) -> f64 {
+    let gap = base - y;
+    if gap <= grip {
+        return base;
+    }
+    if gap >= free {
+        return y;
+    }
+    let t = (gap - grip) / (free - grip);
+    base - t * t * (free + (free + grip) * (1. - t))
 }
 
 const PULL: f64 = 12.0;
@@ -144,4 +228,130 @@ pub(super) fn free_x(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::objects::Saved;
+    const DT: f64 = 1. / 120.;
+    const DOCK: Rect = Rect::new(420., 910., 670., 72.);
+
+    #[test]
+    fn a_level_sweep_climbs_and_descends_one_side_without_cutting_through_the_dock() {
+        for (tree, width) in [(true, 65.), (false, 46.)] {
+            let mut d = Desk::new(1512., 982., &[]);
+            d.set_tree(tree, false);
+            d.set_cozy_box(!tree);
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            let base = |d: &Desk| d.tree_base().or_else(|| d.cozy_box_base()).unwrap();
+            let [x, y] = base(&d);
+            assert!(d.grab([x, y - 12.], 0.));
+            d.drag([220., 970.], 0.5);
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            let mut last = base(&d);
+            for (i, x) in (220..=660).chain((220..660).rev()).enumerate() {
+                d.drag([f64::from(x), 970.], 1. + i as f64 * DT);
+                d.step_on_desktop(DT, Some(DOCK), &[]);
+                let [a, b] = base(&d);
+                assert!(
+                    a + width <= DOCK.x + 1e-8 || b <= DOCK.y + 1e-8,
+                    "tree={tree} {x}: {a} {b}"
+                );
+                assert!((a - last[0]).hypot(b - last[1]) < 10.);
+                if x == 660 {
+                    assert_eq!([a, b], [660., 910.]);
+                }
+                last = [a, b];
+            }
+            assert_eq!(last, [220., 982.]);
+            d.release(12.);
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            assert!(!d.following_hand());
+        }
+    }
+
+    #[test]
+    fn easing_in_and_out_of_contact_is_continuous_and_free_travel_is_exact() {
+        let mut d = Desk::new(1512., 982., &[]);
+        d.set_tree(true, false);
+        d.step(1.);
+        let [x, y] = d.tree_base().unwrap();
+        d.grab([x, y - 12.], 0.);
+        let mut prev = y;
+        for i in 1..=30 {
+            d.drag([x, y - 12. - f64::from(i)], f64::from(i) * DT);
+            let next = d.tree_base().unwrap()[1];
+            assert!((0. ..3.).contains(&(prev - next)));
+            prev = next;
+        }
+        assert_eq!(prev, y - 30.);
+        d.release(1.);
+        d.step(1.);
+        assert_eq!(d.tree_base().unwrap()[1], prev);
+        d.add(600.);
+        assert!(d.grab([600., 974.], 2.));
+        let mut was = 974.;
+        for i in 1..=30 {
+            d.drag([600., 974. - f64::from(i)], 2. + f64::from(i) * DT);
+            let next = d.balls().next().unwrap().y;
+            assert!((0. ..2.1).contains(&(was - next)));
+            was = next;
+        }
+        assert_eq!(was, 944.);
+    }
+
+    #[test]
+    fn a_ball_tracks_the_hand_at_the_floor_and_both_dock_corners() {
+        for y in [970., 909.] {
+            let mut d = Desk::new(
+                1512.,
+                982.,
+                &[Saved {
+                    x: 240.,
+                    radii: vec![12.],
+                }],
+            );
+            d.step_on_desktop(1., Some(DOCK), &[]);
+            assert!(d.grab([240., 970.], 0.));
+            d.drag([240., y], 0.2);
+            let mut was = d.balls().next().unwrap();
+            for x in 241..=1250 {
+                d.drag([f64::from(x), y], 0.2 + f64::from(x - 240) * DT);
+                d.step_on_desktop(DT, Some(DOCK), &[]);
+                let b = d.balls().next().unwrap();
+                let step = (b.x - was.x).hypot(b.y - was.y);
+                assert!(step < if y == 909. { 2. } else { 10. }, "{x} {y} {step}");
+                let dx = b.x - b.x.clamp(DOCK.x, DOCK.x + DOCK.width);
+                assert!(dx.hypot((DOCK.y - b.y).max(0.)) >= b.r - 1e-6);
+                was = b;
+            }
+            assert_eq!([was.x, was.y], [1250., y]);
+        }
+    }
+
+    #[test]
+    fn a_stationary_pointer_finishes_crossing_without_extending_the_throw_trail() {
+        let mut d = Desk::new(
+            1512.,
+            982.,
+            &[Saved {
+                x: 408.,
+                radii: vec![12.],
+            }],
+        );
+        d.step_on_desktop(1., Some(DOCK), &[]);
+        assert!(d.grab([408., 970.], 0.));
+        d.drag([419., 970.], 0.1);
+        d.drag([421., 970.], 0.1 + DT);
+        assert_eq!(d.balls().next().unwrap().y, 970.);
+        for _ in 0..24 {
+            d.step_on_desktop(DT, Some(DOCK), &[]);
+        }
+        d.release(0.4);
+        d.step_on_desktop(DT, Some(DOCK), &[]);
+        let b = d.balls().next().unwrap();
+        assert_eq!([b.x, b.y], [421., 898.]);
+        assert!(!d.following_hand());
+    }
 }

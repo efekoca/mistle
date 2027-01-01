@@ -201,7 +201,12 @@ impl Desk {
             }
             self.cozy_box.target = self.box_target();
         }
-        self.cozy_box.motion.step(dt);
+        self.cozy_box.motion.step_around(
+            dt,
+            self.cozy_box.target,
+            shelf(self.last_dock, self.floor),
+            [HALF; 2],
+        );
     }
 
     /// Where it can be taken hold of, from the rim down.
@@ -256,6 +261,7 @@ impl Desk {
             let target = self.box_target();
             self.cozy_box.target = target;
             self.cozy_box.motion.moved(shown, target, push);
+            self.cozy_box.motion.by_hand = !self.cozy_box.motion.is_over();
         }
     }
 
@@ -268,7 +274,7 @@ impl Desk {
             self.unsaved = true;
         }
         self.box_after_dock(shown);
-        self.cozy_box.motion.by_hand = true;
+        self.cozy_box.motion.by_hand = !self.cozy_box.motion.is_over();
     }
 }
 

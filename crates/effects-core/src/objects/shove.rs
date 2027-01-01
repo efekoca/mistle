@@ -253,6 +253,25 @@ impl Desk {
         }
     }
 
+    /// Spread the hand's travel over the arc. Radial projection alone accelerates
+    /// without bound as the hand passes close to the corner.
+    pub(super) fn carried_corner(d: Rect, b: &mut Ball, wide: f64, width: f64) {
+        let top = d.y - b.y;
+        let (side, sign, gap) = if b.x < d.x {
+            (d.x, -1., d.x)
+        } else {
+            (d.x + d.width, 1., width - d.x - d.width)
+        };
+        let out = (b.x - side) * sign;
+        if gap >= 2. * wide && (0. ..b.r).contains(&top) && out >= 0. && out.hypot(top) < b.r {
+            let span = (b.r * b.r - top * top).sqrt();
+            let angle = (top / b.r).acos() * out / span;
+            b.x = side + sign * b.r * angle.sin();
+            b.y = d.y - b.r * angle.cos();
+        }
+        Self::round_corner(d, b, wide, width, &mut [0.; 2]);
+    }
+
     /// The Dock's sides and corners turn away what comes down beside it.
     pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, width: f64, vel: &mut [f64; 2]) {
         let right = d.x + d.width;

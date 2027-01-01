@@ -1,6 +1,6 @@
 use super::{
     BTreeMap, Desk, Hold, Rect, Window,
-    placement::{Motion, saved_positions},
+    placement::{Motion, near_surface, saved_positions},
     shelf,
 };
 use crate::tree::{TreeGift, TreeGifts};
@@ -235,7 +235,15 @@ impl Desk {
     }
 
     pub(super) fn settle_tree(&mut self, dt: f64) {
-        self.tree.motion.step(dt);
+        if self.tree.motion.following_hand() {
+            let target = self.tree_place();
+            let reach = self.tree_reach();
+            self.tree
+                .motion
+                .step_around(dt, target, shelf(self.last_dock, self.floor), reach);
+        } else {
+            self.tree.motion.step(dt);
+        }
     }
 
     pub(super) fn tree_bounds(&self) -> Option<Rect> {
@@ -289,17 +297,24 @@ impl Desk {
     fn dragged_base(&self, drag: &Drag) -> Option<[f64; 2]> {
         let [x, y] = drag.target?;
         // A horizontal sweep still moves between floor and Dock in either direction.
-        if y >= self.floor - SNAP || drag.start_support.is_some() {
-            return self.tree_position(x, None);
-        }
-        if let Some(d) = shelf(self.last_dock, self.floor)
-            && y >= d.y - SNAP
+        let [x, base] = if y >= self.floor - 1.5 * SNAP || drag.start_support.is_some() {
+            self.tree_position(x, None)?
+        } else if let Some(d) = shelf(self.last_dock, self.floor)
+            && y >= d.y - 1.5 * SNAP
             && x >= d.x
             && x <= d.x + d.width
         {
-            return self.tree_on_dock(x).or_else(|| self.tree_position(x, None));
-        }
-        self.tree_position(x, Some(y))
+            self.tree_on_dock(x)
+                .or_else(|| self.tree_position(x, None))?
+        } else {
+            return self.tree_position(x, Some(y));
+        };
+        let bottom = if base - y > 1.5 * SNAP {
+            base
+        } else {
+            near_surface(y, base, SNAP * 0.75, SNAP * 1.5)
+        };
+        Some([x, bottom])
     }
 
     /// The nearest place to `x` where the trunk and all boxes stand on a Dock at the bottom.
@@ -438,6 +453,7 @@ impl Desk {
             std::array::from_fn(|i| (to[i] - from[i]).abs() + SNAP)
         });
         self.tree_moved(shown, by_hand);
+        self.tree.motion.by_hand = !self.tree.motion.is_over();
     }
 
     pub(super) fn release_tree(&mut self, drag: Drag) {
@@ -457,7 +473,7 @@ impl Desk {
         self.tree.left_at = None;
         self.unsaved = true;
         self.tree_moved(Some(shown), [0.0; 2]);
-        self.tree.motion.by_hand = true;
+        self.tree.motion.by_hand = !self.tree.motion.is_over();
     }
 }
 

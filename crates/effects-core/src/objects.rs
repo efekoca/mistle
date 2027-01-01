@@ -514,6 +514,7 @@ enum Hold {
         offset: [f64; 2],
         /// The pointer's recent readings: when, and where.
         trail: VecDeque<(f64, [f64; 2])>,
+        crossing: Option<[f64; 2]>,
     },
     Tree(tree::Drag),
     CozyBox(cozy_box::Drag),
@@ -1407,7 +1408,11 @@ impl Desk {
             || self.tree.motion.following_hand()
             || self.cozy_box.motion.following_hand()
             || self.cat.dropped
-            || self.before_drag.is_some() && self.objects.iter().any(|o| o.flight.is_some_and(|f| f.user_released))
+            || self.before_drag.is_some()
+                && self
+                    .objects
+                    .iter()
+                    .any(|o| o.flight.is_some_and(|f| f.user_released))
     }
 
     pub fn holding_ball(&self) -> bool {
@@ -1522,6 +1527,7 @@ impl Desk {
             origin_x: b.x,
             offset: [b.x - at[0], b.y - at[1]],
             trail: VecDeque::from([(seen, at)]),
+            crossing: None,
         });
         self.objects.push(object);
         true
@@ -1530,16 +1536,21 @@ impl Desk {
     /// Moves what is held with the pointer, which is at `at` at `seen` seconds. A lone ball pressed
     /// to the floor rolls, picking up the snow it passes.
     pub fn drag(&mut self, at: [f64; 2], seen: f64) {
-        let (id, offset, trail) = match &mut self.hold {
+        let (id, offset, trail, crossing) = match &mut self.hold {
             Some(Hold::Balls {
-                id, offset, trail, ..
-            }) => (*id, *offset, trail),
+                id,
+                offset,
+                trail,
+                crossing,
+                ..
+            }) => (*id, *offset, trail, crossing),
             Some(Hold::Tree(_)) => return self.drag_tree(at),
             Some(Hold::CozyBox(_)) => return self.drag_box(at),
             Some(Hold::Cat(_)) => return self.drag_cat(at, seen),
             None => return,
         };
         self.snowballs_edited = true;
+        let (last, previous) = trail[trail.len() - 1];
         trail.push_back((seen, at));
         while trail.len() > 2 && seen - trail[1].0 > THROW_SPAN {
             trail.pop_front();
@@ -1556,14 +1567,19 @@ impl Desk {
         let ledge = shelf(self.last_dock, floor);
         let base = surface_at(ledge, floor, b.x);
         let pressed = at[1] + offset[1] >= base - b.r - LIFT;
-        b.y = if pressed {
-            base - b.r
-        } else {
-            at[1] + offset[1]
-        };
+        b.y = placement::near_surface(at[1] + offset[1], base - b.r, LIFT, 3. * LIFT);
         if let Some(d) = ledge {
-            Self::round_corner(d, b, r, width, &mut [0.; 2]);
+            Self::carried_corner(d, b, r, width);
+            let hand = (at[0] - previous[0]).hypot(at[1] - previous[1]);
+            let travel = (b.x - before.x).hypot(b.y - before.y);
+            let near = (b.x - d.x).abs().min((b.x - d.x - d.width).abs()) < r + d.height;
+            if crossing.is_some() || near && travel > (hand * 2. + 1.).max(1100. * (seen - last)) {
+                *crossing = Some([b.x, b.y + b.r]);
+                *b = before;
+                return;
+            }
         }
+        *crossing = None;
         let rolling =
             pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT;
         if rolling {
@@ -1598,6 +1614,35 @@ impl Desk {
             ball: 0,
         });
         self.roller = *scoop;
+    }
+
+    fn cross_corner(&mut self, dt: f64) {
+        let Some(Hold::Balls { id, crossing, .. }) = &mut self.hold else {
+            return;
+        };
+        let Some(to) = *crossing else {
+            return;
+        };
+        let Some(object) = self.objects.iter_mut().find(|o| o.id == *id) else {
+            return;
+        };
+        let r = object.widest();
+        let b = &mut object.balls[0];
+        let from = [b.x, b.y + b.r];
+        let next = if let Some(d) = shelf(self.last_dock, self.floor) {
+            let speed = (22. * (from[0] - to[0]).abs()).max(1000.);
+            let next = placement::around(from, to, d, [r; 2], speed * dt);
+            b.x = next[0];
+            b.y = next[1] - b.r;
+            Self::round_corner(d, b, r, self.width, &mut [0.; 2]);
+            next
+        } else {
+            to
+        };
+        object.stack();
+        if next == to {
+            *crossing = None;
+        }
     }
 
     /// Only balls fly on at the pointer's speed when released.
@@ -1756,6 +1801,7 @@ impl Desk {
 
     fn advance(&mut self, dt: f64, windows: &[Window], mut cat: Option<&mut CatBody>) {
         self.rock(dt);
+        self.cross_corner(dt);
         // Joining a stack can reorder the remaining flights.
         let mut flying = [0; BALLS];
         let mut len = 0;
