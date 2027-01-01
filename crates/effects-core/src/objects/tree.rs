@@ -40,7 +40,7 @@ pub(super) struct Placement {
     pub(super) saved_y: Option<f64>,
     /// Where a Dock that has left had pushed it to: it doesn't jump back.
     left_at: Option<f64>,
-    motion: Motion,
+    pub(super) motion: Motion,
 }
 
 impl Default for Placement {
@@ -457,6 +457,7 @@ impl Desk {
         self.tree.left_at = None;
         self.unsaved = true;
         self.tree_moved(Some(shown), [0.0; 2]);
+        self.tree.motion.by_hand = true;
     }
 }
 

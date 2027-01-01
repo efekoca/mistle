@@ -673,6 +673,7 @@ fn pointer(phase: Phase, event: Option<&NSEvent>) {
         if hit.pressed.is_none() {
             hide(hit);
         } else if matches!(phase, Phase::Down) {
+            crate::render::picked_up(target.key);
             watch_button(now, false);
         }
     });

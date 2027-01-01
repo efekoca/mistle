@@ -258,6 +258,7 @@ struct Fall {
     /// When the last picture was drawn, and in which beat.
     drawn: f64,
     turn: Option<Instant>,
+    following: bool,
     /// The generation of the packed piles whose peaks the last frame measured.
     packed: Option<u64>,
     plow: Plow,
@@ -295,6 +296,7 @@ impl Fall {
             shown: true,
             drawn: 0.0,
             turn: None,
+            following: false,
             packed: None,
             plow: Plow::with_scale(PLOW_SCALE),
             visit: Visit::default(),
@@ -1412,7 +1414,7 @@ impl App {
         let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps()));
         let beat = self.pace.reach(now, interval);
         let falls = &self.falls;
-        ready.retain(|(id, ..)| falls.get(id).is_none_or(|f| f.turn != Some(beat)));
+        ready.retain(|(id, ..)| falls.get(id).is_none_or(|f| self.pace.due(f.turn, f.following)));
         if ready.is_empty() {
             return Ok(Some((beat + interval).saturating_duration_since(now)));
         }
@@ -1440,6 +1442,7 @@ impl App {
             return;
         }
         fall.snow.hide_pointer();
+        fall.following = false;
         // A pause may last for good, and nothing may wait in it.
         fall.plow.cancel();
         fall.visit.cancel();
@@ -1536,6 +1539,7 @@ impl App {
             seen,
             stays,
             drawn,
+            following,
             packed,
             plow,
             visit,
@@ -1545,6 +1549,12 @@ impl App {
         // The first picture in a while counts as one frame, so that it starts faint.
         let frame_time = 1.5 / f64::from(settings.fps());
         let passed = (now - std::mem::replace(drawn, now)).min(frame_time);
+        let fps = if *following && passed > 0. {
+            1. / passed.max(0.001)
+        } else {
+            f64::from(settings.fps())
+        };
+        snow.set_fps(fps as f32);
         *seen = faded(*seen, *stays, passed);
         if *shown != weather {
             snow.follow(&weather);
@@ -1672,6 +1682,7 @@ impl App {
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
         let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
+            *following = *stays && self.around.power.allows_surprises() && desk.following_hand();
             let hover = |at| snow.desktop_hover(desk, at, &local.windows, panel, layer);
             let mut areas = desktop::grips(desk, grip.as_ref(), layer);
             areas.extend(pointer.and_then(hover).map(|area| area.rect));

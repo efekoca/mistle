@@ -13,6 +13,11 @@ impl Pace {
         Self { beat: now }
     }
 
+    /// During a drag the compositor's frame callback alone sets the pace on this output.
+    pub fn due(&self, turn: Option<Instant>, following: bool) -> bool {
+        following || turn != Some(self.beat)
+    }
+
     /// The beat `now` is in, which is also the name of a screen's turn in it.
     pub fn reach(&mut self, now: Instant, length: Duration) -> Instant {
         if now >= self.beat + length {
@@ -78,4 +83,15 @@ mod tests {
         assert!(count.iter().all(|n| (298..=301).contains(n)), "{count:?}");
         assert!(wakes <= 302, "{wakes}");
     }
+    #[test]
+    fn only_the_held_screen_can_use_two_callbacks_in_one_beat() {
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        let beat = pace.reach(start, Duration::from_millis(33));
+        assert!(pace.due(None, false));
+        assert!(!pace.due(Some(beat), false));
+        assert!(pace.due(Some(beat), true));
+        assert!(!pace.due(Some(beat), false));
+    }
+
 }

@@ -23,6 +23,7 @@ pub(super) struct Motion {
     by: [f64; 2],
     speed: [f64; 2],
     started: bool,
+    pub(super) by_hand: bool,
 }
 
 impl Motion {
@@ -35,6 +36,10 @@ impl Motion {
 
     pub(super) fn is_over(&self) -> bool {
         self.by == [0.0; 2]
+    }
+
+    pub(super) fn following_hand(&self) -> bool {
+        self.by_hand && !self.is_over()
     }
 
     pub(super) fn shown(&self, [x, y]: [f64; 2]) -> [f64; 2] {
@@ -63,6 +68,7 @@ impl Motion {
     pub(super) fn step(&mut self, dt: f64) {
         self.started = true;
         if self.is_over() {
+            self.by_hand = false;
             return;
         }
         let [aside, below] = &mut self.by;

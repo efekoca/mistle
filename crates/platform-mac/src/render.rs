@@ -136,6 +136,8 @@ pub(crate) struct ScreenRender {
     pub work_area: Cell<Rect>,
     /// Seconds after vsync at which a frame is committed.
     pub phase: Cell<f64>,
+    pub refresh: Cell<f32>,
+    pub following: Cell<bool>,
     /// Target seconds between frames.
     pub interval: Cell<f64>,
     pub last_commit: Cell<f64>,
@@ -156,7 +158,20 @@ define_class!(
     impl Ticker {
         #[unsafe(method(tick:))]
         fn tick(&self, link: &CADisplayLink) {
-            self.frame(link.timestamp());
+            let s = self.ivars();
+            let was = s.following.take();
+            let vsync = link.timestamp();
+            if was && s.interval.get() < 1. / f64::from(crate::control::FPS.load(Relaxed)) {
+                // ProMotion can deliver less than the requested refresh.
+                let dt = link.targetTimestamp() - vsync;
+                if (0.001..=0.1).contains(&dt) {
+                    s.snow.borrow_mut().set_fps((1. / dt) as f32);
+                }
+            }
+            self.frame(vsync);
+            if was || s.following.get() {
+                s.update_rate(link, crate::control::FPS.load(Relaxed) as f32);
+            }
         }
     }
 );
@@ -222,10 +237,6 @@ impl Ticker {
                 trail,
             } = &mut *local;
             let dock = *s.dock.lock().unwrap();
-            let pointer = CGEvent::new(None).map(|event| {
-                let at = CGEvent::location(Some(&event));
-                [at.x - frame.x, at.y - frame.y]
-            });
             let active = || !s.paused.load(Relaxed);
             let mut snow = s.snow.borrow_mut();
             let wake = || {
@@ -252,6 +263,10 @@ impl Ticker {
             let dock = snow.dock_towards(dock);
             crate::dock::set_snow_dock(&mut snow, dock);
             snow.set_panels(panels);
+            let pointer = CGEvent::new(None).map(|event| {
+                let at = CGEvent::location(Some(&event));
+                [at.x - frame.x, at.y - frame.y]
+            });
             let now = CACurrentMediaTime();
             let size = snow.params().screen.map(f64::from);
             let dt = f64::from(snow.params().dt);
@@ -366,6 +381,7 @@ impl Ticker {
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
                 desk.set_unseen(s.scene.unseen());
+                s.following.set(!s.pausing.load(Relaxed) && desk.following_hand());
                 let previous = s.previous_pointer.replace(pointer);
                 desktop_hover(desk, pointer?, previous, windows, dock, layer, &snow)
             });
@@ -513,31 +529,62 @@ pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
     });
 }
 
-pub(crate) fn set_fps(fps: f32) {
+impl ScreenRender {
+    fn rate(&self, fps: f32, allowed: bool) -> f32 {
+        if self.following.get() && allowed && !self.paused.load(Relaxed) && !self.pausing.load(Relaxed) {
+            fps.max(self.refresh.get())
+        } else {
+            fps
+        }
+    }
+
+    fn update_rate(&self, link: &CADisplayLink, fps: f32) {
+        let next = self.rate(fps, SURPRISES.load(Relaxed));
+        let interval = 1. / f64::from(next);
+        if self.interval.replace(interval) != interval {
+            link.setPreferredFrameRateRange(frame_rate(next));
+            self.snow.borrow_mut().set_fps(next);
+        }
+    }
+}
+
+pub(crate) fn picked_up(key: Arc<str>) {
     on_render_thread(move || {
         LINKS.with_borrow(|links| {
-            for (link, ticker) in links {
-                link.setPreferredFrameRateRange(frame_rate(fps));
-                let s = ticker.ivars();
-                s.interval.set(1.0 / f64::from(fps));
-                s.snow.borrow_mut().set_fps(fps);
+            if let Some((link, t)) = links.iter().find(|(_, t)| t.ivars().key == key) {
+                let s = t.ivars();
+                let size = s.snow.borrow().params().screen.map(f64::from);
+                s.following.set(crate::hit::desk(&key, size, |d, _, _, _| d.following_hand()));
+                s.update_rate(link, crate::control::FPS.load(Relaxed) as f32);
             }
         });
     });
 }
 
-fn apply_phases<'a>(targets: impl IntoIterator<Item = &'a Cell<f64>>, phases: &[f64]) {
-    for (i, (slot, &phase)) in targets.into_iter().zip(phases).enumerate() {
+pub(crate) fn set_fps(fps: f32) {
+    on_render_thread(move || {
+        LINKS.with_borrow(|links| {
+            for (link, ticker) in links {
+                ticker.ivars().update_rate(link, fps);
+            }
+        });
+    });
+}
+
+fn apply_rates<'a>(targets: impl IntoIterator<Item = (&'a Cell<f64>, &'a Cell<f32>)>, rates: &[isize]) {
+    for (i, ((slot, refresh), &hz)) in targets.into_iter().zip(rates).enumerate() {
+        refresh.set(hz as f32);
+        let phase = crate::commit_phase(hz);
         if slot.replace(phase) != phase {
             crate::stats::event(format!("screen {i} commit phase +{} ms", phase * 1e3));
         }
     }
 }
 
-pub(crate) fn set_phases(phases: Vec<f64>) {
+pub(crate) fn set_rates(rates: Vec<isize>) {
     on_render_thread(move || {
         LINKS.with_borrow(|links| {
-            apply_phases(links.iter().map(|(_, t)| &t.ivars().phase), &phases);
+            apply_rates(links.iter().map(|(_, t)| (&t.ivars().phase,&t.ivars().refresh)), &rates);
         });
     });
 }
@@ -956,9 +1003,11 @@ impl ScreenRender {
 /// Called on the render thread when this display's link stops.
 pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
     LINKS.with_borrow(|links| {
-        for (_, ticker) in links {
+        for (link, ticker) in links {
             let s = ticker.ivars();
             if Arc::ptr_eq(gate, &s.paused) {
+                s.following.set(false);
+                s.update_rate(link, crate::control::FPS.load(Relaxed) as f32);
                 s.stop(concealed);
             }
         }
@@ -1379,10 +1428,12 @@ mod tests {
     #[test]
     fn apply_phases_updates_each_screen_commit_phase_in_place() {
         let slots = [Cell::new(0.007), Cell::new(0.003)];
-        apply_phases(&slots, &[0.003, 0.007]);
+        let refresh = [Cell::new(60.),Cell::new(120.)];
+        apply_rates(slots.iter().zip(&refresh), &[120, 60]);
+        assert_eq!(refresh[0].get(),120.);
         assert_eq!(slots[0].get(), 0.003);
         assert_eq!(slots[1].get(), 0.007);
-        apply_phases(&slots, &[0.007]);
+        apply_rates(slots.iter().zip(&refresh), &[60]);
         assert_eq!(slots[0].get(), 0.007);
         assert_eq!(slots[1].get(), 0.007);
     }

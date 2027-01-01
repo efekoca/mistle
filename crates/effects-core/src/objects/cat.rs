@@ -294,10 +294,12 @@ impl Drag {
 pub(super) struct Placement {
     target: Option<CatTarget>,
     pending: Option<CatCommand>,
+    pub(super) dropped: bool,
 }
 
 impl Desk {
     pub fn set_cat(&mut self, target: Option<CatTarget>) {
+        self.cat.dropped &= target.as_ref().is_some_and(|t| t.falling);
         self.cat.target = target;
     }
 
@@ -339,6 +341,7 @@ impl Desk {
         if self.dragging_cat() {
             self.hold = None;
             self.cat.pending = None;
+            self.cat.dropped = true;
             self.cat.target = None;
         }
     }
@@ -349,6 +352,7 @@ impl Desk {
 
     /// Cancels an active cat hold and clears the cat target without disturbing ball or tree drags.
     pub fn cancel_cat(&mut self) -> bool {
+        self.cat.dropped = false;
         self.cat.target = None;
         if self.cat.pending == Some(CatCommand::Pet) {
             self.cat.pending = None;
@@ -389,6 +393,7 @@ impl Desk {
 
     pub(super) fn finish_cat(&mut self, drag: Drag, user: bool) {
         if drag.dragging {
+            self.cat.dropped = user;
             self.cat.pending = Some(CatCommand::Drop {
                 anchor: drag.anchor(),
             });

@@ -18,7 +18,7 @@ pub(super) struct Placement {
     initial_x: Option<f64>,
     pub(super) saved_x: Option<f64>,
     target: Option<[f64; 2]>,
-    motion: Motion,
+    pub(super) motion: Motion,
 }
 
 pub(super) struct Drag {
@@ -268,6 +268,7 @@ impl Desk {
             self.unsaved = true;
         }
         self.box_after_dock(shown);
+        self.cozy_box.motion.by_hand = true;
     }
 }
 

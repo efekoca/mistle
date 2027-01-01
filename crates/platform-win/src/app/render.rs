@@ -541,6 +541,7 @@ struct MonitorRender {
     visit: Visit,
     hover: Option<(HitArea, f64)>,
     previous_pointer: Option<[f64; 2]>,
+    pace: crate::overlay::clock::MonitorPace,
     last_layer: ObjectLayer,
     applied_config: SnowConfig,
     applied_fps: f32,
@@ -1359,6 +1360,7 @@ impl RenderState {
                 visit: Visit::default(),
                 hover: None,
                 previous_pointer: None,
+                pace: Default::default(),
                 last_layer: self.desktop.layer(),
                 applied_config: self.config,
                 applied_fps: effective_fps,
@@ -1529,7 +1531,7 @@ impl RenderState {
             .wind
             .weather(now_secs, &self.config, read_local_minutes);
         let effective_fps = self.clock.effective_fps();
-        let commit_fps = effective_fps.round().max(1.0) as u32;
+        let boosted = self.clock.fps() > self.config.fps;
         let cursor_px = read_cursor_pos();
         let mut device_lost: Option<String> = None;
         let mut checked_surface = false;
@@ -1547,6 +1549,11 @@ impl RenderState {
                 }
                 GateDecision::Proceed => {}
             }
+            let Some(effective_fps) = mon.pace.frame(self.config.fps, boosted, effective_fps) else {
+                continue;
+            };
+            mon.pace.following = false;
+            let commit_fps = effective_fps.round().max(1.0) as u32;
             let config_fps_changed = mon.applied_config.fps != self.config.fps;
             apply_snow_config(
                 &mut mon.snow,
@@ -1938,6 +1945,7 @@ impl RenderState {
                                 });
                                 desk.set_cat(cat_target.flatten());
                                 desk.set_unseen(scene.unseen());
+                                mon.pace.following = !pausing && desk.following_hand();
                                 let previous =
                                     std::mem::replace(&mut mon.previous_pointer, local_pointer);
                                 let hit = |p| {
@@ -2009,6 +2017,15 @@ impl RenderState {
             }
         }
 
+        let fast = self.config.surprises && self.monitors.iter().any(|m| m.active && m.pace.following);
+        let fps = if fast {
+            self.config.fps.max(self.clock.refresh_rate())
+        } else {
+            self.config.fps
+        };
+        if self.clock.fps() != fps {
+            self.clock.set_fps(fps);
+        }
         if let Some(reason) = device_lost {
             self.handle_device_loss(&reason);
         } else if !checked_surface
@@ -2079,6 +2096,7 @@ fn clear_monitor_hover(
     msg_render_event: u32,
 ) {
     mon.previous_pointer = None;
+    mon.pace = Default::default();
     if mon.hover.take().is_some() {
         emit_event(
             event_tx,

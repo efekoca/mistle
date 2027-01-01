@@ -467,10 +467,10 @@ fn commit_phase(refresh: isize) -> f64 {
     if refresh >= 100 { 0.003 } else { 0.007 }
 }
 
-fn phases(mtm: MainThreadMarker) -> Vec<f64> {
+fn refresh_rates(mtm: MainThreadMarker) -> Vec<isize> {
     NSScreen::screens(mtm)
         .iter()
-        .map(|screen| commit_phase(screen.maximumFramesPerSecond()))
+        .map(|screen| screen.maximumFramesPerSecond())
         .collect()
 }
 
@@ -559,6 +559,8 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Option<Ove
             frame: Cell::new(area.frame),
             work_area: Cell::new(*work_area),
             phase: Cell::new(phase),
+            refresh: Cell::new(refresh as f32),
+            following: Cell::new(false),
             interval: Cell::new(1.0 / f64::from(fps)),
             last_commit: Cell::new(0.0),
             paused: gate.clone(),
@@ -642,7 +644,7 @@ impl Screens {
             let (areas, work_areas) = areas(mtm);
             windows::set_areas(number, areas);
             render::set_work_areas(work_areas);
-            render::set_phases(phases(mtm));
+            render::set_rates(refresh_rates(mtm));
             return;
         }
         let kept = unchanged(&self.current.borrow(), &now);
@@ -659,7 +661,7 @@ impl Screens {
         dock::replace(mtm, overlays.docks);
         pause::replace(number, overlays.paused);
         render::replace(overlays.links, frames, overlays.work_areas);
-        render::set_phases(phases(mtm));
+        render::set_rates(refresh_rates(mtm));
         control::screens_changed(mtm);
     }
 

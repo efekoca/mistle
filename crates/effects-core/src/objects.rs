@@ -1401,6 +1401,15 @@ impl Desk {
         self.hold.is_some()
     }
 
+    /// Only motion caused by a hand warrants faster frames. Ambient play and Dock changes do not.
+    pub fn following_hand(&self) -> bool {
+        self.holding()
+            || self.tree.motion.following_hand()
+            || self.cozy_box.motion.following_hand()
+            || self.cat.dropped
+            || self.before_drag.is_some() && self.objects.iter().any(|o| o.flight.is_some_and(|f| f.user_released))
+    }
+
     pub fn holding_ball(&self) -> bool {
         matches!(self.hold, Some(Hold::Balls { .. }))
     }

@@ -443,6 +443,29 @@ impl Cadence {
     }
 }
 
+/// A faster shared clock must not speed up the snow on neighbouring displays.
+#[derive(Default)]
+pub struct MonitorPace {
+    pub following: bool,
+    skipped: u64,
+}
+
+impl MonitorPace {
+    pub fn frame(&mut self, requested: u32, boosted: bool, effective: f32) -> Option<f32> {
+        if !boosted || self.following {
+            self.skipped = 0;
+            return Some(effective);
+        }
+        let base = match_refresh_divisor(requested, effective.into());
+        self.skipped += 1;
+        if self.skipped < base.divisor {
+            return None;
+        }
+        self.skipped = 0;
+        Some(base.effective_fps as f32)
+    }
+}
+
 #[cfg(windows)]
 mod sys {
     use std::time::Duration;
@@ -543,6 +566,10 @@ mod sys {
                 vblank,
                 last_dwm_refresh_ns: start_ns,
             })
+        }
+
+        pub fn refresh_rate(&self) -> u32 {
+            self.vblank.map_or(60, |vb| vb.timing.refresh_hz().round() as u32)
         }
 
         pub fn high_resolution(&self) -> bool {
@@ -1051,4 +1078,19 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn a_drag_only_accelerates_its_own_monitor() {
+        let mut pace = MonitorPace::default();
+        assert_eq!(pace.frame(30, false, 30.), Some(30.));
+        let idle: Vec<_> = (0..120).filter_map(|_| pace.frame(30, true, 120.)).collect();
+        assert_eq!(idle, vec![30.; 30]);
+        pace.following = true;
+        for _ in 0..120 {
+            assert_eq!(pace.frame(30, true, 120.), Some(120.));
+        }
+        pace.following = false;
+        assert_eq!(pace.frame(30, true, 120.), None);
+        assert_eq!(pace.frame(60, false, 60.), Some(60.));
+    }
+
 }
