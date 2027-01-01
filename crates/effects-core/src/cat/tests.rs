@@ -53,7 +53,7 @@ fn a_new_size_moves_her_only_away_from_the_ends_of_her_ground() {
                     cat.update(now, at(from), &[]);
                 }
                 let before = cat.update(changed, at(from), &[]).x * from;
-                if !cat.resizable() {
+                if !cat.resizable(to) {
                     continue;
                 }
                 cat.resize(to);
@@ -74,6 +74,51 @@ fn a_new_size_moves_her_only_away_from_the_ends_of_her_ground() {
         }
     }
     assert!(walks > 20, "{walks}");
+}
+
+#[test]
+fn beside_a_wide_dock_a_large_cat_stays_on_the_screen_and_off_the_dock() {
+    const WIDTH: f64 = 1000.;
+    for strip in [90., 100., 150., 190.] {
+        for left in [true, false] {
+            let at = |size: f64| {
+                let mut input = IDLE;
+                input.surface.floor = [0., WIDTH / size];
+                input.surface.dock = Some([strip / size, (WIDTH - strip) / size]);
+                input
+            };
+            let x = if left { 30. } else { WIDTH - 30. };
+            let mut cat = CatSchedule::new(17, x / 0.8, stroll_timing());
+            cat.size = 0.8;
+            cat.update(0, at(0.8), &[]);
+            assert!(cat.resizable(2.));
+            cat.resize(2.);
+            for now in (50..40_000).step_by(50) {
+                let x = cat.update(now, at(2.), &[]).x * 2.;
+                assert!(!cat.dock);
+                let end = (REACH * 2.).min(strip - 2.) - 1e-9;
+                let side = if left { x } else { WIDTH - x };
+                assert!((end..strip).contains(&side), "{strip}: {x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn on_her_way_in_she_grows_once_she_is_clear_of_the_edge() {
+    let mut input = IDLE;
+    input.surface.floor = [0., 1250.];
+    let mut cat = CatSchedule::new(17, 0., stroll_timing());
+    cat.size = 0.8;
+    cat.arrive(input.surface).unwrap();
+    for now in (0..60_000).step_by(50) {
+        let x = cat.update(now, input, &[]).x * 0.8;
+        if cat.resizable(2.) {
+            assert!(x >= REACH * 2., "{x}");
+            return;
+        }
+    }
+    panic!("she never grew");
 }
 
 #[test]

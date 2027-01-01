@@ -80,6 +80,20 @@ fn a_box_nobody_has_moved_makes_room_when_she_grows() {
 }
 
 #[test]
+fn a_window_does_not_cost_a_larger_cat_the_way_out_of_the_box() {
+    let cover = window(0., 500.);
+    let mut d = Desk::new(800., 500., &[]);
+    show(&mut d, None);
+    d.set_cat_size(2., &[cover]);
+    for _ in 0..120 {
+        d.step_on_desktop(DT, None, &[cover]);
+    }
+    let [x, _] = d.cozy_box_base().unwrap();
+    let [before, after] = box_room([0., 800.], None, 500., 2.);
+    assert!((before..=800. - after).contains(&x), "{x}");
+}
+
+#[test]
 fn free_spots_allow_both_leaps_on_one_level() {
     for dock in [
         None,

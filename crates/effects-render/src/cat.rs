@@ -691,7 +691,7 @@ impl Cat {
     /// the one she has.
     fn resize(&mut self) -> f64 {
         let (was, size) = (self.size(), self.wanted_size);
-        if size == was || self.visible().is_some() && !self.schedule.resizable() {
+        if size == was || self.visible().is_some() && !self.schedule.resizable(size) {
             return was;
         }
         self.schedule.resize(size);

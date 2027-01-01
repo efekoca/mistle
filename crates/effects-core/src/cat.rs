@@ -1052,21 +1052,27 @@ impl CatSchedule {
     }
 
     /// Brings a cat that has just grown away from the ends of her ground, along with the steps
-    /// that she still has to take.
-    fn fit_in(&mut self, [left, right]: [f64; 2]) {
+    /// that she still has to take. Ground that is too narrow beside a wide Dock only has to keep
+    /// her on the screen.
+    fn fit_in(&mut self, [left, right]: [f64; 2], screen: [f64; 2]) {
         let margin = self.timing.edge_margin;
         let x = self.x + self.walk_offset();
         let to = self.x + self.facing.sign() * self.way(self.steps_left());
         let [low, high] = [left + margin - x.min(to), right - margin - x.max(to)];
-        if low <= high {
-            self.x += 0_f64.clamp(low, high);
-        }
+        self.x += if low <= high {
+            0_f64.clamp(low, high)
+        } else if left > screen[0] {
+            high.min(0.).max(left + 1. - x.min(to))
+        } else {
+            low.max(0.).min(right - 1. - x.max(to))
+        };
     }
 
-    /// Whether she may grow or shrink right now. A leap, a fall or a game is aimed at the world
-    /// around her, so it ends first.
-    pub fn resizable(&self) -> bool {
-        let outside = self.arrival.is_some() && self.x + self.walk_offset() < REACH;
+    /// Whether she may grow or shrink to `size` right now. A leap, a fall or a game is aimed at the
+    /// world around her, so it ends first. On her way in she has to clear the edge at both sizes.
+    pub fn resizable(&self, size: f64) -> bool {
+        let reach = REACH * (size / self.size).max(1.);
+        let outside = self.arrival.is_some() && self.x + self.walk_offset() < reach;
         !outside
             && !self.over_rim()
             && !matches!(
@@ -1549,7 +1555,7 @@ impl CatSchedule {
             input.surface.span(x, self.timing.edge_margin)
         };
         if std::mem::take(&mut self.resized) && self.arrival.is_none() && !self.nap.inside {
-            self.fit_in(span);
+            self.fit_in(span, input.surface.floor);
         }
         let x = self.x + self.walk_offset();
         self.span = span;

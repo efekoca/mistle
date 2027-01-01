@@ -148,34 +148,43 @@ impl Desk {
     }
 
     fn first_box_x(&self, windows: &[Window]) -> Option<f64> {
-        let preferred = self.width * 0.75;
-        let size = self.cat_size;
-        // `room` to whatever stands or floats there. Her leaps only need the ground.
-        let find = |room: [f64; 2], leaps: bool, windows: &[Window]| {
-            self.box_surfaces()
-                .filter_map(|(ground, y)| {
-                    let least = box_room(ground, self.last_dock, self.floor, size);
-                    let more = [0, 1].map(|i| (least[i] - room[i]).max(0.) * f64::from(leaps));
-                    let span = [ground[0] + more[0], ground[1] - more[1]];
-                    let height = self.box_height();
-                    let blocked = self.blocked(y, height, None, self.tree_bounds(), windows);
-                    free_x(preferred, span, room, blocked)
-                })
-                .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
+        let spot = |windows| {
+            self.spot_for_leaps(windows)
+                .or_else(|| self.box_spot([self.box_half(); 2], false, windows))
         };
-        let clear = |windows: &[Window]| {
-            let rooms = [ROOM, LEAP, [HALF; 2]].map(|room| room.map(|v| v * size));
-            let mut spots = rooms
-                .into_iter()
-                .filter_map(|room| find(room, true, windows))
-                .peekable();
-            let first = spots.peek().copied();
-            let spot = spots.find(|&x| x >= self.width * 0.5).or(first);
-            spot.or_else(|| find([self.box_half(); 2], false, windows))
-        };
-        clear(windows)
-            .or_else(|| clear(&[]))
-            .or_else(|| self.box_support(preferred).map(|p| p[0]))
+        spot(windows)
+            .or_else(|| spot(&[]))
+            .or_else(|| self.box_support(self.preferred_box_x()).map(|p| p[0]))
+    }
+
+    fn preferred_box_x(&self) -> f64 {
+        self.width * 0.75
+    }
+
+    /// A free spot from which she can leap in and out of the box.
+    fn spot_for_leaps(&self, windows: &[Window]) -> Option<f64> {
+        let rooms = [ROOM, LEAP, [HALF; 2]].map(|room| room.map(|v| v * self.cat_size));
+        let mut spots = rooms
+            .into_iter()
+            .filter_map(|room| self.box_spot(room, true, windows))
+            .peekable();
+        let first = spots.peek().copied();
+        spots.find(|&x| x >= self.width * 0.5).or(first)
+    }
+
+    /// `room` to whatever stands or floats there. Her leaps only need the ground.
+    fn box_spot(&self, room: [f64; 2], leaps: bool, windows: &[Window]) -> Option<f64> {
+        let preferred = self.preferred_box_x();
+        self.box_surfaces()
+            .filter_map(|(ground, y)| {
+                let least = box_room(ground, self.last_dock, self.floor, self.cat_size);
+                let more = [0, 1].map(|i| (least[i] - room[i]).max(0.) * f64::from(leaps));
+                let span = [ground[0] + more[0], ground[1] - more[1]];
+                let height = self.box_height();
+                let blocked = self.blocked(y, height, None, self.tree_bounds(), windows);
+                free_x(preferred, span, room, blocked)
+            })
+            .min_by(|a, b| (a - preferred).abs().total_cmp(&(b - preferred).abs()))
     }
 
     /// Finds another place for a box that the user has not put anywhere, if the cat has grown too
@@ -193,7 +202,11 @@ impl Desk {
             at == y && (ground[0] + before..=ground[1] - after).contains(&x)
         });
         if !fits {
-            self.cozy_box.initial_x = self.first_box_x(windows);
+            // Better behind a window than without a way out for her.
+            self.cozy_box.initial_x = self
+                .spot_for_leaps(windows)
+                .or_else(|| self.spot_for_leaps(&[]))
+                .or_else(|| self.first_box_x(windows));
         }
     }
 
