@@ -4,8 +4,10 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 ## 1.5.0
 
-Snowballs are much easier to make, and dragging feels smoother.
+Kiri can be larger or smaller, snowballs are much easier to make, and Mistle needs far less space.
 
+- Make Kiri and the Cozy Box larger or smaller in Settings, under Objects, from 80% to 200%. Kiri is as sharp at the largest size as at the smallest.
+- The app takes up less than a quarter of the space it did on the Mac. Kiri is now drawn live instead of from thousands of stored pictures, and the wallpapers are stored better. They look the same as before.
 - Sweep the pointer along the snow and it packs into a ball. You can be quick or slow and turn back on the way. The ball rolls along with the pointer and grows until you stop or leave the snow.
 - Snowballs, Kiri, the tree and the Cozy Box are easier to take hold of and follow the pointer more smoothly. They go around the corners of the Dock instead of jumping there.
 - Let go of a snowball gently just above another and it settles on top.
