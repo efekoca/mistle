@@ -66,7 +66,10 @@ export function thin(part, cuff, recorded, along) {
   // Behind the open mouth lies the fur, closer than the surface may move. It stays as it is where a yawn moves it.
   const still = part.name === 'Ginger' ? Array.from({ length: n }, (_, i) => Math.hypot(...[0, 1, 2].map((k) => shapes[0][0][3 * i + k])) > reach) : null;
   const held = Float32Array.from({ length: n * columns.length }, (_, i) => columns[i % columns.length].at(Math.floor(i / columns.length)));
-  const [kept] = MeshoptSimplifier.simplifyWithAttributes(Uint32Array.from(index), Float32Array.from(pos), 3, held, columns.length,
+  // Both sides of a seam are at the same place but for the last digits. To the simplifier those would be two borders,
+  // and the seam would open.
+  const places = Float32Array.from(pos, (v) => Math.round(v * 1e4) / 1e4 + 0);
+  const [kept] = MeshoptSimplifier.simplifyWithAttributes(Uint32Array.from(index), places, 3, held, columns.length,
     columns.map(({ weight }) => weight / extent), still && Uint8Array.from(still), 0, (part.skinned ? bending : reach) / extent);
   return kept;
 }
