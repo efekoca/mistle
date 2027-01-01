@@ -985,7 +985,10 @@ fn gather() {
     let last = clamp(params.gather_columns.y + step * reach, 0, n - 1);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var left = params.gather_limit;
-    for (var c = first; c != last; c += step) {
+    // Some Metal compilers turn a division by u32(abs(last - c)) into 0, so count the columns.
+    let count = u32((last - first) * step);
+    for (var i = 0u; i < count; i++) {
+        let c = first + step * i32(i);
         let idx = slot * COLS + u32(c);
         let h = atomicLoad(&relaxed[idx]);
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
@@ -1003,7 +1006,7 @@ fn gather() {
             || object_visibility(pt, front, 0.0) == 0.0 {
             continue;
         }
-        let remaining = u32(abs(last - c));
+        let remaining = count - i;
         let want = (left + remaining - 1u) / remaining;
         let cut = min(want, h);
         atomicStore(&relaxed[idx], h - cut);
