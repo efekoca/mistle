@@ -10,7 +10,7 @@
 - Two passes: the shadow map of the key light, then the cat with four samples a pixel.
 - One shader in WGSL and one list of what to draw in which order. Metal, Direct3D 11 and Vulkan only carry it out.
 - A test draws 24 poses on every system and compares them with those of the Mac. They may differ by 1.5 levels of 255 on average.
-- A machine without a graphics card draws on its processor. It gets a second list of triangles over the same points, one in five of them, one sample a pixel and a plain texture filter.
+- A machine without a graphics card draws on its processor. It gets a second list of triangles over the same points, one in five of them, one sample a pixel and a plain texture filter. Whiskers too thin for one sample are left out.
 
 **The numbers.**
 
@@ -21,14 +21,14 @@
 | A new pose, CPU | | 20 to 23 µs |
 | A new pose, GPU, at 2 to 8 pixels a point | | 0.53 to 0.71 ms |
 
-Without a graphics card, a new pose at 2 pixels a point:
+Without a graphics card, a new pose at 2 pixels a point, on GitHub's machines with four processors:
 
 | | As a graphics card draws it | With the lighter list |
 |---|---|---|
-| Debian 12 | 6,945 ms | SOFT12 ms |
-| Ubuntu 24.04 | 47 ms | SOFT24 ms |
-| Ubuntu 26.04 | 320 ms | SOFT26 ms |
-| Windows | 34 ms | SOFTW ms |
+| Debian 12 | 189 ms | 27 ms |
+| Ubuntu 24.04 | 56 ms | 9 ms |
+| Ubuntu 26.04 | 330 ms | 11 ms |
+| Windows | 46 ms | 8 ms |
 
 The live picture differs from the old one by 0.65 to 0.73 levels on average. The Windows pictures differ from the Mac's by 0.20 to 0.29, the Linux ones by 0.08 to 0.24.
 
