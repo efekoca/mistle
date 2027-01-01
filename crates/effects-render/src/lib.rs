@@ -1942,6 +1942,31 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_sliding_under_the_pointer_carries_its_piles() {
+        let mut snow = snow();
+        let at = |i, x| Window {
+            seen: 1.0 + f64::from(i) * 0.04,
+            ..window(7, x)
+        };
+        snow.adopt(7);
+        snow.step(&[at(0, 0.)], &[]);
+        snow.raise(7, 7.);
+        let heap = snow.params().heap;
+        for (i, x) in [0., 90., 306., 580., 881., 580., 306., 90., 0., 0., 0.]
+            .into_iter()
+            .enumerate()
+        {
+            let w = at(i as i32, x);
+            snow.track(&[]);
+            let p = snow.step(&[w], &[]);
+            let s = p.surface[1];
+            assert_eq!((s.shed, s.had, s.shift), (0., 0, 0), "at {x}");
+            assert_eq!((p.clear_mask, p.heap), (0, heap));
+        }
+        assert_eq!(snow.piles().collect::<Vec<_>>(), [(7, 1, true)]);
+    }
+
+    #[test]
     fn jumps_returns_and_resizes_throw_nothing() {
         let mut snow = snow();
         let at = |x: f64, y: f64, width: f64, seen: f64| Window {
