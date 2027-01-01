@@ -110,7 +110,7 @@ pub fn grips(desk: &Desk, cat: Option<&CatTarget>, layer: ObjectLayer) -> Vec<Re
     let hit = |at| Some(desk.hit_area(at, &[], None, layer, false)?.rect);
     let mut grips: Vec<Rect> = desk
         .balls()
-        .filter(|b| hit([b.x, b.center_y()]).is_some())
+        .filter(|b| !desk.holding() && desk.ball_at([b.x, b.center_y()]) == Some(*b))
         .flat_map(|b| b.grip_bands(layer == ObjectLayer::Front))
         .collect();
     if let Some([x, base]) = desk.tree_base() {
@@ -598,6 +598,8 @@ mod tests {
                     let takes = |at| grips.iter().any(|r| r.contains(at));
                     for ball in desk.balls() {
                         assert!(takes([ball.x, ball.center_y()]), "{layer:?}");
+                        assert!(takes([ball.x + ball.r, ball.center_y()]), "{layer:?}");
+                        assert!(!takes([ball.x + ball.r, ball.center_y() - ball.r]));
                     }
                     let [x, base] = desk.tree_base().unwrap();
                     let tip = desk.tree_scale() * 200.0;

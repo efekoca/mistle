@@ -1549,7 +1549,8 @@ impl RenderState {
                 }
                 GateDecision::Proceed => {}
             }
-            let Some(effective_fps) = mon.pace.frame(self.config.fps, boosted, effective_fps) else {
+            let Some(effective_fps) = mon.pace.frame(self.config.fps, boosted, effective_fps)
+            else {
                 continue;
             };
             mon.pace.following = false;
@@ -2017,7 +2018,8 @@ impl RenderState {
             }
         }
 
-        let fast = self.config.surprises && self.monitors.iter().any(|m| m.active && m.pace.following);
+        let fast =
+            self.config.surprises && self.monitors.iter().any(|m| m.active && m.pace.following);
         let fps = if fast {
             self.config.fps.max(self.clock.refresh_rate())
         } else {

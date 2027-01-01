@@ -159,7 +159,7 @@ define_class!(
         #[unsafe(method(tick:))]
         fn tick(&self, link: &CADisplayLink) {
             let s = self.ivars();
-            let was = s.following.take();
+            let was = s.following.get();
             let vsync = link.timestamp();
             if was && s.interval.get() < 1. / f64::from(crate::control::FPS.load(Relaxed)) {
                 // ProMotion can deliver less than the requested refresh.
@@ -381,7 +381,8 @@ impl Ticker {
             let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
                 desk.set_unseen(s.scene.unseen());
-                s.following.set(!s.pausing.load(Relaxed) && desk.following_hand());
+                s.following
+                    .set(!s.pausing.load(Relaxed) && desk.following_hand());
                 let previous = s.previous_pointer.replace(pointer);
                 desktop_hover(desk, pointer?, previous, windows, dock, layer, &snow)
             });
@@ -531,7 +532,11 @@ pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
 
 impl ScreenRender {
     fn rate(&self, fps: f32, allowed: bool) -> f32 {
-        if self.following.get() && allowed && !self.paused.load(Relaxed) && !self.pausing.load(Relaxed) {
+        if self.following.get()
+            && allowed
+            && !self.paused.load(Relaxed)
+            && !self.pausing.load(Relaxed)
+        {
             fps.max(self.refresh.get())
         } else {
             fps
@@ -554,7 +559,9 @@ pub(crate) fn picked_up(key: Arc<str>) {
             if let Some((link, t)) = links.iter().find(|(_, t)| t.ivars().key == key) {
                 let s = t.ivars();
                 let size = s.snow.borrow().params().screen.map(f64::from);
-                s.following.set(crate::hit::desk(&key, size, |d, _, _, _| d.following_hand()));
+                s.following.set(crate::hit::desk(&key, size, |d, _, _, _| {
+                    d.following_hand()
+                }));
                 s.update_rate(link, crate::control::FPS.load(Relaxed) as f32);
             }
         });
@@ -571,7 +578,10 @@ pub(crate) fn set_fps(fps: f32) {
     });
 }
 
-fn apply_rates<'a>(targets: impl IntoIterator<Item = (&'a Cell<f64>, &'a Cell<f32>)>, rates: &[isize]) {
+fn apply_rates<'a>(
+    targets: impl IntoIterator<Item = (&'a Cell<f64>, &'a Cell<f32>)>,
+    rates: &[isize],
+) {
     for (i, ((slot, refresh), &hz)) in targets.into_iter().zip(rates).enumerate() {
         refresh.set(hz as f32);
         let phase = crate::commit_phase(hz);
@@ -584,7 +594,12 @@ fn apply_rates<'a>(targets: impl IntoIterator<Item = (&'a Cell<f64>, &'a Cell<f3
 pub(crate) fn set_rates(rates: Vec<isize>) {
     on_render_thread(move || {
         LINKS.with_borrow(|links| {
-            apply_rates(links.iter().map(|(_, t)| (&t.ivars().phase,&t.ivars().refresh)), &rates);
+            apply_rates(
+                links
+                    .iter()
+                    .map(|(_, t)| (&t.ivars().phase, &t.ivars().refresh)),
+                &rates,
+            );
         });
     });
 }
@@ -1428,9 +1443,9 @@ mod tests {
     #[test]
     fn apply_phases_updates_each_screen_commit_phase_in_place() {
         let slots = [Cell::new(0.007), Cell::new(0.003)];
-        let refresh = [Cell::new(60.),Cell::new(120.)];
+        let refresh = [Cell::new(60.), Cell::new(120.)];
         apply_rates(slots.iter().zip(&refresh), &[120, 60]);
-        assert_eq!(refresh[0].get(),120.);
+        assert_eq!(refresh[0].get(), 120.);
         assert_eq!(slots[0].get(), 0.003);
         assert_eq!(slots[1].get(), 0.007);
         apply_rates(slots.iter().zip(&refresh), &[60]);

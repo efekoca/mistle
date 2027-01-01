@@ -1414,7 +1414,11 @@ impl App {
         let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps()));
         let beat = self.pace.reach(now, interval);
         let falls = &self.falls;
-        ready.retain(|(id, ..)| falls.get(id).is_none_or(|f| self.pace.due(f.turn, f.following)));
+        ready.retain(|(id, ..)| {
+            falls
+                .get(id)
+                .is_none_or(|f| self.pace.due(f.turn, f.following))
+        });
         if ready.is_empty() {
             return Ok(Some((beat + interval).saturating_duration_since(now)));
         }

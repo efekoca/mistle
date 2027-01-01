@@ -93,5 +93,4 @@ mod tests {
         assert!(pace.due(Some(beat), true));
         assert!(!pace.due(Some(beat), false));
     }
-
 }

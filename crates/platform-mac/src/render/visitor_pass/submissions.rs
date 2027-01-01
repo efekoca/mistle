@@ -129,30 +129,31 @@ fn a_frame_without_a_free_surface_is_skipped() {
 #[test]
 fn only_the_held_display_follows_the_hand_through_landing() {
     let _desktop = Desktop::empty();
-    let screen = |i| Ticker::new(Stage::new([320, 240], 1, 30, None).display(i, Windows::default()));
-    let (a,b) = (screen(0),screen(1));
-    for t in [&a,&b] {
-        run(t,1);
-        assert_eq!(t.ivars().rate(30.,true),30.);
+    let screen =
+        |i| Ticker::new(Stage::new([320, 240], 1, 30, None).display(i, Windows::default()));
+    let (a, b) = (screen(0), screen(1));
+    for t in [&a, &b] {
+        run(t, 1);
+        assert_eq!(t.ivars().rate(30., true), 30.);
     }
     let s = a.ivars();
-    crate::hit::desk(&s.key, [320.,240.], |d,_,_,_| {
+    crate::hit::desk(&s.key, [320., 240.], |d, _, _, _| {
         assert!(d.add(120.));
-        assert!(d.grab([120.,232.],0.));
-        d.drag([140.,100.],0.2);
+        assert!(d.grab([120., 232.], 0.));
+        d.drag([140., 100.], 0.2);
     });
-    run(&a,1);
-    assert_eq!(s.rate(30.,true),120.);
-    assert_eq!(s.rate(30.,false),30.);
-    assert_eq!(b.ivars().rate(30.,true),30.);
-    s.pausing.store(true,Relaxed);
-    assert_eq!(s.rate(30.,true),30.);
-    s.pausing.store(false,Relaxed);
-    crate::hit::desk(&s.key, [320.,240.], |d,_,_,_| d.release(0.5));
-    run(&a,1);
-    assert_eq!(s.rate(60.,true),120.);
-    run(&a,20);
-    assert_eq!(s.rate(60.,true),60.);
-    assert_eq!(counts(&a),[23,23]);
-    assert_eq!(counts(&b),[1,1]);
+    run(&a, 1);
+    assert_eq!(s.rate(30., true), 120.);
+    assert_eq!(s.rate(30., false), 30.);
+    assert_eq!(b.ivars().rate(30., true), 30.);
+    s.pausing.store(true, Relaxed);
+    assert_eq!(s.rate(30., true), 30.);
+    s.pausing.store(false, Relaxed);
+    crate::hit::desk(&s.key, [320., 240.], |d, _, _, _| d.release(0.5));
+    run(&a, 1);
+    assert_eq!(s.rate(60., true), 120.);
+    run(&a, 20);
+    assert_eq!(s.rate(60., true), 60.);
+    assert_eq!(counts(&a), [23, 23]);
+    assert_eq!(counts(&b), [1, 1]);
 }

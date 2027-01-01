@@ -569,7 +569,8 @@ mod sys {
         }
 
         pub fn refresh_rate(&self) -> u32 {
-            self.vblank.map_or(60, |vb| vb.timing.refresh_hz().round() as u32)
+            self.vblank
+                .map_or(60, |vb| vb.timing.refresh_hz().round() as u32)
         }
 
         pub fn high_resolution(&self) -> bool {
@@ -1082,7 +1083,9 @@ mod tests {
     fn a_drag_only_accelerates_its_own_monitor() {
         let mut pace = MonitorPace::default();
         assert_eq!(pace.frame(30, false, 30.), Some(30.));
-        let idle: Vec<_> = (0..120).filter_map(|_| pace.frame(30, true, 120.)).collect();
+        let idle: Vec<_> = (0..120)
+            .filter_map(|_| pace.frame(30, true, 120.))
+            .collect();
         assert_eq!(idle, vec![30.; 30]);
         pace.following = true;
         for _ in 0..120 {
@@ -1092,5 +1095,4 @@ mod tests {
         assert_eq!(pace.frame(30, true, 120.), None);
         assert_eq!(pace.frame(60, false, 60.), Some(60.));
     }
-
 }
