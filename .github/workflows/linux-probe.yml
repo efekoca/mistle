@@ -1,0 +1,52 @@
+name: Linux probe
+on:
+  push:
+    branches: [ci/linux-probe]
+    paths: [.github/workflows/linux-probe.yml]
+permissions:
+  contents: write # a draft is not shown to less
+  actions: read
+jobs:
+  build:
+    if: false
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 20
+    steps:
+      - run: |
+          apt-get update -q >/dev/null; apt-get install -y -q --no-install-recommends build-essential ca-certificates curl git >/dev/null 2>&1
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { prefix-key: gnome-debian-12, cache-on-failure: true }
+      - run: cargo build --locked --release -p agent
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: agent, path: target/release/agent, retention-days: 5 }
+  session:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    name: ${{ matrix.session }} ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy: { fail-fast: false, matrix: { system: ["debian:12", "ubuntu:24.04", "ubuntu:26.04"], session: ["first", "home", "turkish"] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p stage/bin stage/share/mistle; gh run download public -n agent -D /tmp/a && install -m 755 /tmp/a/agent stage/bin/mistle || bash trial/public.sh stage
+          gh run download 52530301414 -n linux-art -D /tmp/art && mv /tmp/art/cat-3d /tmp/art/wallpapers stage/share/mistle/ || true
+          # Kiri's model, until a published release has it.
+          gh release download trial-kiri -p kiri-trial.tar.gz -D /tmp/k && rm -rf stage/share/mistle/cat-3d && mkdir stage/share/mistle/cat-3d && tar -xzf /tmp/k/kiri-trial.tar.gz -C stage/share/mistle/cat-3d kiri.mcat
+          [ ${{ matrix.session }} != update ] || { gh run download 0 -n update -D update; }
+          mkdir -m 777 out
+          sudo modprobe vgem || { sudo apt-get update -q && sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" && sudo modprobe vgem; } || true
+          # The runner's own profile for fusermount3 would hold in the container too, where its paths are others.
+          for p in /etc/apparmor.d/*fusermount*; do sudo apparmor_parser -R "$p" || true; done
+          docker run --rm --shm-size 1g --cap-add SYS_NICE --security-opt apparmor=unconfined --security-opt seccomp=unconfined --device /dev/dri --device /dev/fuse --cap-add SYS_ADMIN -v "$PWD:/w" -w /w ${{ matrix.system }} bash /w/trial/install.sh ${{ matrix.session }}
+      - if: always()
+        run: echo "n=$(echo '${{ matrix.session }}-${{ matrix.system }}' | sed 's|:latest||' | tr -d ':.+')" >> $GITHUB_ENV; sudo chown -R $USER out; cat out/steps.txt; tail -40 out/shell.log; if grep -q FAIL out/steps.txt; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "gnome-${{ env.n }}", path: out, retention-days: 5 }
